@@ -1,24 +1,22 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app.controllers.exceptions import AppError
 from app.views import identity_router
 
-app = FastAPI(title="LMS Workload Deadline Planner")
+logging.basicConfig(level = logging.INFO, format = "%(levelname)s [%(name)s] %(message)s")
 
-# Include Authentication & Identity Router
+app = FastAPI(title="LMS Workload Deadline Planner")
 app.include_router(identity_router, prefix="/api/v1")
-app.include_router(identity_router)
 
 
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
-    return JSONResponse(
-        status_code=exc.status_code,
-        content=exc.to_dict(),
-    )
+    return JSONResponse(status_code=exc.status_code, content=exc.to_dict(), headers=exc.headers)
 
 
 @app.get("/")

@@ -1,0 +1,101 @@
+"""Roles, capabilities and per-institution settings."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.controllers.exceptions import PermissionDenied
+from app.models import Institution, Role, User
+
+STAFF_SIGNUP_ROLES = (
+    "instructor",
+    "teaching_assistant",
+    "coordinator",
+    "department_head",
+    "advisor",
+    "registrar",
+    "admin",
+    "superadmin",
+    "support",
+)
+SIGNUP_KEY_ROLES = ("student", *STAFF_SIGNUP_ROLES)
+
+ROLE_KEY_PREFIX: dict[str, str] = {
+    "student": "STU",
+    "instructor": "INST",
+    "teaching_assistant": "TA",
+    "coordinator": "CORD",
+    "department_head": "DHOD",
+    "advisor": "ADV",
+    "registrar": "REG",
+    "admin": "ADM",
+    "superadmin": "SADM",
+    "support": "SUP",
+}
+
+# Capabilities every built-in role carries, on top of any stored in `role_capabilities`.
+# auth.manage   recover other people's accounts: reset 2FA, sign them out, unlock them (Feature F1)
+SYSTEM_ROLE_CAPABILITIES: dict[str, set[str]] = {
+    "admin": {"auth.manage"},
+    "superadmin": {"auth.manage"},
+}
+
+# Defaults for keys stored in `Institution.settings`.
+INSTITUTION_SETTING_DEFAULTS: dict[str, Any] = {
+    "signup.student_open": True,
+    "signup.parent_open": True,
+    "signup.student_email_domains": [],
+}
+
+
+def role_prefix(role_key: str) -> str:
+    return ROLE_KEY_PREFIX.get(role_key, "KEY")
+
+
+def institution_setting(db: Session, institution_id: uuid.UUID | None, key: str) -> Any:
+    """The institution's value for `key`, falling back to the documented default."""
+    inst = db.get(Institution, institution_id) if institution_id else None
+    stored = (inst.settings or {}) if inst is not None else {}
+    return stored.get(key, INSTITUTION_SETTING_DEFAULTS.get(key))
+
+
+def get_role(db: Session, institution_id: uuid.UUID | None, role_key: str) -> Role:
+    """The institution's role for `role_key` (or the system-wide one), created on first use."""
+    stmt = select(Role).where(Role.key == role_key)
+    if institution_id:
+        stmt = stmt.where((Role.institution_id == institution_id) | (Role.institution_id.is_(None)))
+    else:
+        stmt = stmt.where(Role.institution_id.is_(None))
+    role = db.scalars(stmt.order_by(Role.institution_id.is_(None))).first()
+    if role is None:
+        role = Role(key=role_key, name=role_key.replace("_", " ").title(), is_system=True, institution_id=None)
+        db.add(role)
+        db.flush()
+    return role
+
+
+def user_role_keys(user: User) -> set[str]:
+    return {ur.role.key for ur in user.roles}
+
+
+def user_capabilities(user: User) -> set[str]:
+    caps: set[str] = set()
+    for ur in user.roles:
+        role_caps = {c.capability for c in ur.role.capabilities} | SYSTEM_ROLE_CAPABILITIES.get(ur.role.key, set())
+        if ur.granted_capabilities is not None:
+            role_caps &= set(ur.granted_capabilities)
+        caps |= role_caps
+    return caps
+
+
+def ensure_no_escalation(actor: Any, capabilities: set[str]) -> None:
+    """An actor can't hand out capabilities they don't hold (super administrators excepted)."""
+    if actor is None or "superadmin" in getattr(actor, "roles", []):
+        return
+    missing = set(capabilities) - set(getattr(actor, "capabilities", set()))
+    if missing:
+        raise PermissionDenied("You can't grant capabilities you don't hold.", code="PRIVILEGE_ESCALATION")

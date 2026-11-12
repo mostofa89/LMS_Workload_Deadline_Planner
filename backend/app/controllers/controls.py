@@ -1,64 +1,137 @@
+"""CONTROLLERS — all business logic (the C in MVC), one section per feature.
+
+Helpers live in their own files: security.py (crypto), throttle.py (lockout), roles.py (roles and
+institution settings), sso.py (Google / Apple protocol), audit.py, notifications.py (email),
+formatting.py (text), exceptions.py.
+
+Sections
+  SIGN-UP              Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
+  AUTHENTICATION       Feature F1 / FR-01 — User Authentication (Owner: Member 1)
+                       sessions · sign-in · two-step verification · email verification · passwords ·
+                       sign in with Google / Apple · account recovery by administrators
+"""
+
 from __future__ import annotations
 
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+import pyotp
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.controllers.exceptions import AppError, PermissionDenied, ValidationFailed
-from app.controllers.formatting import (
+from app.controllers import sso, throttle
+from app.controllers.audit import record
+from app.controllers.exceptions import (
+    AppError,
+    Conflict,
+    NotAuthenticated,
+    NotFound,
+    PermissionDenied,
+    TooManyRequests,
+    ValidationFailed,
+    invalid_code,
+    invalid_credentials,
+    signup_rejected,
+)
+from app.controllers.formatting import KEY_ALPHABET, human_code, normalize_code, normalize_email
+from app.controllers.notifications import send_transactional_email
+from app.controllers.roles import (
     SIGNUP_KEY_ROLES,
-    _human_code,
-    _link_from_invite,
-    _role_prefix,
-    _signup_rejected,
-    check_throttle,
     ensure_no_escalation,
     get_role,
-    normalize_code_text,
-    normalize_email,
+    institution_setting,
+    role_prefix,
+    user_role_keys,
 )
-from app.models import (
-    GuardianInvite,
-    GuardianLink,
-    RefreshToken,
-    RegistrationKey,
-    Role,
-    User,
-    UserRole,
-)
-from app.views.schemas import LoginResult, Principal, TokenPair
 from app.controllers.security import (
+    constant_time_equals,
     create_jwt_token,
+    decode_jwt_token,
+    decrypt,
+    encrypt,
     hash_password,
-    issue_email_verification,
+    needs_rehash,
+    new_numeric_code,
+    new_token,
     password_problems,
-    preferences,
-    record,
-    register_failure,
-    send_transactional_email,
     token_digest,
-    utcnow,
     verify_password,
 )
+from app.database import as_utc, utcnow
+from app.models import (
+    AuthSession,
+    EmailVerificationToken,
+    GuardianInvite,
+    GuardianLink,
+    LoginThrottle,
+    MfaFactor,
+    OtpChallenge,
+    PasswordResetToken,
+    RecoveryCode,
+    RefreshToken,
+    RegistrationKey,
+    SsoIdentity,
+    User,
+    UserPreferences,
+    UserRole,
+)
 
-# ====================================================================
-# Sign Up Controls                                                 ||
-# ====================================================================
+RECOVERY_CODE_COUNT = 10
 
 
-def _is_expired(expires_at: datetime | None, now: datetime) -> bool:
-    if expires_at is None:
-        return False
-    if expires_at.tzinfo is None and now.tzinfo is not None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
-    elif expires_at.tzinfo is not None and now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    return expires_at <= now
+@dataclass
+class TokenPair:
+    access_token: str
+    refresh_token: str
+    session_id: uuid.UUID
+    expires_in: int
+
+
+@dataclass
+class LoginOutcome:
+    """Exactly one of: `tokens` (signed in), `mfa_token` + `mfa_methods` (enter a second factor),
+    `mfa_token` + `enrollment_required` (set up an authenticator app first), or `signup_token`
+    (a Google/Apple identity with no account yet: finish with `sso_signup`)."""
+
+    tokens: TokenPair | None = None
+    mfa_token: str | None = None
+    mfa_methods: list[str] = field(default_factory=list)
+    enrollment_required: bool = False
+    signup_token: str | None = None
+    signup_email: str | None = None
+    signup_name: str | None = None
+
+
+def _expired(value: datetime | None, now: datetime) -> bool:
+    value = as_utc(value)
+    return value is not None and value <= now
+
+
+# ==================================================================================================
+# SIGN-UP                                                                                         ||
+# ==================================================================================================
+# Feature F31 / FR-31 — Self Sign-up (Owner: Member 1).
+#
+# Who can sign up (everyone confirms their email before they can sign in):
+#   student          with a student registration key, if the institution allows student sign-up
+#   staff roles      with a registration key for that role; the key fixes institution, role and scope
+#   parent/guardian  with a code a student created (links them to that student)
+#
+# The response never reveals whether an email already has an account: the existing owner gets an
+# email instead, and the caller sees the same answer as for a new account.
+
+
+def registration_key_digest(raw: str) -> str:
+    return token_digest("regkey:" + normalize_code(raw))
+
+
+def guardian_code_digest(raw: str) -> str:
+    return token_digest("guardian:" + normalize_code(raw))
 
 
 def issue_registration_key(
@@ -73,43 +146,32 @@ def issue_registration_key(
     expires_in_days: int,
     actor_id: uuid.UUID | None,
     ip: str | None = None,
-    actor: Principal | None = None,
+    actor: object | None = None,
 ) -> tuple[RegistrationKey, str]:
-
+    """Creates a key and returns (row, raw key). Only a digest is stored, so the raw key is shown
+    once. `actor` is None only for trusted scripts; API callers pass their principal."""
     if role_key not in SIGNUP_KEY_ROLES:
         raise ValidationFailed("That role cannot be used for self-signup.", code="ROLE_NOT_ALLOWED")
-
     role = get_role(db, institution_id, role_key)
     if actor is not None:
-        ensure_no_escalation(actor, {c.capability for c in getattr(role, "capabilities", [])})
-
+        ensure_no_escalation(actor, {c.capability for c in role.capabilities})
     if scope_type not in ("institution", "department", "program", "section"):
-        raise ValidationFailed("Choose a valid Scope", code="INVALID_SCOPE")
-
+        raise ValidationFailed("Choose a valid scope.", code="INVALID_SCOPE")
     if scope_type != "institution" and scope_id is None:
-        raise ValidationFailed(
-            "Choose the department, program or section this key applies to.",
-            code="SCOPE_ID_REQUIRED",
-        )
-
+        raise ValidationFailed("Choose the department, program or section this key applies to.",
+                               code="SCOPE_ID_REQUIRED")
     if scope_type == "institution":
         scope_id = None
-
     if not (1 <= max_uses <= 500 and 1 <= expires_in_days <= 90):
-        raise ValidationFailed(
-            "Max uses must be between 1 and 500 and expires in days must be between 1 and 90.",
-            code="INVALID_MAX_USES_OR_EXPIRES",
-        )
-
-    raw = _role_prefix(role_key) + "-" + _human_code(6)
-    norm = normalize_code_text(raw)
+        raise ValidationFailed("Uses must be 1-500 and validity 1-90 days.", code="INVALID_MAX_USES_OR_EXPIRES")
+    raw = role_prefix(role_key) + "-" + human_code(6)  # 24 random characters, ~118 bits
     k = RegistrationKey(
         institution_id=institution_id,
         role_key=role_key,
         scope_type=scope_type,
         scope_id=scope_id,
         label=label.strip()[:200],
-        key_hash=token_digest("regkey:" + norm),
+        key_hash=registration_key_digest(raw),
         key_hint=raw[-4:],
         max_uses=max_uses,
         expires_at=utcnow() + timedelta(days=expires_in_days),
@@ -119,13 +181,15 @@ def issue_registration_key(
     db.flush()
     record(
         db,
-        "registration_key_issued",
+        "access.registration_key_issued",
+        category="access",
         actor_id=actor_id,
         institution_id=institution_id,
         target_type="registration_key",
         target_id=k.id,
-        summary=f"Issued registration key {k.key_hint} for role {role_key} with scope {scope_type} and label '{label}'",
-        meta={"role": role.key, "scope_type": scope_type, "max_uses": max_uses, "days": expires_in_days},
+        ip=ip,
+        summary=f"Registration key ••••{k.key_hint} issued for {role_key} ({scope_type})",
+        meta={"role": role_key, "scope_type": scope_type, "max_uses": max_uses, "days": expires_in_days},
     )
     return k, raw
 
@@ -136,93 +200,85 @@ def signup(
     account_type: str,
     full_name: str,
     email: str,
-    password: str,
+    password: str | None,
     institution_id: uuid.UUID | None = None,
     registration_key: str | None = None,
     role_key: str | None = None,
     guardian_code: str | None = None,
     ip: str | None = None,
     timezone: str = "UTC",
-) -> User:
+    sso_identity: sso.Identity | None = None,
+    sso_provider: str | None = None,
+) -> User | None:
+    """Creates an unverified account and emails a confirmation code and link.
+
+    Returns the new user, or None when the email already had an account (its owner is emailed).
+    Callers must answer both cases identically.
+
+    With `sso_identity` the account is for a Google/Apple identity the provider already verified:
+    no password, the email counts as confirmed, and the identity is linked. The registration key or
+    guardian code is still required.
+    """
     now = utcnow()
     email = normalize_email(email)
     full_name = " ".join(full_name.split())
-    problems = password_problems(password, email)
-    if problems:
-        raise ValidationFailed("Password is not strong enough: " + "; ".join(problems), code="WEAK_PASSWORD")
+    if not full_name:
+        raise ValidationFailed("Enter your name.", code="NAME_REQUIRED")
+    if sso_identity is None:
+        problems = password_problems(password or "", email)
+        if problems:
+            raise ValidationFailed(" ".join(problems), code="WEAK_PASSWORD")
 
-    guess_keys = [("signupcode:" + (ip or "unknown"), 50)]
-    check_throttle(db, guess_keys, now)
-
-    # Check if user already exists
-    existing = db.scalar(select(User).where(User.email == email))
-    if existing is not None:
-        send_transactional_email(
-            db,
-            existing,
-            "signup_existing_account",
-            {"app": "LMS Workload & Deadline Planner", "link": get_settings().public_app_url + "/login"},
-            key=f"signup-existing:{existing.id}:{now:%Y%m%d%H}",
-        )
-        raise ValidationFailed("An account with this email already exists.", code="USER_ALREADY_EXISTS")
+    guess_keys = [("signupcode:" + (ip or "unknown")[:60], 50)]
+    throttle.check(db, guess_keys, now)
 
     key_row: RegistrationKey | None = None
     invite: GuardianInvite | None = None
-    inst_id: uuid.UUID | None = institution_id
 
     if account_type in ("student", "staff"):
         if not registration_key:
-            raise ValidationFailed("Enter a valid registration code to sign up.", code="REGISTRATION_KEY_REQUIRED")
-
+            raise ValidationFailed("Enter the registration key from your institution.",
+                                   code="REGISTRATION_KEY_REQUIRED")
         key_row = db.scalar(
             select(RegistrationKey)
-            .where(RegistrationKey.key_hash == token_digest("regkey:" + normalize_code_text(registration_key)))
+            .where(RegistrationKey.key_hash == registration_key_digest(registration_key))
             .with_for_update()
         )
         if (
             key_row is None
             or key_row.revoked_at is not None
-            or _is_expired(key_row.expires_at, now)
+            or _expired(key_row.expires_at, now)
             or key_row.uses >= key_row.max_uses
         ):
-            register_failure(db, guess_keys, now)
-            raise _signup_rejected()
-
-        expected_role = role_key or ("student" if account_type == "student" else None)
-        if expected_role is None or key_row.role_key != expected_role:
-            raise ValidationFailed("That signup key is for a different role.", code="ROLE_KEY_MISMATCH")
-
-        inst_id = key_row.institution_id
+            throttle.register_failure(db, guess_keys, now)
+            db.commit()
+            raise signup_rejected()
         if account_type == "student":
-            if inst_id is None:
-                raise ValidationFailed("That Signup key is not valid for student accounts.", code="INVALID_STUDENT_KEY")
-
-            if institution_id is not None and institution_id != inst_id:
-                raise PermissionDenied("Institution mismatch for registration key.", code="INSTITUTION_MISMATCH")
-
-            if not get_settings(db, inst_id, "signup.student_open"):
-                raise PermissionDenied("Student signup is not open for that institution.", code="STUDENT_SIGNUP_CLOSED")
-
-            domains = [d.lower().strip() for d in (get_settings(db, inst_id, "signup.student_email_domains") or [])]
-            if domains and not any(email.endswith("@" + d) for d in domains):
+            if key_row.role_key != "student":
+                raise ValidationFailed("That key is for a staff role. Choose the staff account type.",
+                                       code="ROLE_KEY_MISMATCH")
+        else:
+            if key_row.role_key == "student" or (role_key is not None and role_key != key_row.role_key):
+                raise ValidationFailed("That signup key is for a different role.", code="ROLE_KEY_MISMATCH")
+        inst_id = key_row.institution_id
+        if institution_id is not None and institution_id != inst_id:
+            raise PermissionDenied("This key isn't valid for the selected institution.", code="INSTITUTION_MISMATCH")
+        if account_type == "student":
+            if not institution_setting(db, inst_id, "signup.student_open"):
+                raise PermissionDenied("Student sign-up is closed for this institution.",
+                                       code="STUDENT_SIGNUP_CLOSED")
+            domains = [d.lower().strip().lstrip("@")
+                       for d in institution_setting(db, inst_id, "signup.student_email_domains") or []]
+            if domains and email.rsplit("@", 1)[-1] not in domains:
                 raise ValidationFailed(
                     "Use your institution email address (" + ", ".join("@" + d for d in domains) + ").",
                     code="EMAIL_DOMAIN_NOT_ALLOWED",
                 )
-
-        key_row.uses += 1
-
     elif account_type == "parent":
         if not guardian_code:
-            raise ValidationFailed("Enter a valid guardian code to sign up.", code="GUARDIAN_CODE_REQUIRED")
-
-        norm_code = normalize_code_text(guardian_code)
+            raise ValidationFailed("Enter the code your student gave you.", code="GUARDIAN_CODE_REQUIRED")
         invite = db.scalar(
-            select(GuardianInvite)
-            .where(
-                (GuardianInvite.code_hash == token_digest("guardian:" + norm_code))
-                | (GuardianInvite.code_hash == token_digest("guardian : " + norm_code))
-            )
+            select(GuardianInvite).where(GuardianInvite.code_hash == guardian_code_digest(guardian_code))
             .with_for_update()
         )
         student = db.get(User, invite.student_id) if invite else None
@@ -231,32 +287,50 @@ def signup(
             or student is None
             or invite.used_at is not None
             or invite.revoked_at is not None
-            or _is_expired(invite.expires_at, now)
+            or _expired(invite.expires_at, now)
         ):
-            raise _signup_rejected()
-
+            throttle.register_failure(db, guess_keys, now)
+            db.commit()
+            raise signup_rejected()
         inst_id = student.institution_id
-        if not get_settings(db, inst_id, "signup.parent_open"):
-            raise PermissionDenied("Parent signup is not open for that institution.", code="PARENT_SIGNUP_CLOSED")
-
+        if not institution_setting(db, inst_id, "signup.parent_open"):
+            raise PermissionDenied("Parent sign-up is closed for this institution.", code="PARENT_SIGNUP_CLOSED")
     else:
         raise ValidationFailed("Choose a valid account type.", code="INVALID_ACCOUNT_TYPE")
+
+    existing = db.scalar(select(User).where(User.email == email))
+    if existing is not None and sso_identity is not None:
+        # The provider proved this person owns the address, so saying so reveals nothing.
+        raise Conflict("An account with this email already exists. Sign in instead.", code="ACCOUNT_EXISTS")
+    if existing is not None:
+        send_transactional_email(
+            db,
+            existing,
+            "signup_existing_account",
+            {"link": get_settings().public_app_url + "/login"},
+            key=f"signup-existing:{existing.id}:{now:%Y%m%d%H}",
+        )
+        db.commit()
+        return None
 
     user = User(
         institution_id=inst_id,
         email=email,
-        full_name=full_name,
+        full_name=full_name[:200],
         timezone=timezone or "UTC",
     )
-    user.password_hash = hash_password(password)
-    user.password_changed_at = now
+    if sso_identity is None:
+        user.password_hash, user.password_changed_at = hash_password(password or ""), now
+    else:
+        user.email_verified_at = now  # verified by the provider
     db.add(user)
     db.flush()
-
-    preferences(db, user.id)
+    if sso_identity is not None:
+        db.add(SsoIdentity(user_id=user.id, provider=sso_provider, subject=sso_identity.subject, email=email))
+    db.add(UserPreferences(user_id=user.id))
+    _grant_signup_role(db, user, account_type, key_row, now)
     if invite is not None:
         _link_from_invite(db, user, invite, now)
-
     record(
         db,
         "access.self_signup",
@@ -266,138 +340,970 @@ def signup(
         target_type="user",
         target_id=user.id,
         ip=ip,
-        summary=f"Self-signup for {account_type} account",
+        summary=f"Self sign-up ({account_type})",
         meta={
             "account_type": account_type,
-            "role_key": role_key,
-            "institution_id": str(inst_id) if inst_id else None,
-            "guardian_code": guardian_code,
-            "registration_key": registration_key,
+            "role": key_row.role_key if key_row else "parent",
+            "registration_key_id": str(key_row.id) if key_row else None,
+            "guardian_invite_id": str(invite.id) if invite else None,
+            "sso_provider": sso_provider,
         },
     )
-    issue_email_verification(db, user)
+    if sso_identity is None:
+        issue_email_verification(db, user)
     db.commit()
     return user
 
 
-# ====================================================================
-# Authentication Controls                                          ||
-# ====================================================================
+def _grant_signup_role(
+    db: Session, user: User, account_type: str, key_row: RegistrationKey | None, now: datetime
+) -> None:
+    if key_row is not None:
+        key_row.uses += 1
+        role_key = key_row.role_key
+        scope_type, scope_id = (
+            ("self", None) if account_type == "student" else (key_row.scope_type, key_row.scope_id)
+        )
+    else:
+        role_key, scope_type, scope_id = "parent", "institution", None
+    role = get_role(db, user.institution_id, role_key)
+    db.add(UserRole(user_id=user.id, role_id=role.id, scope_type=scope_type, scope_id=scope_id))
+    db.flush()
 
 
-def login(
-    db: Session,
-    email: str,
-    password: str,
-    ip: str | None = None,
-    user_agent: str | None = None,
-) -> LoginResult:
-    email = normalize_email(email)
-    user = db.scalar(select(User).where(User.email == email))
-    if not user or not user.password_hash or not verify_password(password, user.password_hash):
-        from app.controllers.errors import invalid_credentials
-        raise invalid_credentials()
+def _link_from_invite(db: Session, guardian: User, invite: GuardianInvite, now: datetime) -> GuardianLink:
+    """The student vouched by creating the code; the link becomes usable once the guardian confirms
+    their email (until then they can't sign in anyway)."""
+    invite.used_at, invite.used_by = now, guardian.id
+    link = GuardianLink(
+        guardian_id=guardian.id,
+        student_id=invite.student_id,
+        status="active",
+        student_consented_at=invite.created_at,
+        verified_at=now,
+        permitted_fields=list(invite.permitted_fields or []),
+        notify=invite.notify,
+        invite_id=invite.id,
+    )
+    db.add(link)
+    db.flush()
+    return link
 
-    if user.status != "active":
-        raise PermissionDenied("Your account is not active.", code="ACCOUNT_INACTIVE")
 
+# ==================================================================================================
+# AUTHENTICATION
+# ==================================================================================================
+# Feature F1 / FR-01 — User Authentication (Owner: Member 1).
+#
+# - Sign-in: email + password. A wrong email, a wrong password and a disabled account all get the
+#   same answer and take about the same time. Failures are throttled per account and per IP.
+# - Sessions: one sign-in creates a server-side session. The browser gets a short-lived access JWT
+#   (carries the session id) and an opaque refresh token (only its digest is stored). Refresh tokens
+#   are single-use and rotated on every refresh; presenting a used one revokes the whole session.
+# - Two-step verification: authenticator app (TOTP, with replay protection), emailed one-time codes and
+#   one-use recovery codes. Required for the roles in `mfa_required_roles`.
+# - Email verification (link or 6-digit code), password reset by email, password change. Resetting or
+#   changing a password signs the other sessions out.
+# - Sign in with Google / Apple, and account recovery by administrators.
+
+#=============================================================================================
+# Sessions & Tokens                                                                         ||
+#=============================================================================================
+
+def _refresh_digest(raw: str) -> str:
+    return token_digest("refresh:" + raw)
+
+
+def _issue_access(user: User, sess: AuthSession) -> str:
+    return create_jwt_token(
+        user.id,
+        "access",
+        timedelta(minutes=get_settings().access_token_minutes),
+        {"sid": str(sess.id), "email": user.email, "inst": str(user.institution_id) if user.institution_id else None},
+    )
+
+
+def _new_refresh(db: Session, sess: AuthSession, now: datetime) -> tuple[str, RefreshToken]:
+    raw = new_token(48)
+    rt = RefreshToken(
+        user_id=sess.user_id,
+        session_id=sess.id,
+        token_hash=_refresh_digest(raw),
+        expires_at=min(as_utc(sess.expires_at), now + timedelta(days=get_settings().refresh_token_days)),
+    )
+    db.add(rt)
+    db.flush()
+    return raw, rt
+
+
+def create_session(
+    db: Session, user: User, *, method: str, mfa_verified: bool, ip: str | None, ua: str | None
+) -> TokenPair:
     s = get_settings()
     now = utcnow()
-    user.last_login_at = now
-    user.last_active_at = now
-
-    access_token = create_jwt_token(
-        subject=user.id,
-        purpose="access",
-        ttl=timedelta(minutes=s.access_token_minutes),
-        extra={
-            "email": user.email,
-            "inst": str(user.institution_id) if user.institution_id else None,
-        },
-    )
-    raw_refresh = secrets.token_urlsafe(48)
-    refresh_hash = token_digest("refresh:" + raw_refresh)
-    db_refresh = RefreshToken(
+    sess = AuthSession(
         user_id=user.id,
-        token_hash=refresh_hash,
+        auth_method=method,
+        mfa_verified=mfa_verified,
+        ip=ip,
+        user_agent=(ua or "")[:200],
+        last_seen_at=now,
         expires_at=now + timedelta(days=s.refresh_token_days),
     )
-    db.add(db_refresh)
+    db.add(sess)
+    db.flush()
+    raw, _ = _new_refresh(db, sess, now)
+    user.last_login_at = user.last_active_at = now
+    record(
+        db,
+        "auth.login_succeeded",
+        category="security",
+        actor_id=user.id,
+        institution_id=user.institution_id,
+        target_type="session",
+        target_id=sess.id,
+        ip=ip,
+        summary=f"Signed in ({method}{', 2FA' if mfa_verified else ''})",
+    )
+    return TokenPair(_issue_access(user, sess), raw, sess.id, s.access_token_minutes * 60)
+
+
+def session_is_active(sess: AuthSession | None, now: datetime) -> bool:
+    return sess is not None and sess.revoked_at is None and not _expired(sess.expires_at, now)
+
+
+def revoke_session(sess: AuthSession, reason: str) -> None:
+    if sess.revoked_at is None:
+        sess.revoked_at = utcnow()
+        sess.revoked_reason = reason
+
+
+def revoke_all_sessions(db: Session, user_id: uuid.UUID, reason: str, except_id: uuid.UUID | None = None) -> int:
+    stmt = (
+        update(AuthSession)
+        .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=utcnow(), revoked_reason=reason)
+    )
+    if except_id is not None:
+        stmt = stmt.where(AuthSession.id != except_id)
+    return db.execute(stmt).rowcount or 0
+
+
+def refresh(db: Session, raw: str, ip: str | None) -> TokenPair:
+    """Rotate: the presented refresh token is used up and a new one issued for the same session."""
+    now = utcnow()
+    rt = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == _refresh_digest(raw)).with_for_update())
+    sess = db.get(AuthSession, rt.session_id) if rt is not None and rt.session_id else None
+    if rt is None or sess is None:  # unknown, or issued before sessions existed: sign in again
+        raise NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+    user = db.get(User, sess.user_id)
+    if rt.used_at is not None:
+        # Someone holds an old copy of this token: end the whole session for both of them.
+        revoke_session(sess, "refresh_reuse")
+        record(
+            db,
+            "auth.refresh_reuse_detected",
+            category="security",
+            actor_id=sess.user_id,
+            institution_id=user.institution_id if user else None,
+            target_type="session",
+            target_id=sess.id,
+            ip=ip,
+            summary="Refresh token reused; session revoked",
+        )
+        db.commit()
+        raise NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+    if rt.revoked_at is not None or _expired(rt.expires_at, now) or not session_is_active(sess, now):
+        raise NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+    if user is None or user.status != "active":
+        raise NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+    new_raw, new_rt = _new_refresh(db, sess, now)
+    rt.used_at = now
+    rt.replaced_by_id = new_rt.id
+    sess.last_seen_at = user.last_active_at = now
+    db.commit()
+    return TokenPair(_issue_access(user, sess), new_raw, sess.id, get_settings().access_token_minutes * 60)
+
+
+def logout(db: Session, raw: str, ip: str | None) -> None:
+    """Ends the session the refresh token belongs to. Unknown tokens are ignored."""
+    rt = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == _refresh_digest(raw)))
+    sess = db.get(AuthSession, rt.session_id) if rt is not None and rt.session_id else None
+    if rt is not None and rt.session_id is None and rt.revoked_at is None:
+        rt.revoked_at = utcnow()  # legacy token without a session
+    if sess is not None and sess.revoked_at is None:
+        revoke_session(sess, "logout")
+        record(db, "auth.logout", category="security", actor_id=sess.user_id, target_type="session",
+               target_id=sess.id, ip=ip, summary="Signed out")
     db.commit()
 
-    tokens = TokenPair(
-        access_token=access_token,
-        refresh_token=raw_refresh,
-        expires_in=s.access_token_minutes * 60,
-    )
-    return LoginResult(tokens=tokens)
+
+def logout_everywhere(db: Session, user: User, ip: str | None) -> int:
+    n = revoke_all_sessions(db, user.id, "logout_all")
+    record(db, "auth.logout_all", category="security", actor_id=user.id, institution_id=user.institution_id,
+           ip=ip, summary=f"Signed out of {n} sessions")
+    db.commit()
+    return n
 
 
-def get_session_by_token(db: Session, raw_token: str) -> RefreshToken | None:
+def list_sessions(db: Session, user_id: uuid.UUID) -> list[AuthSession]:
     now = utcnow()
-    refresh_hash = token_digest("refresh:" + raw_token)
-    sess = db.scalar(
-        select(RefreshToken).where(
-            RefreshToken.token_hash == refresh_hash,
-            RefreshToken.revoked_at.is_(None),
+    rows = db.scalars(
+        select(AuthSession)
+        .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None))
+        .order_by(AuthSession.last_seen_at.desc())
+    ).all()
+    return [r for r in rows if session_is_active(r, now)]
+
+
+def revoke_own_session(db: Session, user: User, session_id: uuid.UUID, ip: str | None) -> None:
+    sess = db.get(AuthSession, session_id)
+    if sess is None or sess.user_id != user.id:
+        raise NotFound("We couldn't find that session.")
+    revoke_session(sess, "revoked_by_user")
+    record(db, "auth.session_revoked", category="security", actor_id=user.id, institution_id=user.institution_id,
+           target_type="session", target_id=sess.id, ip=ip, summary="Session signed out")
+    db.commit()
+
+
+#=============================================================================================
+# Sign-in                                                                                   ||
+#=============================================================================================
+
+
+def confirmed_factors(db: Session, user_id: uuid.UUID) -> list[MfaFactor]:
+    return list(db.scalars(select(MfaFactor).where(MfaFactor.user_id == user_id, MfaFactor.confirmed_at.is_not(None))))
+
+
+def mfa_methods(db: Session, user: User) -> list[str]:
+    """Second-factor methods available to the user. Email codes and recovery codes are backups for
+    an enrolled authenticator, never a factor on their own."""
+    kinds = {f.kind for f in confirmed_factors(db, user.id)}
+    if not kinds:
+        return []
+    methods = ["totp"] if "totp" in kinds else []
+    if get_settings().mfa_email_otp_enabled:
+        methods.append("email")
+    methods.append("recovery_code")
+    return methods
+
+
+def mfa_required_for(user: User) -> bool:
+    return bool(user_role_keys(user) & set(get_settings().mfa_required_roles))
+
+
+def login(db: Session, email: str, password: str, ip: str | None, ua: str | None) -> LoginOutcome:
+    s = get_settings()
+    now = utcnow()
+    keys = throttle.login_keys(email, ip)
+    throttle.check(db, keys, now)
+    user = db.scalar(select(User).where(User.email == normalize_email(email)))
+    ok = verify_password(password, user.password_hash if user else None)
+    if not ok or user is None or user.status != "active":
+        throttle.register_failure(db, keys, now)
+        record(
+            db,
+            "auth.login_failed",
+            category="security",
+            actor_id=user.id if user else None,
+            institution_id=user.institution_id if user else None,
+            ip=ip,
+            summary="Failed sign-in attempt",
+        )
+        db.commit()
+        raise invalid_credentials()
+    throttle.clear(db, keys)
+    if user.password_hash and needs_rehash(user.password_hash):
+        user.password_hash = hash_password(password)
+    if s.require_email_verification and user.email_verified_at is None:
+        db.commit()  # only reached with the right password, so this reveals nothing
+        raise AppError(
+            "Confirm your email address first. We can send you a new confirmation code.",
+            code="EMAIL_NOT_VERIFIED",
+            status_code=403,
+        )
+    outcome = _finish_sign_in(db, user, "password", ip, ua)
+    db.commit()
+    return outcome
+
+
+def _finish_sign_in(db: Session, user: User, method: str, ip: str | None, ua: str | None) -> LoginOutcome:
+    """After the first factor (password or Google/Apple): ask for the second factor, require 2FA
+    setup, or start the session. The caller commits."""
+    s = get_settings()
+    methods = mfa_methods(db, user)
+    if methods:
+        token = create_jwt_token(user.id, "mfa", timedelta(minutes=s.mfa_token_minutes), {"amr": method})
+        return LoginOutcome(mfa_token=token, mfa_methods=methods)
+    if mfa_required_for(user):
+        token = create_jwt_token(user.id, "mfa_enroll", timedelta(minutes=s.mfa_token_minutes * 2), {"amr": method})
+        return LoginOutcome(mfa_token=token, enrollment_required=True)
+    return LoginOutcome(tokens=create_session(db, user, method=method, mfa_verified=False, ip=ip, ua=ua))
+
+
+#=============================================================================================
+# Two-step verification                                                                     ||
+#=============================================================================================
+
+def _first_factor(token: str, purpose: str) -> str:
+    """How the user passed the first step ("password", "sso:google", ...), carried in the 2FA token."""
+    claims = decode_jwt_token(token, purpose) or {}
+    return str(claims.get("amr", "password"))
+
+
+def _user_from_mfa_token(db: Session, token: str, purpose: str) -> User:
+    claims = decode_jwt_token(token, purpose)
+    if claims is None:
+        raise AppError("Your sign-in step expired. Sign in again.", code="MFA_TOKEN_EXPIRED", status_code=401)
+    user = db.get(User, uuid.UUID(claims["sub"]))
+    if user is None or user.status != "active":
+        raise NotAuthenticated()
+    return user
+
+
+def _verify_totp(factor: MfaFactor, code: str, now: datetime) -> bool:
+    """Accepts the previous, current and next 30 s step; a step can be used only once."""
+    secret = decrypt(factor.secret_encrypted or "")
+    if not secret or not code.isdigit() or len(code) != 6:
+        return False
+    totp = pyotp.TOTP(secret)
+    current = int(now.timestamp()) // 30
+    for step in (current - 1, current, current + 1):
+        if constant_time_equals(totp.at(step * 30), code):
+            if factor.last_used_step is not None and step <= factor.last_used_step:
+                return False  # replay of an already-used code
+            factor.last_used_step = step
+            return True
+    return False
+
+
+def _recovery_digest(code: str) -> str:
+    return token_digest("recovery:" + normalize_code(code))
+
+
+def _verify_recovery(db: Session, user_id: uuid.UUID, code: str, now: datetime) -> bool:
+    rc = db.scalar(
+        select(RecoveryCode).where(
+            RecoveryCode.user_id == user_id,
+            RecoveryCode.code_hash == _recovery_digest(code),
+            RecoveryCode.used_at.is_(None),
         )
     )
-    if sess and not _is_expired(sess.expires_at, now):
-        return sess
-    return None
+    if rc is None:
+        return False
+    rc.used_at = now
+    return True
 
 
-def revoke_session(db: Session, session_or_token: RefreshToken | str, reason: str = "logout") -> None:
-    now = utcnow()
-    if isinstance(session_or_token, RefreshToken):
-        session_or_token.revoked_at = now
-    else:
-        refresh_hash = token_digest("refresh:" + session_or_token)
-        sess = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == refresh_hash))
-        if sess:
-            sess.revoked_at = now
+def _otp_digest(challenge_id: uuid.UUID, code: str) -> str:
+    return token_digest(f"otp:{challenge_id}:{code}")
 
 
-def refresh_session(db: Session, raw_refresh_token: str) -> TokenPair:
-    sess = get_session_by_token(db, raw_refresh_token)
-    if not sess:
-        from app.controllers.exceptions import NotAuthenticated
-        raise NotAuthenticated("Invalid or expired session. Please log in again.")
-
-    user = db.get(User, sess.user_id)
-    if not user or user.status != "active":
-        from app.controllers.exceptions import PermissionDenied
-        raise PermissionDenied("User account is inactive.")
-
-    s = get_settings()
-    now = utcnow()
-    user.last_active_at = now
-
-    access_token = create_jwt_token(
-        subject=user.id,
-        purpose="access",
-        ttl=timedelta(minutes=s.access_token_minutes),
-        extra={
-            "email": user.email,
-            "inst": str(user.institution_id) if user.institution_id else None,
-        },
+def _verify_otp(db: Session, user_id: uuid.UUID, code: str, now: datetime) -> bool:
+    ch = db.scalar(
+        select(OtpChallenge)
+        .where(OtpChallenge.user_id == user_id, OtpChallenge.consumed_at.is_(None))
+        .order_by(OtpChallenge.created_at.desc())
+        .limit(1)
     )
+    if ch is None or _expired(ch.expires_at, now) or ch.attempts >= OtpChallenge.MAX_ATTEMPTS:
+        return False
+    ch.attempts += 1
+    if constant_time_equals(ch.code_hash, _otp_digest(ch.id, code)):
+        ch.consumed_at = now
+        return True
+    return False
 
-    # Revoke old session and issue rotated refresh token
-    sess.revoked_at = now
-    new_raw_refresh = secrets.token_urlsafe(48)
-    new_refresh_hash = token_digest("refresh:" + new_raw_refresh)
-    new_db_refresh = RefreshToken(
-        user_id=user.id,
-        token_hash=new_refresh_hash,
-        expires_at=now + timedelta(days=s.refresh_token_days),
-        replaced_by_id=sess.id,
+
+def verify_mfa(db: Session, mfa_token: str, method: str, code: str, ip: str | None, ua: str | None) -> TokenPair:
+    now = utcnow()
+    user = _user_from_mfa_token(db, mfa_token, "mfa")
+    keys = [(throttle.mfa_key(user.id), get_settings().login_lockout_threshold)]
+    throttle.check(db, keys, now)
+    c = normalize_code(code)
+    ok = False
+    if method not in mfa_methods(db, user):
+        ok = False
+    elif method == "totp":
+        factor = next((f for f in confirmed_factors(db, user.id) if f.kind == "totp"), None)
+        ok = factor is not None and _verify_totp(factor, c, now)
+    elif method == "email":
+        ok = _verify_otp(db, user.id, c, now)
+    elif method == "recovery_code":
+        ok = _verify_recovery(db, user.id, c, now)
+        if ok:
+            record(db, "auth.recovery_code_used", category="security", actor_id=user.id,
+                   institution_id=user.institution_id, ip=ip, summary="Recovery code used")
+    if not ok:
+        throttle.register_failure(db, keys, now)
+        record(db, "auth.mfa_failed", category="security", actor_id=user.id, institution_id=user.institution_id,
+               ip=ip, summary=f"2FA failed ({method})")
+        db.commit()
+        raise invalid_code()
+    throttle.clear(db, keys)
+    pair = create_session(db, user, method=_first_factor(mfa_token, "mfa"), mfa_verified=True, ip=ip, ua=ua)
+    db.commit()
+    return pair
+
+
+def send_otp(db: Session, mfa_token: str, channel: str) -> None:
+    """Emails a 6-digit sign-in code (valid 10 minutes) during the second sign-in step."""
+    user = _user_from_mfa_token(db, mfa_token, "mfa")
+    if channel != "email" or "email" not in mfa_methods(db, user):
+        raise ValidationFailed("Email codes aren't available. Use your authenticator app.", code="OTP_UNAVAILABLE")
+    now = utcnow()
+    recent = db.scalar(
+        select(OtpChallenge.id).where(
+            OtpChallenge.user_id == user.id, OtpChallenge.created_at > now - timedelta(seconds=30)
+        )
     )
-    db.add(new_db_refresh)
+    if recent:
+        raise TooManyRequests("A code was just sent. Wait 30 seconds before asking for another.",
+                              headers={"Retry-After": "30"})
+    code = new_numeric_code(6)
+    ch = OtpChallenge(user_id=user.id, channel=channel, code_hash="", created_at=now,
+                      expires_at=now + timedelta(minutes=OtpChallenge.EXPIRY_MINUTES))
+    db.add(ch)
+    db.flush()
+    ch.code_hash = _otp_digest(ch.id, code)
+    send_transactional_email(db, user, "otp_email", {"code": code, "minutes": OtpChallenge.EXPIRY_MINUTES},
+                             key=f"otp:{ch.id}")
     db.commit()
 
-    return TokenPair(
-        access_token=access_token,
-        refresh_token=new_raw_refresh,
-        expires_in=s.access_token_minutes * 60,
+
+def enrollment_user(db: Session, mfa_token: str) -> User:
+    """The user behind an `mfa_enroll` token (2FA required for their role, not yet set up)."""
+    return _user_from_mfa_token(db, mfa_token, "mfa_enroll")
+
+
+def complete_enrollment(
+    db: Session, mfa_token: str, code: str, ip: str | None, ua: str | None
+) -> tuple[list[str], TokenPair]:
+    """Finishes the required 2FA setup during sign-in and signs the user in.
+    Returns (recovery codes, tokens)."""
+    user = enrollment_user(db, mfa_token)
+    codes = totp_confirm(db, user, code, ip)
+    pair = create_session(db, user, method=_first_factor(mfa_token, "mfa_enroll"), mfa_verified=True, ip=ip, ua=ua)
+    db.commit()
+    return codes, pair
+
+
+def totp_begin(db: Session, user: User) -> dict[str, str]:
+    """Starts authenticator setup: returns the secret and an otpauth:// URI for a QR code."""
+    f = db.scalar(select(MfaFactor).where(MfaFactor.user_id == user.id, MfaFactor.kind == "totp"))
+    if f is not None and f.confirmed_at is not None:
+        raise Conflict("An authenticator app is already set up. Remove it before adding a new one.",
+                       code="MFA_ALREADY_ENROLLED")
+    if f is None:
+        f = MfaFactor(user_id=user.id, kind="totp")
+        db.add(f)
+    secret = pyotp.random_base32()
+    f.secret_encrypted = encrypt(secret)
+    f.last_used_step = None
+    db.commit()
+    uri = pyotp.TOTP(secret).provisioning_uri(name=user.email, issuer_name=get_settings().app_name)
+    return {"secret": secret, "otpauth_uri": uri}
+
+
+def _new_recovery_codes(db: Session, user_id: uuid.UUID) -> list[str]:
+    """Replaces any existing recovery codes. The raw codes are returned once, never stored."""
+    db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id))
+    codes = []
+    for _ in range(RECOVERY_CODE_COUNT):
+        raw = "".join(secrets.choice(KEY_ALPHABET) for _ in range(10))
+        codes.append(f"{raw[:5]}-{raw[5:]}")
+        db.add(RecoveryCode(user_id=user_id, code_hash=_recovery_digest(raw)))
+    return codes
+
+
+def totp_confirm(db: Session, user: User, code: str, ip: str | None) -> list[str]:
+    """Finishes setup with a code from the app. Returns fresh recovery codes."""
+    f = db.scalar(select(MfaFactor).where(MfaFactor.user_id == user.id, MfaFactor.kind == "totp"))
+    if f is None or f.confirmed_at is not None:
+        raise ValidationFailed("Start authenticator setup first.", code="MFA_SETUP_NOT_STARTED")
+    if not _verify_totp(f, normalize_code(code), utcnow()):
+        raise invalid_code()
+    f.confirmed_at = utcnow()
+    codes = _new_recovery_codes(db, user.id)
+    record(db, "auth.mfa_enrolled", category="security", actor_id=user.id, institution_id=user.institution_id,
+           ip=ip, summary="Authenticator app added")
+    db.commit()
+    return codes
+
+
+def regenerate_recovery_codes(db: Session, user: User, totp_code: str, ip: str | None) -> list[str]:
+    f = next((f for f in confirmed_factors(db, user.id) if f.kind == "totp"), None)
+    if f is None or not _verify_totp(f, normalize_code(totp_code), utcnow()):
+        db.commit()  # keep the replay-protection step
+        raise invalid_code()
+    codes = _new_recovery_codes(db, user.id)
+    record(db, "auth.recovery_codes_regenerated", category="security", actor_id=user.id,
+           institution_id=user.institution_id, ip=ip, summary="Recovery codes replaced")
+    db.commit()
+    return codes
+
+
+def remove_own_factor(db: Session, user: User, password: str, code: str, ip: str | None) -> None:
+    """Needs the password and a current code (or a recovery code). Refused where 2FA is mandatory."""
+    if mfa_required_for(user):
+        raise PermissionDenied("Two-step verification is required for your role. Ask an administrator to reset "
+                               "it if you lost your device.", code="MFA_REQUIRED_FOR_ROLE")
+    if user.password_hash is not None and not verify_password(password, user.password_hash):
+        raise invalid_credentials()  # accounts that only use Google/Apple have no password to check
+    f = next((f for f in confirmed_factors(db, user.id) if f.kind == "totp"), None)
+    if f is None:
+        raise ValidationFailed("There's no authenticator app to remove.", code="MFA_NOT_ENROLLED")
+    now = utcnow()
+    c = normalize_code(code)
+    if not (_verify_totp(f, c, now) or _verify_recovery(db, user.id, c, now)):
+        db.commit()
+        raise invalid_code()
+    db.delete(f)
+    db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
+    record(db, "auth.mfa_removed", category="security", actor_id=user.id, institution_id=user.institution_id,
+           ip=ip, summary="Authenticator app removed")
+    db.commit()
+
+
+def mfa_status(db: Session, user: User) -> dict[str, Any]:
+    left = db.scalars(select(RecoveryCode.id).where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None)))
+    return {
+        "enrolled": bool(confirmed_factors(db, user.id)),
+        "methods": mfa_methods(db, user),
+        "required_for_role": mfa_required_for(user),
+        "recovery_codes_left": len(left.all()),
+    }
+
+
+#=============================================================================================
+# Email verification                                                                        ||
+#=============================================================================================
+
+def _verify_code_digest(token_id: uuid.UUID, code: str) -> str:
+    return token_digest(f"verifycode:{token_id}:{code}")
+
+
+def issue_email_verification(db: Session, user: User) -> None:
+    """Sends a single-use link and a 6-digit code (both hashed at rest, expiring). Earlier unused ones
+    stop working. The caller commits."""
+    s = get_settings()
+    now = utcnow()
+    db.execute(
+        update(EmailVerificationToken)
+        .where(EmailVerificationToken.user_id == user.id, EmailVerificationToken.used_at.is_(None))
+        .values(used_at=now)
     )
+    raw = new_token(32)
+    t = EmailVerificationToken(
+        user_id=user.id,
+        email=user.email,
+        token_hash=token_digest("verify:" + raw),
+        created_at=now,
+        expires_at=now + timedelta(hours=s.email_verification_hours),
+    )
+    db.add(t)
+    db.flush()
+    code = new_numeric_code(6)
+    t.code_hash = _verify_code_digest(t.id, code)
+    link = f"{s.public_app_url}/verify-email#token={raw}"  # fragment: never sent to servers or logs
+    send_transactional_email(db, user, "email_verification",
+                             {"link": link, "code": code, "hours": s.email_verification_hours},
+                             key=f"verify:{t.id}")
+
+
+def resend_email_verification(db: Session, email: str) -> None:
+    """Public. Always looks successful to the caller (no account enumeration); throttled per email."""
+    now = utcnow()
+    keys = [("verify:" + token_digest(normalize_email(email))[:60], 5)]
+    try:
+        throttle.check(db, keys, now)
+    except TooManyRequests:
+        return
+    throttle.register_failure(db, keys, now)  # counts requests
+    user = db.scalar(select(User).where(User.email == normalize_email(email)))
+    if user is not None and user.status == "active" and user.email_verified_at is None:
+        issue_email_verification(db, user)
+    db.commit()
+
+
+def _complete_email_verification(db: Session, t: EmailVerificationToken, user: User, ip: str | None) -> User:
+    now = utcnow()
+    t.used_at = now
+    user.email_verified_at = now
+    record(db, "auth.email_verified", category="security", actor_id=user.id, institution_id=user.institution_id,
+           ip=ip, summary="Email address confirmed")
+    db.commit()
+    return user
+
+
+def confirm_email_verification(db: Session, raw: str, ip: str | None) -> User:
+    """Confirms with the link token."""
+    now = utcnow()
+    t = db.scalar(select(EmailVerificationToken)
+                  .where(EmailVerificationToken.token_hash == token_digest("verify:" + raw)).with_for_update())
+    user = db.get(User, t.user_id) if t is not None else None
+    if t is None or user is None or t.used_at is not None or _expired(t.expires_at, now) or user.email != t.email:
+        raise AppError("This confirmation link is invalid or has expired. Request a new one.",
+                       code="VERIFY_LINK_INVALID", status_code=400)
+    return _complete_email_verification(db, t, user, ip)
+
+
+def confirm_email_verification_code(db: Session, email: str, code: str, ip: str | None) -> User:
+    """Confirms with the emailed 6-digit code. Unknown emails and wrong codes get the same answer;
+    throttled per email and per IP, and each code allows five wrong tries."""
+    now = utcnow()
+    email = normalize_email(email)
+    keys = [("verifycode:" + token_digest(email)[:60], 10), ("verifycode-ip:" + (ip or "unknown")[:60], 50)]
+    throttle.check(db, keys, now)
+    user = db.scalar(select(User).where(User.email == email))
+    t = None
+    if user is not None:
+        t = db.scalar(
+            select(EmailVerificationToken)
+            .where(
+                EmailVerificationToken.user_id == user.id,
+                EmailVerificationToken.email == email,
+                EmailVerificationToken.used_at.is_(None),
+                EmailVerificationToken.code_hash.is_not(None),
+            )
+            .order_by(EmailVerificationToken.created_at.desc())
+            .limit(1)
+            .with_for_update()
+        )
+    ok = (
+        t is not None
+        and not _expired(t.expires_at, now)
+        and t.code_attempts < EmailVerificationToken.MAX_CODE_ATTEMPTS
+        and constant_time_equals(t.code_hash or "", _verify_code_digest(t.id, code.strip()))
+    )
+    if not ok:
+        if t is not None:
+            t.code_attempts += 1
+        throttle.register_failure(db, keys, now)
+        db.commit()
+        raise invalid_code()
+    assert t is not None and user is not None
+    throttle.clear(db, keys)
+    return _complete_email_verification(db, t, user, ip)
+
+
+#=============================================================================================
+# Password reset                                                                            ||
+#=============================================================================================
+
+def request_password_reset(db: Session, email: str, ip: str | None) -> None:
+    """Public. Always looks successful to the caller (no account enumeration)."""
+    s = get_settings()
+    now = utcnow()
+    keys = [("reset:" + token_digest(normalize_email(email))[:60], 5)]
+    try:
+        throttle.check(db, keys, now)
+    except TooManyRequests:
+        return
+    throttle.register_failure(db, keys, now)  # counts requests, not failures
+    user = db.scalar(select(User).where(User.email == normalize_email(email)))
+    if user is None or user.status != "active":
+        db.commit()
+        return
+    raw = new_token(32)
+    t = PasswordResetToken(user_id=user.id, token_hash=token_digest("reset:" + raw),
+                           expires_at=now + timedelta(minutes=s.password_reset_minutes))
+    db.add(t)
+    db.flush()
+    link = f"{s.public_app_url}/reset-password#token={raw}"
+    send_transactional_email(db, user, "password_reset", {"link": link, "minutes": s.password_reset_minutes},
+                             key=f"reset:{t.id}")
+    record(db, "auth.password_reset_requested", category="security", actor_id=user.id,
+           institution_id=user.institution_id, ip=ip, summary="Password reset requested")
+    db.commit()
+
+
+def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | None) -> None:
+    now = utcnow()
+    t = db.scalar(select(PasswordResetToken)
+                  .where(PasswordResetToken.token_hash == token_digest("reset:" + raw)).with_for_update())
+    user = db.get(User, t.user_id) if t is not None else None
+    if t is None or user is None or t.used_at is not None or _expired(t.expires_at, now):
+        raise AppError("This reset link is invalid or has expired. Request a new one.",
+                       code="RESET_LINK_INVALID", status_code=400)
+    problems = password_problems(new_password, user.email)
+    if problems:
+        raise ValidationFailed(" ".join(problems), code="WEAK_PASSWORD")
+    # Every outstanding reset link for this user stops working.
+    db.execute(update(PasswordResetToken)
+               .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
+               .values(used_at=now))
+    user.password_hash = hash_password(new_password)
+    user.password_changed_at = now
+    user.email_verified_at = user.email_verified_at or now  # the link arrived in their inbox
+    revoke_all_sessions(db, user.id, "password_reset")
+    record(db, "auth.password_reset_completed", category="security", actor_id=user.id,
+           institution_id=user.institution_id, ip=ip, summary="Password reset; all sessions signed out")
+    db.commit()
+
+
+def change_password(
+    db: Session, user: User, current: str, new: str, session_id: uuid.UUID | None, ip: str | None
+) -> None:
+    if not verify_password(current, user.password_hash):
+        raise AppError("Your current password is incorrect.", code="INVALID_CREDENTIALS", status_code=400)
+    problems = password_problems(new, user.email)
+    if problems:
+        raise ValidationFailed(" ".join(problems), code="WEAK_PASSWORD")
+    user.password_hash = hash_password(new)
+    user.password_changed_at = utcnow()
+    revoke_all_sessions(db, user.id, "password_changed", except_id=session_id)
+    record(db, "auth.password_changed", category="security", actor_id=user.id, institution_id=user.institution_id,
+           ip=ip, summary="Password changed; other sessions signed out")
+    db.commit()
+
+
+# ============================================================================================
+# Single Sign-On                                                                            ||
+#=============================================================================================
+#
+# 1. sso_start: a signed, 10-minute `state` (carrying a nonce and a digest of a random "binder" the
+#    browser keeps in an HttpOnly cookie) goes to the provider. A state is useless in any other
+#    browser, which stops login CSRF.
+# 2. sso_sign_in: the provider's code is exchanged and its ID token verified. A known identity signs
+#    in; an unknown one with a verified email is linked to the account with that email; otherwise
+#    the caller gets a short-lived signup token to finish with `sso_signup` (the registration key
+#    or guardian code is still required). Two-step verification applies exactly as for passwords.
+
+OAUTH_STATE_MINUTES = 10
+_NO_USER = uuid.UUID(int=0)  # JWT subject for tokens issued before anyone is signed in
+
+
+def _provider(key: str) -> Any:
+    adapter = sso.get_provider(key)
+    if adapter is None:
+        raise NotFound("That sign-in provider isn't available.", code="SSO_UNKNOWN_PROVIDER")
+    if not adapter.configured():
+        raise AppError("Sign-in with this provider isn't set up yet. Use your email and password.",
+                       code="SSO_NOT_CONFIGURED", status_code=501)
+    return adapter
+
+
+def sso_start(provider: str) -> tuple[str, str]:
+    """Returns (the provider's consent URL, the binder to store in the browser's cookie)."""
+    adapter = _provider(provider)
+    nonce, binder = new_token(16), new_token(24)
+    state = create_jwt_token(
+        _NO_USER, "oauth_state", timedelta(minutes=OAUTH_STATE_MINUTES),
+        {"prv": provider, "nonce": nonce, "bh": token_digest("oauth:" + binder)},
+    )
+    return adapter.authorization_url(state, nonce), binder
+
+
+def _check_state(state: str | None, binder: str | None, provider: str) -> str:
+    """Validates the returned state against this browser's binder. Returns the nonce."""
+    claims = decode_jwt_token(state or "", "oauth_state")
+    if (
+        claims is None
+        or not binder
+        or claims.get("prv") != provider
+        or not constant_time_equals(str(claims.get("bh", "")), token_digest("oauth:" + binder))
+    ):
+        raise AppError("That sign-in attempt expired or didn't start in this browser. Start again.",
+                       code="OAUTH_STATE_INVALID", status_code=400)
+    return str(claims["nonce"])
+
+
+def sso_sign_in(
+    db: Session, provider: str, code: str, state: str | None, binder: str | None, ip: str | None, ua: str | None
+) -> LoginOutcome:
+    adapter = _provider(provider)
+    nonce = _check_state(state, binder, provider)
+    try:
+        ident: sso.Identity = adapter.exchange(code[:2000], nonce)
+    except sso.SsoFailed as exc:
+        record(db, "auth.sso_failed", category="security", ip=ip, summary=f"{provider} sign-in failed",
+               meta={"reason": str(exc)[:100]})
+        db.commit()
+        raise AppError("That sign-in couldn't be completed. Start again.", code="SSO_FAILED", status_code=400) from exc
+    email = normalize_email(ident.email)
+    link = db.scalar(select(SsoIdentity).where(SsoIdentity.provider == provider, SsoIdentity.subject == ident.subject))
+    user = db.get(User, link.user_id) if link is not None else None
+    if user is None and ident.email_verified and email:
+        user = db.scalar(select(User).where(User.email == email))
+        if user is not None:
+            if user.email_verified_at is None:
+                # Whoever created this account never proved they own the address; the provider just
+                # did. Their password must not keep working on the real owner's account.
+                user.password_hash = None
+                revoke_all_sessions(db, user.id, "unverified_account_claimed")
+            db.add(SsoIdentity(user_id=user.id, provider=provider, subject=ident.subject, email=email))
+            record(db, "auth.sso_linked", category="security", actor_id=user.id, institution_id=user.institution_id,
+                   ip=ip, summary=f"{provider} account linked by verified email")
+    if user is None:
+        if not (ident.email_verified and email):
+            raise AppError("Your account with this provider has no confirmed email address.",
+                           code="SSO_EMAIL_UNVERIFIED", status_code=400)
+        token = create_jwt_token(
+            _NO_USER, "sso_signup", timedelta(minutes=get_settings().sso_signup_minutes),
+            {"prv": provider, "sid": ident.subject, "email": email, "name": ident.name},
+        )
+        return LoginOutcome(signup_token=token, signup_email=email, signup_name=ident.name or None)
+    if user.status != "active":
+        db.commit()
+        raise AppError("This account is disabled. Contact your institution.", code="ACCOUNT_DISABLED",
+                       status_code=403)
+    if user.email_verified_at is None and ident.email_verified and email == user.email:
+        user.email_verified_at = utcnow()
+    outcome = _finish_sign_in(db, user, f"sso:{provider}", ip, ua)
+    db.commit()
+    return outcome
+
+
+def sso_signup(
+    db: Session,
+    *,
+    signup_token: str,
+    account_type: str,
+    full_name: str,
+    timezone: str,
+    institution_id: uuid.UUID | None,
+    registration_key: str | None,
+    role_key: str | None,
+    guardian_code: str | None,
+    ip: str | None,
+    ua: str | None,
+) -> LoginOutcome:
+    """Creates the account for a Google/Apple identity, then signs in. The email comes from the
+    provider (inside the signed token), never from the form."""
+    claims = decode_jwt_token(signup_token, "sso_signup")
+    if claims is None:
+        raise AppError("That sign-up link has expired. Start again with Google or Apple.",
+                       code="SSO_SIGNUP_EXPIRED", status_code=400)
+    provider, subject = str(claims["prv"]), str(claims["sid"])
+    if db.scalar(select(SsoIdentity.id).where(SsoIdentity.provider == provider, SsoIdentity.subject == subject)):
+        raise Conflict("This account is already set up. Sign in instead.", code="ACCOUNT_EXISTS")
+    user = signup(
+        db,
+        account_type=account_type,
+        full_name=full_name,
+        email=str(claims["email"]),
+        password=None,
+        institution_id=institution_id,
+        registration_key=registration_key,
+        role_key=role_key,
+        guardian_code=guardian_code,
+        ip=ip,
+        timezone=timezone,
+        sso_identity=sso.Identity(subject, str(claims["email"]), True, str(claims.get("name", ""))),
+        sso_provider=provider,
+    )
+    assert user is not None  # with an SSO identity, signup either creates the user or raises
+    outcome = _finish_sign_in(db, user, f"sso:{provider}", ip, ua)
+    db.commit()
+    return outcome
+
+
+def linked_identities(db: Session, user_id: uuid.UUID) -> list[SsoIdentity]:
+    return list(db.scalars(select(SsoIdentity).where(SsoIdentity.user_id == user_id).order_by(SsoIdentity.created_at)))
+
+
+def unlink_identity(db: Session, user: User, identity_id: uuid.UUID, ip: str | None) -> None:
+    """Refused when it's the only way left to sign in (no password and no other linked account)."""
+    ident = db.get(SsoIdentity, identity_id)
+    if ident is None or ident.user_id != user.id:
+        raise NotFound("We couldn't find that linked account.")
+    if user.password_hash is None and len(linked_identities(db, user.id)) <= 1:
+        raise Conflict("Set a password first (use 'Forgot password'), or you won't be able to sign in.",
+                       code="LAST_SIGN_IN_METHOD")
+    db.delete(ident)
+    record(db, "auth.sso_unlinked", category="security", actor_id=user.id, institution_id=user.institution_id,
+           ip=ip, summary=f"{ident.provider} account unlinked")
+    db.commit()
+
+#=============================================================================================
+# Account recovery by administrators                                                                     ||
+#=============================================================================================
+# For people who lost their phone, got locked out, or think their account was taken over. Needs the
+# `auth.manage` capability (administrators). Administrators can't act on their own account, and
+# only a super administrator can act on a super administrator. Every action needs a reason and is
+# audited; none of them reveals or sets a password.
+
+
+def _recovery_target(db: Session, actor: Any, user_id: uuid.UUID) -> User:
+    target = db.get(User, user_id)
+    if target is None or target.institution_id != actor.institution_id:
+        raise NotFound("We couldn't find that user.")
+    if target.id == actor.id:
+        raise PermissionDenied("You can't do this to your own account. Ask another administrator.",
+                               code="SELF_ACTION_DENIED")
+    if "superadmin" in user_role_keys(target) and "superadmin" not in actor.roles:
+        raise PermissionDenied("Only a super administrator can do this for a super administrator.",
+                               code="ESCALATION_DENIED")
+    return target
+
+
+def _require_reason(reason: str) -> str:
+    reason = reason.strip()
+    if len(reason) < 5:
+        raise ValidationFailed("Add a reason of at least 5 characters.", code="REASON_REQUIRED")
+    return reason[:300]
+
+
+def _locked(db: Session, user: User, now: datetime) -> bool:
+    rows = db.scalars(select(LoginThrottle).where(LoginThrottle.key.in_(throttle.account_keys(user))))
+    return any(as_utc(r.locked_until) is not None and as_utc(r.locked_until) > now for r in rows)
+
+
+def admin_account_status(db: Session, actor: Any, email: str) -> dict[str, Any]:
+    """What an administrator needs to help someone sign in. No secrets, no academic data."""
+    user = db.scalar(select(User).where(User.email == normalize_email(email),
+                                        User.institution_id == actor.institution_id))
+    if user is None:
+        raise NotFound("We couldn't find that user.")
+    now = utcnow()
+    return {
+        "user_id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "status": user.status,
+        "roles": sorted(user_role_keys(user)),
+        "email_verified": user.email_verified_at is not None,
+        "has_password": user.password_hash is not None,
+        "mfa_enrolled": bool(confirmed_factors(db, user.id)),
+        "linked_providers": sorted({i.provider for i in linked_identities(db, user.id)}),
+        "active_sessions": len(list_sessions(db, user.id)),
+        "locked": _locked(db, user, now),
+        "last_login_at": user.last_login_at,
+    }
+
+
+def admin_reset_mfa(db: Session, actor: Any, user_id: uuid.UUID, reason: str) -> None:
+    """Removes the user's authenticator app and recovery codes and signs them out everywhere. If 2FA
+    is required for their role, they set it up again at their next sign-in."""
+    target = _recovery_target(db, actor, user_id)
+    reason = _require_reason(reason)
+    db.execute(delete(MfaFactor).where(MfaFactor.user_id == target.id))
+    db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == target.id))
+    n = revoke_all_sessions(db, target.id, "mfa_reset")
+    record(db, "auth.mfa_reset_by_admin", category="security", actor_id=actor.id, institution_id=target.institution_id,
+           target_type="user", target_id=target.id, ip=actor.ip, summary="Two-step verification reset by administrator",
+           meta={"reason": reason, "sessions_revoked": n})
+    db.commit()
+
+
+def admin_sign_out_user(db: Session, actor: Any, user_id: uuid.UUID, reason: str) -> int:
+    target = _recovery_target(db, actor, user_id)
+    reason = _require_reason(reason)
+    n = revoke_all_sessions(db, target.id, "revoked_by_admin")
+    record(db, "auth.sessions_revoked_by_admin", category="security", actor_id=actor.id,
+           institution_id=target.institution_id, target_type="user", target_id=target.id, ip=actor.ip,
+           summary=f"Signed out of {n} sessions by administrator", meta={"reason": reason})
+    db.commit()
+    return n
+
+
+def admin_unlock_user(db: Session, actor: Any, user_id: uuid.UUID, reason: str) -> None:
+    """Clears the account's sign-in and 2FA lockouts (not the per-IP ones)."""
+    target = _recovery_target(db, actor, user_id)
+    reason = _require_reason(reason)
+    db.execute(delete(LoginThrottle).where(LoginThrottle.key.in_(throttle.account_keys(target))))
+    record(db, "auth.unlocked_by_admin", category="security", actor_id=actor.id, institution_id=target.institution_id,
+           target_type="user", target_id=target.id, ip=actor.ip, summary="Sign-in lockout cleared by administrator",
+           meta={"reason": reason})
+    db.commit()

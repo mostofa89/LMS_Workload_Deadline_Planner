@@ -1,10 +1,11 @@
+"""Application settings, read from the environment and `.env`."""
+
 from __future__ import annotations
 
 import base64
-import os
 import secrets
 from functools import lru_cache
-from typing import Any
+
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -20,18 +21,55 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    env: str = "development"  # development | test | production
+    app_name: str = "LMS Workload & Deadline Planner"
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/lms_workload_planner"
-    password_min_length: int = 8
+    public_app_url: str = "http://localhost:3000"  # the web app
+    api_public_url: str = "http://localhost:3030"  # this API, as the browser reaches it (Apple posts back here)
+
+    # ---- secrets
     jwt_secret: SecretStr = SecretStr("insecure-dev-secret-key-for-jwt-signing-minimum-32-bytes!!")
     jwt_audience: str = "lms-workload-planner"
     jwt_issuer: str = "lms-api"
     encryption_key: SecretStr = SecretStr(_generate_default_fernet_key())
     token_pepper: SecretStr = SecretStr("token-pepper-default-secret-string")
-    public_app_url: str = "http://localhost:3000"
-    refresh_token_days: int = 7
+
+    # ---- passwords and sessions
+    password_min_length: int = 8
     access_token_minutes: int = 15
+    refresh_token_days: int = 7
     cookie_secure: bool = False
     cookie_domain: str | None = None
+
+    # ---- sign-in throttling: the first `login_free_attempts` failures are free, then each failure
+    # doubles the wait (capped at `login_max_delay_seconds`); `login_lockout_threshold` failures
+    # within `login_lockout_minutes` lock the account key for that long.
+    login_free_attempts: int = 3
+    login_max_delay_seconds: int = 30
+    login_lockout_threshold: int = 10
+    login_lockout_minutes: int = 15
+
+    # ---- two-step verification
+    mfa_token_minutes: int = 5
+    mfa_email_otp_enabled: bool = True
+    mfa_required_roles: list[str] = ["admin", "superadmin"]
+
+    # ---- email verification and password reset
+    require_email_verification: bool = True
+    email_verification_hours: int = 48
+    password_reset_minutes: int = 30
+
+    # ---- sign in with Google / Apple (OpenID Connect). A provider is offered only when its
+    # credentials are set. Register these redirect URIs with the provider:
+    #   Google: {public_app_url}/sso/callback/google
+    #   Apple:  {api_public_url}/api/v1/auth/sso/apple/return
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
+    apple_client_id: str = ""  # the Services ID
+    apple_team_id: str = ""
+    apple_key_id: str = ""
+    apple_private_key: SecretStr = SecretStr("")  # contents of the .p8 key file
+    sso_signup_minutes: int = 20
 
     @field_validator("DATABASE_URL", mode="after")
     @classmethod
@@ -45,26 +83,8 @@ class Settings(BaseSettings):
 
 
 @lru_cache
-def _get_app_settings() -> Settings:
+def get_settings() -> Settings:
     return Settings()
 
 
-def get_settings(*args: Any, **kwargs: Any) -> Any:
-    """Retrieve global application settings or an institution-scoped setting."""
-    if not args and not kwargs:
-        return _get_app_settings()
-
-    if len(args) >= 3:
-        _db, _inst_id, key = args[0], args[1], args[2]
-        default = args[3] if len(args) > 3 else kwargs.get("default", None)
-        defaults = {
-            "signup.student_open": True,
-            "signup.parent_open": True,
-            "signup.student_email_domains": [],
-        }
-        return defaults.get(key, default)
-
-    return _get_app_settings()
-
-
-settings: Settings = _get_app_settings()
+settings: Settings = get_settings()
