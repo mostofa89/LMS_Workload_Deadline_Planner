@@ -543,7 +543,7 @@ def ui_create_extension(
 ) -> dict[str, Any]:
     a = get(db, assessment_id)
     r = request(db, p, a, reason, requested, file_ids)
-    db.commit()
+    db.flush()
     return _extension_out(db, r)
 
 
@@ -556,7 +556,7 @@ def ui_review_extension(
         raise NotFound()
     action = {"approved": "approve", "rejected": "reject", "counter_offered": "counter"}[decision]
     r = decide(db, p, r, action, comment, approved if action == "counter" else None)
-    db.commit()
+    db.flush()
     return _extension_out(db, r)
 
 
@@ -566,7 +566,7 @@ def ui_withdraw_extension(db: Session, p: Principal, request_id: uuid.UUID) -> d
     if r is None:
         raise NotFound()
     r = withdraw(db, p, r)
-    db.commit()
+    db.flush()
     return _extension_out(db, r)
 
 
@@ -633,7 +633,7 @@ def ui_advise_extension(db: Session, p: Principal, rid: uuid.UUID, recommendatio
     if req is None:
         raise NotFound()
     review_extension(db, p, req, recommendation, comment)
-    db.commit()
+    db.flush()
     return _extension_out(db, req)
 
 

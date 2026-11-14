@@ -137,7 +137,7 @@ def ui_update_threshold(db: Session, p: Principal, tid: str, value: str) -> dict
         cur[sub] = parsed
         parsed = cur
     actions.change_setting(db, p, key, parsed)
-    db.commit()
+    db.flush()
     return next(t for t in ui_thresholds(db, p) if t["id"] == tid)
 
 
@@ -170,7 +170,7 @@ def reset_setting(db: Session, p: Principal, key: str) -> dict[str, Any]:
             summary=f"Setting {key} reset to default",
             meta={"before": old, "after": d.default},
         )
-    db.commit()
+    db.flush()
     return {"key": key, "value": d.default, "default": d.default, "description": d.description, "overridden": False}
 
 

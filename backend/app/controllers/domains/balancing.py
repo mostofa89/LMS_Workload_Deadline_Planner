@@ -251,7 +251,7 @@ def ui_review_swap(db: Session, p: Principal, swap_id: uuid.UUID, decision: str,
     if r is None:
         raise NotFound()
     decide_swap(db, p, r, decision == "approved", comment)
-    db.commit()
+    db.flush()
     return next(x for x in ui_swaps(db, p) if x["id"] == str(swap_id))
 
 

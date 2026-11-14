@@ -608,7 +608,7 @@ def ui_create_registration_key(
         ip=p.ip,
         actor=p,
     )
-    db.commit()
+    db.flush()
     return _ui_key_out(db, k, raw)
 
 
@@ -616,7 +616,7 @@ def ui_create_registration_key(
 def ui_revoke_registration_key(db: Session, p: Principal, key_id: uuid.UUID) -> dict[str, Any]:
     k = _own_key(db, p, key_id)
     revoke_registration_key(db, k, p.id, p.ip)
-    db.commit()
+    db.flush()
     return _ui_key_out(db, k)
 
 
@@ -637,7 +637,7 @@ def ui_delete_registration_key(db: Session, p: Principal, key_id: uuid.UUID) -> 
         summary=f"Deleted key ••••{k.key_hint}",
     )
     db.delete(k)
-    db.commit()
+    db.flush()
     return {"deleted": True}
 
 
@@ -681,7 +681,7 @@ def ui_create_family_invite(
     inv, raw = create_guardian_invite(db, p, fields or ceiling, notify=True)
     inv.guardian_email = normalize_email(email) if email.strip() else ""
     inv.relation = relation.strip()[:40]
-    db.commit()
+    db.flush()
     return _ui_invite_out(db, inv, p.user, raw)
 
 
@@ -690,7 +690,7 @@ def ui_revoke_family_invite(db: Session, p: Principal, invite_id: uuid.UUID) -> 
     if inv is None:
         raise NotFound()
     revoke_guardian_invite(db, p, inv)
-    db.commit()
+    db.flush()
     return _ui_invite_out(db, inv, p.user)
 
 
@@ -736,5 +736,5 @@ def sso_signup(
     )
     assert user is not None  # the SSO path either creates the user or raises
     out = _sso_session(db, user, provider, ip, ua)
-    db.commit()
+    db.flush()
     return out

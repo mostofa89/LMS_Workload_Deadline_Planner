@@ -446,11 +446,11 @@ def ui_schedule_exam(db: Session, p: Principal, body: dict[str, Any]) -> dict[st
         staff.append(str(u.id))
     s.invigilator_ids = staff
     s.seats = int(body["seats"]) if body.get("seats") else None
-    db.commit()
+    db.flush()
     return next(x for x in ui_exams(db, p) if x["id"] == str(aid))
 
 
 def ui_publish_exams(db: Session, p: Principal, confirm: bool) -> dict[str, Any]:
     at, n = exams_publish(db, p, _current_term_or_404(db, p), confirm)
-    db.commit()
+    db.flush()
     return {"ok": True, "publishedAt": _iso(at), "notified": n}

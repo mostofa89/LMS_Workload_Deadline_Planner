@@ -238,7 +238,7 @@ def assign_advisor(db: Session, actor: Principal, advisor_id: uuid.UUID, student
 # Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
 def ui_add_intervention(db: Session, p: Principal, student_id: uuid.UUID, body: Any) -> dict[str, Any]:
     iv = create_intervention(db, p, student_id, InterventionIn(**body))
-    db.commit()
+    db.flush()
     return {"id": str(iv.id), "kind": iv.kind, "summary": iv.summary, "followUpOn": _iso(iv.follow_up_on)}
 
 

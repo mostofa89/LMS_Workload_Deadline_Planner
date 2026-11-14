@@ -227,13 +227,13 @@ def ui_study_blocks(db: Session, p: Principal) -> list[dict[str, Any]]:
 def ui_generate_plan(db: Session, p: Principal) -> list[dict[str, Any]]:
     p.require("studyplan.manage")
     regenerate(db, p.user)
-    db.commit()
+    db.flush()
     return ui_study_blocks(db, p)
 
 
 def ui_accept_block(db: Session, p: Principal, block_id: uuid.UUID) -> dict[str, Any]:
     b = accept_block(db, p, block_id)
-    db.commit()
+    db.flush()
     return _ui_block_out(db, b, zone(p.user.timezone), utcnow())
 
 
@@ -246,13 +246,13 @@ def ui_move_block(db: Session, p: Principal, block_id: uuid.UUID, day: str, star
     except ValueError as exc:
         raise ValidationFailed("Give a valid date and times.") from exc
     b = move_block(db, p, block_id, s_at, e_at)
-    db.commit()
+    db.flush()
     return _ui_block_out(db, b, tz, utcnow())
 
 
 def ui_delete_block(db: Session, p: Principal, block_id: uuid.UUID) -> dict[str, Any]:
     delete_block(db, p, block_id)
-    db.commit()
+    db.flush()
     return {"deleted": True}
 
 
@@ -419,7 +419,7 @@ def ui_log_timer(
         aid = None
     end = min(when, utcnow()) if when is not None else utcnow()
     t = manual_entry(db, p, aid, end - timedelta(minutes=max(1, minutes)), end, note or "Focus session")
-    db.commit()
+    db.flush()
     return _timer_out(db, t, zone(p.user.timezone))
 
 

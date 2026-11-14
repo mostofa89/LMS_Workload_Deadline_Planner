@@ -154,4 +154,6 @@ def dispute(
 @router.post("/{rid}/advise")
 def extension_advise(rid: uuid.UUID, body: schemas.ExtensionReviewIn, p: Principal = P, db: Session = DB) -> J:
     """F7 — an Academic Advisor or the Help Desk records a review on an extension request (no decision)."""
-    return extensions.ui_advise_extension(db, p, rid, body.recommendation, body.comment)
+    out = extensions.ui_advise_extension(db, p, rid, body.recommendation, body.comment)
+    db.commit()
+    return out

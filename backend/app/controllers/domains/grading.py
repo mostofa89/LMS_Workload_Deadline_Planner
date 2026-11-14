@@ -305,7 +305,7 @@ def ui_submit(
         if f is None or f.owner_id != p.id:
             raise ValidationFailed("Upload the file again, then submit.", code="FILE_NOT_FOUND")
     sub = submit(db, p, a, note, file_id)
-    db.commit()
+    db.flush()
     return _submission_out(db, sub)
 
 

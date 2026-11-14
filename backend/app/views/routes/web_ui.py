@@ -64,7 +64,9 @@ router = APIRouter(prefix="/app", tags=["web-ui"])
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 @router.post("/lessons/{lesson_id}/complete")
 def ui_complete_lesson(lesson_id: uuid.UUID, body: schemas.UILessonIn, p: Principal = P, db: Session = DB) -> J:
-    return identity.ui_complete_lesson(db, p, lesson_id, body.done)
+    out = identity.ui_complete_lesson(db, p, lesson_id, body.done)
+    db.commit()
+    return out
 
 
 # Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
@@ -76,7 +78,9 @@ def ui_users(p: Principal = P, db: Session = DB) -> L:
 # Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
 @router.post("/administrators", status_code=201)
 def ui_grant_admin(body: schemas.UIAdminGrantIn, p: Principal = P, db: Session = DB) -> J:
-    return access_control.ui_grant_admin(db, p, str(body.email), body.role)
+    out = access_control.ui_grant_admin(db, p, str(body.email), body.role)
+    db.commit()
+    return out
 
 
 # Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
@@ -84,7 +88,9 @@ def ui_grant_admin(body: schemas.UIAdminGrantIn, p: Principal = P, db: Session =
 def ui_revoke_admin(
     user_id: uuid.UUID, role: Literal["admin", "superadmin"] = Query(...), p: Principal = P, db: Session = DB
 ) -> J:
-    return access_control.ui_revoke_admin(db, p, user_id, role)
+    out = access_control.ui_revoke_admin(db, p, user_id, role)
+    db.commit()
+    return out
 
 
 # Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
@@ -104,7 +110,9 @@ def ui_role_permissions(role_key: str, p: Principal = P, db: Session = DB) -> J:
 def ui_update_role_permissions(role_key: str, body: schemas.UIPermissionsIn, p: Principal = P, db: Session = DB) -> J:
     if body.reset:
         return access_control.ui_reset_role_permissions(db, p, role_key)
-    return access_control.ui_update_role_permissions(db, p, role_key, body.overrides)
+    out = access_control.ui_update_role_permissions(db, p, role_key, body.overrides)
+    db.commit()
+    return out
 
 
 # Feature F3 / FR-03 — Profile and Notification Preferences (Owner: Member 1)
@@ -129,7 +137,9 @@ def ui_course_catalog(p: Principal = P, db: Session = DB) -> L:
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 @router.post("/courses/{course_id}/enroll", status_code=201)
 def ui_enroll_course(course_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return courses.ui_enroll_in_course(db, p, course_id)
+    out = courses.ui_enroll_in_course(db, p, course_id)
+    db.commit()
+    return out
 
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
@@ -191,9 +201,9 @@ def ui_extensions(p: Principal = P, db: Session = DB) -> L:
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 @router.post("/extensions", status_code=201)
 def ui_create_extension(body: schemas.UIExtensionIn, p: Principal = P, db: Session = DB) -> J:
-    return extensions.ui_create_extension(
-        db, p, body.assignment_id, body.reason, body.requested_deadline, body.file_ids
-    )
+    out = extensions.ui_create_extension(db, p, body.assignment_id, body.reason, body.requested_deadline, body.file_ids)
+    db.commit()
+    return out
 
 
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
@@ -201,13 +211,17 @@ def ui_create_extension(body: schemas.UIExtensionIn, p: Principal = P, db: Sessi
 def ui_review_extension(
     request_id: uuid.UUID, body: schemas.UIExtensionReviewIn, p: Principal = P, db: Session = DB
 ) -> J:
-    return extensions.ui_review_extension(db, p, request_id, body.decision, body.comment, body.approved_deadline)
+    out = extensions.ui_review_extension(db, p, request_id, body.decision, body.comment, body.approved_deadline)
+    db.commit()
+    return out
 
 
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 @router.post("/extensions/{request_id}/withdraw")
 def ui_withdraw_extension(request_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return extensions.ui_withdraw_extension(db, p, request_id)
+    out = extensions.ui_withdraw_extension(db, p, request_id)
+    db.commit()
+    return out
 
 
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
@@ -221,7 +235,9 @@ def ui_advisee_extensions(p: Principal = P, db: Session = DB) -> L:
 @router.post("/extensions/{rid}/advise")
 def ui_extension_advise(rid: uuid.UUID, body: schemas.ExtensionReviewIn, p: Principal = P, db: Session = DB) -> J:
     """F7 — same as POST /extensions/{rid}/advise, in the web UI's shape."""
-    return extensions.ui_advise_extension(db, p, rid, body.recommendation, body.comment)
+    out = extensions.ui_advise_extension(db, p, rid, body.recommendation, body.comment)
+    db.commit()
+    return out
 
 
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
@@ -237,7 +253,9 @@ def ui_support_disputes(p: Principal = P, db: Session = DB) -> L:
 # Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
 @router.post("/assignments/{assessment_id}/submit", status_code=201)
 def ui_submit(assessment_id: uuid.UUID, body: schemas.UISubmitIn, p: Principal = P, db: Session = DB) -> J:
-    return grading.ui_submit(db, p, assessment_id, body.note, body.file_id)
+    out = grading.ui_submit(db, p, assessment_id, body.note, body.file_id)
+    db.commit()
+    return out
 
 
 # Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
@@ -334,25 +352,33 @@ def ui_study_blocks(p: Principal = P, db: Session = DB) -> L:
 # Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 @router.post("/study-blocks/generate")
 def ui_generate_plan(p: Principal = P, db: Session = DB) -> L:
-    return planner.ui_generate_plan(db, p)
+    out = planner.ui_generate_plan(db, p)
+    db.commit()
+    return out
 
 
 # Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 @router.post("/study-blocks/{block_id}/accept")
 def ui_accept_block(block_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return planner.ui_accept_block(db, p, block_id)
+    out = planner.ui_accept_block(db, p, block_id)
+    db.commit()
+    return out
 
 
 # Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 @router.patch("/study-blocks/{block_id}")
 def ui_move_block(block_id: uuid.UUID, body: schemas.UIBlockMoveIn, p: Principal = P, db: Session = DB) -> J:
-    return planner.ui_move_block(db, p, block_id, body.date, body.start_time, body.end_time)
+    out = planner.ui_move_block(db, p, block_id, body.date, body.start_time, body.end_time)
+    db.commit()
+    return out
 
 
 # Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 @router.delete("/study-blocks/{block_id}")
 def ui_delete_block(block_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return planner.ui_delete_block(db, p, block_id)
+    out = planner.ui_delete_block(db, p, block_id)
+    db.commit()
+    return out
 
 
 # Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
@@ -371,7 +397,9 @@ def ui_swaps(p: Principal = P, db: Session = DB) -> L:
 @router.post("/deadline-swaps/{swap_id}/review")
 def ui_review_swap(swap_id: uuid.UUID, body: schemas.UISwapReviewIn, p: Principal = P, db: Session = DB) -> J:
     comment = body.comment.strip() or ("Approved." if body.decision == "approved" else "Not approved.")
-    return balancing.ui_review_swap(db, p, swap_id, body.decision, comment)
+    out = balancing.ui_review_swap(db, p, swap_id, body.decision, comment)
+    db.commit()
+    return out
 
 
 # Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
@@ -389,7 +417,9 @@ def ui_timer_sessions(p: Principal = P, db: Session = DB) -> L:
 # Feature F16 / FR-16 — Time Tracking per Task (Owner: Member 3)
 @router.post("/timer-sessions", status_code=201)
 def ui_log_timer(body: schemas.UITimerIn, p: Principal = P, db: Session = DB) -> J:
-    return planner.ui_log_timer(db, p, body.task_id, body.minutes, body.mode, body.task_title, body.date)
+    out = planner.ui_log_timer(db, p, body.task_id, body.minutes, body.mode, body.task_title, body.date)
+    db.commit()
+    return out
 
 
 # Feature F16 / FR-16 — Time Tracking per Task (Owner: Member 3)
@@ -418,19 +448,25 @@ def ui_notifications(p: Principal = P, db: Session = DB) -> L:
 # Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
 @router.post("/notifications/read-all")
 def ui_notifications_read_all(p: Principal = P, db: Session = DB) -> J:
-    return notifications.ui_notifications_read_all(db, p)
+    out = notifications.ui_notifications_read_all(db, p)
+    db.commit()
+    return out
 
 
 # Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
 @router.post("/notifications/{nid}/read")
 def ui_notification_read(nid: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return notifications.ui_notification_read(db, p, nid)
+    out = notifications.ui_notification_read(db, p, nid)
+    db.commit()
+    return out
 
 
 # Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
 @router.delete("/notifications/{nid}")
 def ui_notification_delete(nid: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return notifications.ui_notification_delete(db, p, nid)
+    out = notifications.ui_notification_delete(db, p, nid)
+    db.commit()
+    return out
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
@@ -448,7 +484,9 @@ def ui_project_chat(board_id: uuid.UUID, p: Principal = P, db: Session = DB) -> 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @router.patch("/kanban/projects/{board_id}/roles")
 def ui_project_roles(board_id: uuid.UUID, body: schemas.UIProjectRolesIn, p: Principal = P, db: Session = DB) -> J:
-    return project_boards.ui_kanban_update_roles(db, p, board_id, body.model_dump(mode="json"))
+    out = project_boards.ui_kanban_update_roles(db, p, board_id, body.model_dump(mode="json"))
+    db.commit()
+    return out
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
@@ -464,7 +502,9 @@ def ui_assign_project_groups(
     assessment_id: uuid.UUID, body: schemas.UIGroupAssignIn, p: Principal = P, db: Session = DB
 ) -> J:
     """Places every enrolled student without a group into one, at random and evenly."""
-    return project_boards.ui_assign_project_groups(db, p, assessment_id, body.group_size)
+    out = project_boards.ui_assign_project_groups(db, p, assessment_id, body.group_size)
+    db.commit()
+    return out
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
@@ -472,7 +512,9 @@ def ui_assign_project_groups(
 def ui_move_group_member(
     assessment_id: uuid.UUID, body: schemas.UIGroupMoveIn, p: Principal = P, db: Session = DB
 ) -> J:
-    return project_boards.ui_move_group_member(db, p, assessment_id, body.student_id, body.board_id)
+    out = project_boards.ui_move_group_member(db, p, assessment_id, body.student_id, body.board_id)
+    db.commit()
+    return out
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
@@ -491,26 +533,34 @@ def ui_kanban_activity(p: Principal = P, db: Session = DB) -> L:
 @router.post("/kanban/tasks", status_code=201)
 def ui_kanban_create(body: schemas.UIKanbanIn, p: Principal = P, db: Session = DB) -> J:
     data = body.model_dump(by_alias=True, mode="json")
-    return project_boards.ui_kanban_create(db, p, data)
+    out = project_boards.ui_kanban_create(db, p, data)
+    db.commit()
+    return out
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @router.post("/kanban/tasks/{card_id}/move")
 def ui_kanban_move(card_id: uuid.UUID, body: schemas.UIColumnIn, p: Principal = P, db: Session = DB) -> J:
-    return project_boards.ui_kanban_move(db, p, card_id, body.column)
+    out = project_boards.ui_kanban_move(db, p, card_id, body.column)
+    db.commit()
+    return out
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @router.patch("/kanban/tasks/{card_id}")
 def ui_kanban_update(card_id: uuid.UUID, body: schemas.UIKanbanPatch, p: Principal = P, db: Session = DB) -> J:
     data = body.model_dump(by_alias=True, mode="json", exclude_unset=True)
-    return project_boards.ui_kanban_update(db, p, card_id, data)
+    out = project_boards.ui_kanban_update(db, p, card_id, data)
+    db.commit()
+    return out
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @router.delete("/kanban/tasks/{card_id}")
 def ui_kanban_delete(card_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return project_boards.ui_kanban_delete(db, p, card_id)
+    out = project_boards.ui_kanban_delete(db, p, card_id)
+    db.commit()
+    return out
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
@@ -528,31 +578,41 @@ def ui_discussions(p: Principal = P, db: Session = DB) -> L:
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @router.post("/discussions", status_code=201)
 def ui_create_discussion(body: schemas.UIDiscussionIn, p: Principal = P, db: Session = DB) -> J:
-    return discussions.ui_create_discussion(db, p, body.assignment_id, body.title, body.body, body.tags)
+    out = discussions.ui_create_discussion(db, p, body.assignment_id, body.title, body.body, body.tags)
+    db.commit()
+    return out
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @router.post("/discussions/{thread_id}/reply")
 def ui_reply_discussion(thread_id: uuid.UUID, body: schemas.UITextIn, p: Principal = P, db: Session = DB) -> J:
-    return discussions.ui_reply_discussion(db, p, thread_id, body.text)
+    out = discussions.ui_reply_discussion(db, p, thread_id, body.text)
+    db.commit()
+    return out
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @router.post("/discussions/{thread_id}/like")
 def ui_like_discussion(thread_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return discussions.ui_like_discussion(db, p, thread_id)
+    out = discussions.ui_like_discussion(db, p, thread_id)
+    db.commit()
+    return out
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @router.post("/discussions/{thread_id}/view")
 def ui_view_discussion(thread_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return discussions.ui_view_discussion(db, p, thread_id)
+    out = discussions.ui_view_discussion(db, p, thread_id)
+    db.commit()
+    return out
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @router.post("/discussions/{thread_id}/accept-reply")
 def ui_accept_reply(thread_id: uuid.UUID, body: schemas.UIAcceptIn, p: Principal = P, db: Session = DB) -> J:
-    return discussions.ui_accept_reply(db, p, thread_id, body.reply_id)
+    out = discussions.ui_accept_reply(db, p, thread_id, body.reply_id)
+    db.commit()
+    return out
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
@@ -564,9 +624,9 @@ def ui_announcements(p: Principal = P, db: Session = DB) -> L:
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @router.post("/announcements", status_code=201)
 def ui_create_announcement(body: schemas.UIAnnouncementIn, p: Principal = P, db: Session = DB) -> J:
-    return discussions.ui_create_announcement(
-        db, p, body.course_id, body.title, body.body, body.pinned, body.publish_at
-    )
+    out = discussions.ui_create_announcement(db, p, body.course_id, body.title, body.body, body.pinned, body.publish_at)
+    db.commit()
+    return out
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
@@ -578,19 +638,25 @@ def ui_conversations(p: Principal = P, db: Session = DB) -> L:
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @router.post("/conversations", status_code=201)
 def ui_start_conversation(body: schemas.UIConversationIn, p: Principal = P, db: Session = DB) -> J:
-    return discussions.ui_start_conversation(db, p, body.recipient_ids, body.subject, body.body)
+    out = discussions.ui_start_conversation(db, p, body.recipient_ids, body.subject, body.body)
+    db.commit()
+    return out
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @router.get("/conversations/{conversation_id}/messages")
 def ui_messages(conversation_id: uuid.UUID, p: Principal = P, db: Session = DB) -> L:
-    return discussions.ui_messages(db, p, conversation_id)
+    out = discussions.ui_messages(db, p, conversation_id)
+    db.commit()
+    return out
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @router.post("/conversations/{conversation_id}/messages", status_code=201)
 def ui_send_message(conversation_id: uuid.UUID, body: schemas.UIMessageIn, p: Principal = P, db: Session = DB) -> J:
-    return discussions.ui_send_message(db, p, conversation_id, body.body)
+    out = discussions.ui_send_message(db, p, conversation_id, body.body)
+    db.commit()
+    return out
 
 
 # Feature F21 / FR-21 — Submission and Progress Analytics (Owner: Member 4)
@@ -638,7 +704,9 @@ def ui_thresholds(p: Principal = P, db: Session = DB) -> L:
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @router.post("/system-thresholds/{threshold_id}")
 def ui_update_threshold(threshold_id: str, body: schemas.UIValueIn, p: Principal = P, db: Session = DB) -> J:
-    return audit_config.ui_update_threshold(db, p, threshold_id, body.value)
+    out = audit_config.ui_update_threshold(db, p, threshold_id, body.value)
+    db.commit()
+    return out
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
@@ -698,13 +766,17 @@ def ui_exams(p: Principal = P, db: Session = DB) -> L:
 # Feature F27 / FR-27 — Exam Timetable [extra feature, no owner in the team table]
 @router.post("/exams", status_code=201)
 def ui_schedule_exam(body: schemas.UIExamIn, p: Principal = P, db: Session = DB) -> J:
-    return exams.ui_schedule_exam(db, p, body.model_dump(by_alias=True, mode="json"))
+    out = exams.ui_schedule_exam(db, p, body.model_dump(by_alias=True, mode="json"))
+    db.commit()
+    return out
 
 
 # Feature F27 / FR-27 — Exam Timetable [extra feature, no owner in the team table]
 @router.post("/exams/publish")
 def ui_publish_exams(body: schemas.UIConfirmIn, p: Principal = P, db: Session = DB) -> J:
-    return exams.ui_publish_exams(db, p, body.confirm)
+    out = exams.ui_publish_exams(db, p, body.confirm)
+    db.commit()
+    return out
 
 
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
@@ -716,19 +788,25 @@ def ui_tickets(p: Principal = P, db: Session = DB) -> L:
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 @router.post("/tickets", status_code=201)
 def ui_create_ticket(body: schemas.UITicketIn, p: Principal = P, db: Session = DB) -> J:
-    return support.ui_create_ticket(db, p, body.subject, body.description, body.category, body.priority)
+    out = support.ui_create_ticket(db, p, body.subject, body.description, body.category, body.priority)
+    db.commit()
+    return out
 
 
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 @router.post("/tickets/{ticket_id}/reply")
 def ui_reply_ticket(ticket_id: uuid.UUID, body: schemas.UITicketReplyIn, p: Principal = P, db: Session = DB) -> J:
-    return support.ui_reply_ticket(db, p, ticket_id, body.text, body.internal)
+    out = support.ui_reply_ticket(db, p, ticket_id, body.text, body.internal)
+    db.commit()
+    return out
 
 
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 @router.post("/tickets/{ticket_id}/status")
 def ui_ticket_status(ticket_id: uuid.UUID, body: schemas.UITicketStatusIn, p: Principal = P, db: Session = DB) -> J:
-    return support.ui_ticket_status(db, p, ticket_id, body.status)
+    out = support.ui_ticket_status(db, p, ticket_id, body.status)
+    db.commit()
+    return out
 
 
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
@@ -740,7 +818,9 @@ def ui_support_lookup(q: str = Query("", max_length=80), p: Principal = P, db: S
 # Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
 @router.post("/advisees/{student_id}/interventions", status_code=201)
 def ui_add_intervention(student_id: uuid.UUID, body: schemas.UIInterventionIn, p: Principal = P, db: Session = DB) -> J:
-    return advising.ui_add_intervention(db, p, student_id, body.model_dump())
+    out = advising.ui_add_intervention(db, p, student_id, body.model_dump())
+    db.commit()
+    return out
 
 
 # Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
@@ -758,19 +838,25 @@ def ui_registration_keys(p: Principal = P, db: Session = DB) -> L:
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @router.post("/registration-keys", status_code=201)
 def ui_create_registration_key(body: schemas.UIRegKeyIn, p: Principal = P, db: Session = DB) -> J:
-    return self_signup.ui_create_registration_key(db, p, body.role, body.note, body.max_uses, body.expires_in_days)
+    out = self_signup.ui_create_registration_key(db, p, body.role, body.note, body.max_uses, body.expires_in_days)
+    db.commit()
+    return out
 
 
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @router.post("/registration-keys/{key_id}/revoke")
 def ui_revoke_registration_key(key_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return self_signup.ui_revoke_registration_key(db, p, key_id)
+    out = self_signup.ui_revoke_registration_key(db, p, key_id)
+    db.commit()
+    return out
 
 
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @router.delete("/registration-keys/{key_id}")
 def ui_delete_registration_key(key_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return self_signup.ui_delete_registration_key(db, p, key_id)
+    out = self_signup.ui_delete_registration_key(db, p, key_id)
+    db.commit()
+    return out
 
 
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
@@ -782,13 +868,17 @@ def ui_family_invites(p: Principal = P, db: Session = DB) -> L:
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @router.post("/family-invites", status_code=201)
 def ui_create_family_invite(body: schemas.UIFamilyInviteIn, p: Principal = P, db: Session = DB) -> J:
-    return self_signup.ui_create_family_invite(db, p, body.guardian_email, body.relation, body.permitted_fields)
+    out = self_signup.ui_create_family_invite(db, p, body.guardian_email, body.relation, body.permitted_fields)
+    db.commit()
+    return out
 
 
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @router.post("/family-invites/{invite_id}/revoke")
 def ui_revoke_family_invite(invite_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return self_signup.ui_revoke_family_invite(db, p, invite_id)
+    out = self_signup.ui_revoke_family_invite(db, p, invite_id)
+    db.commit()
+    return out
 
 
 # Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]

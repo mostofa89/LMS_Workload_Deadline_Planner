@@ -381,7 +381,7 @@ def ui_create_discussion(
         tags=[x.strip()[:30] for x in tags if x.strip()][:5],
     )
     db.add(t)
-    db.commit()
+    db.flush()
     return _discussion_out(db, p, t, a, db.get(Section, a.section_id))  # type: ignore[arg-type]
 
 
@@ -391,7 +391,7 @@ def ui_reply_discussion(db: Session, p: Principal, thread_id: uuid.UUID, text: s
     if not text.strip():
         raise ValidationFailed("Write a reply first.")
     add_post(db, p, t, text.strip(), None, [])
-    db.commit()
+    db.flush()
     return _discussion_out(db, p, t, a, sec)
 
 
@@ -403,7 +403,7 @@ def ui_like_discussion(db: Session, p: Principal, thread_id: uuid.UUID) -> dict[
         db.add(DiscussionLike(thread_id=t.id, user_id=p.id))
     else:
         db.delete(row)
-    db.commit()
+    db.flush()
     return _discussion_out(db, p, t, a, sec)
 
 
@@ -413,7 +413,7 @@ def ui_view_discussion(db: Session, p: Principal, thread_id: uuid.UUID) -> dict[
     db.execute(
         update(DiscussionThread).where(DiscussionThread.id == t.id).values(view_count=DiscussionThread.view_count + 1)
     )
-    db.commit()
+    db.flush()
     db.refresh(t)
     return _discussion_out(db, p, t, a, sec)
 
@@ -421,7 +421,7 @@ def ui_view_discussion(db: Session, p: Principal, thread_id: uuid.UUID) -> dict[
 def ui_accept_reply(db: Session, p: Principal, thread_id: uuid.UUID, post_id: uuid.UUID) -> dict[str, Any]:
     t, a, sec = _thread(db, p, thread_id)
     accept_answer(db, p, t, post_id)
-    db.commit()
+    db.flush()
     return _discussion_out(db, p, t, a, sec)
 
 
@@ -460,7 +460,7 @@ def ui_create_announcement(
     db: Session, p: Principal, section_id: uuid.UUID, title: str, body: str, pinned: bool, publish_at: datetime | None
 ) -> dict[str, Any]:
     x = create_announcement(db, p, "section", section_id, title, body, pinned, publish_at)
-    db.commit()
+    db.flush()
     return _announcement_ui(db, x, utcnow())
 
 
@@ -543,7 +543,7 @@ def ui_messages(db: Session, p: Principal, conversation_id: uuid.UUID) -> list[d
         .limit(500)
     ).all()
     m.last_read_at = utcnow()
-    db.commit()
+    db.flush()
     return [
         {
             "id": str(x.id),
@@ -574,7 +574,7 @@ def ui_send_message(db: Session, p: Principal, conversation_id: uuid.UUID, body:
             u = db.get(User, mem.user_id)
             if u is not None:
                 realtime.queue_event(db, u.id, {"type": "message", "conversation_id": str(c.id)})
-    db.commit()
+    db.flush()
     return {
         "id": str(msg.id),
         "senderId": str(p.id),

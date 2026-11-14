@@ -80,6 +80,7 @@ def demo_token(
     body: schemas.UIDemoTokenIn, request: Request, response: Response, db: Session = Depends(get_db)
 ) -> schemas.TokenOut:
     pair = identity.demo_session(db, body.role, client_ip(request), request.headers.get("user-agent"))
+    db.commit()
     return _token_out(response, pair)
 
 
@@ -99,6 +100,7 @@ def mfa_verify(
 def mfa_send_code(body: schemas.SendCodeIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
     middleware.enforce_email_send("otp:" + body.mfa_token[-24:], client_ip(request))
     identity.send_otp(db, body.mfa_token, body.channel)
+    db.commit()
     return schemas.MessageOut(message="Code sent. It expires in 10 minutes.")
 
 
@@ -265,6 +267,7 @@ def resend_verification(
 ) -> schemas.MessageOut:
     middleware.enforce_email_send(body.email, client_ip(request))
     identity.resend_email_verification(db, body.email)
+    db.commit()
     return schemas.MessageOut(
         message="If that account needs confirming, we've sent a new code and link. Check your inbox."
     )
@@ -282,6 +285,7 @@ def reset_request(body: schemas.ResetRequestIn, request: Request, db: Session = 
 @router.post("/password-reset/confirm", response_model=schemas.MessageOut)
 def reset_confirm(body: schemas.ResetConfirmIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
     identity.confirm_password_reset(db, body.token, body.new_password, client_ip(request))
+    db.commit()
     return schemas.MessageOut(message="Password changed. Sign in with your new password.")
 
 
@@ -291,6 +295,7 @@ def change_password(
     body: schemas.ChangePasswordIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.MessageOut:
     identity.change_password(db, p.user, body.current_password, body.new_password, p.session_id, p.ip)
+    db.commit()
     return schemas.MessageOut(message="Password changed. Other devices were signed out.")
 
 
@@ -418,4 +423,5 @@ def signup_sso(
         ip=client_ip(request),
         ua=request.headers.get("user-agent"),
     )
+    db.commit()
     return _login_out(response, out)

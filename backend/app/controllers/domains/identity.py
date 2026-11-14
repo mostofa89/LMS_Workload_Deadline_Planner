@@ -482,7 +482,7 @@ def send_otp(db: Session, mfa_token: str, channel: str) -> None:
     db.flush()
     ch.code_hash = token_digest(f"{ch.id}:{code}")
     send_transactional_email(db, user, "otp_email", {"code": code}, key=f"otp:{ch.id}")
-    db.commit()
+    db.flush()
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
@@ -609,7 +609,7 @@ def admin_reset_mfa(db: Session, actor: User, target: User, reason: str, ip: str
         summary="Second factor reset by administrator",
         meta={"reason": reason[:300], "sessions_revoked": n},
     )
-    db.commit()
+    db.flush()
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
@@ -696,7 +696,7 @@ def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | N
         ip=ip,
         summary="Password reset; all sessions signed out",
     )
-    db.commit()
+    db.flush()
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
@@ -720,7 +720,7 @@ def change_password(
         ip=ip,
         summary="Password changed; other sessions signed out",
     )
-    db.commit()
+    db.flush()
 
 
 def _verify_code_digest(token_id: uuid.UUID, code: str) -> str:
@@ -767,7 +767,7 @@ def resend_email_verification(db: Session, email: str) -> None:
         return
     if user is not None and user.status == "active" and user.email_verified_at is None:
         issue_email_verification(db, user)
-    db.commit()
+    db.flush()
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
@@ -910,7 +910,7 @@ def ui_complete_lesson(db: Session, p: Principal, lesson_id: uuid.UUID, done: bo
         db.add(LessonProgress(lesson_id=lesson_id, student_id=p.id))
     elif not done and row is not None:
         db.delete(row)
-    db.commit()
+    db.flush()
     return {"id": str(lesson_id), "completed": done}
 
 
@@ -949,7 +949,7 @@ def demo_session(db: Session, role: str, ip: str | None, ua: str | None) -> Toke
         ip=ip,
         summary=f"Demo sign-in as {role}",
     )
-    db.commit()
+    db.flush()
     return pair
 
 

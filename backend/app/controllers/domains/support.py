@@ -281,7 +281,7 @@ def ui_create_ticket(
             subject=subject, description=description, category=UI_TICKET_CATEGORY_IN.get(category, "other"), priority=pr
         ),
     )
-    db.commit()
+    db.flush()
     return _ticket_out(db, p, t)
 
 
@@ -291,7 +291,7 @@ def ui_reply_ticket(
 ) -> dict[str, Any]:
     t = get_ticket(db, p, ticket_id)
     comment(db, p, t, text, internal)
-    db.commit()
+    db.flush()
     return _ticket_out(db, p, t)
 
 
@@ -304,7 +304,7 @@ def ui_ticket_status(db: Session, p: Principal, ticket_id: uuid.UUID, status: st
     else:
         patch["status"] = {"pending": "in_progress"}.get(status, status)
     support_update(db, p, t, TicketPatch(**patch))
-    db.commit()
+    db.flush()
     return _ticket_out(db, p, t)
 
 
