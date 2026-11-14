@@ -31,9 +31,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.controllers import ml as ml_mod
 from app.controllers import actions, services, workload_math
-from app.controllers.actions import sync_assignment
+from app.controllers import ml as ml_mod
 from app.controllers.access import (
     _check_caps_known,
     _manages_institution,
@@ -51,6 +50,7 @@ from app.controllers.access import (
     require_assigned,
     require_staff,
 )
+from app.controllers.actions import sync_assignment
 from app.controllers.constants import (
     ADMIN_ROLES,
     ANOMALY_ACTIONS,
@@ -115,7 +115,7 @@ from app.controllers.constants import (
 )
 from app.controllers.data_types import ClashHit, Filters, LateResult, LoginOutcome, PolicyValues, TokenPair
 from app.controllers.email_templates import LOCKED_TEMPLATE_KINDS, TEMPLATE_FIELDS, TEMPLATE_MAX_LEN, TEMPLATES
-from app.controllers.errors import (
+from app.controllers.exceptions import (
     _signup_rejected,
     _verify_code_rejected,
     invalid_code,
@@ -156,6 +156,30 @@ from app.controllers.formatting import (
     to_pdf,
     to_xlsx,
 )
+from app.controllers.permissions import (
+    ROLE_LABELS,
+    ROLE_PRECEDENCE,
+    STAFF_ONLY,
+    SYSTEM_ROLES,
+    UI_PERMISSIONS,
+    Principal,
+    advisor_level,
+    can_on_section,
+    guardian_fields,
+    is_enrolled,
+    load_principal,
+    nav_for,
+    primary_role,
+    readable_section_ids_stmt,
+    section_ctx,
+    section_ids_stmt,
+    ui_flags,
+    ui_flags_for_caps,
+)
+from app.controllers.providers import calendar as calendar_provider
+from app.controllers.providers import realtime, sso
+from app.controllers.providers.email import ProviderError, email_provider, sms_provider
+from app.controllers.providers.realtime import queue_event
 from app.controllers.queries import (
     _advisors,
     _assessments_course,
@@ -220,32 +244,8 @@ from app.controllers.queries import (
     user_in_institution_by_email,
     users_per_role,
 )
-from app.controllers.workload_math import WorkItem, percentile, week_start
-from app.controllers.permissions import (
-    ROLE_LABELS,
-    ROLE_PRECEDENCE,
-    STAFF_ONLY,
-    SYSTEM_ROLES,
-    UI_PERMISSIONS,
-    Principal,
-    advisor_level,
-    can_on_section,
-    guardian_fields,
-    is_enrolled,
-    load_principal,
-    nav_for,
-    primary_role,
-    readable_section_ids_stmt,
-    section_ctx,
-    section_ids_stmt,
-    ui_flags,
-    ui_flags_for_caps,
-)
-from app.controllers.providers import calendar as calendar_provider
-from app.controllers.providers import realtime, sso
-from app.controllers.providers.email import ProviderError, email_provider, sms_provider
-from app.controllers.providers.realtime import queue_event
 from app.controllers.tasks import enqueue_after_commit
+from app.controllers.workload_math import WorkItem, percentile, week_start
 from app.models.constants import OPEN_STATES
 from app.models.models import (
     AdvisorAssignment,
@@ -1774,35 +1774,6 @@ def drop_assignment(db: Session, user_id: uuid.UUID, role_key: str, section_id: 
         )
     elif role_key == "teaching_assistant":
         db.execute(delete(TAAssignment).where(TAAssignment.section_id == section_id, TAAssignment.ta_id == user_id))
-
-
-def _cohort_forecast(db: Session, student_ids: list[uuid.UUID], weeks: int = 4, cap: int = 40) -> list[dict[str, Any]]:
-    """Aggregate weekly forecast over (up to `cap`) students, without per-student output."""
-    ids = sorted(student_ids)[:cap]
-    users = list(db.scalars(select(User).where(User.id.in_(ids)))) if ids else []
-    acc: dict[Any, dict[str, Any]] = {}
-    for u in users:
-        f = forecast_student(db, u, weeks, record=False)
-        for w in f["weeks"]:
-            a = acc.setdefault(w["week_start"], {"hours": [], "probs": [], "high": 0})
-            a["hours"].append(w["predicted_hours"])
-            if w["overload_probability"] is not None:
-                a["probs"].append(w["overload_probability"])
-            a["high"] += 1 if w["high_pressure"] else 0
-    out = []
-    for ws in sorted(acc):
-        a = acc[ws]
-        n = len(a["hours"])
-        out.append(
-            {
-                "week_start": ws,
-                "students": n,
-                "mean_hours": round(float(np.mean(a["hours"])), 1) if n else None,
-                "mean_overload_probability": round(float(np.mean(a["probs"])), 3) if a["probs"] else None,
-                "high_pressure_share": round(a["high"] / n, 3) if n else None,
-            }
-        )
-    return out
 
 
 def ui_users(db: Session, p: Principal) -> list[dict[str, Any]]:
@@ -7303,32 +7274,6 @@ def _ml_card(
         "disclaimer": DISCLAIMER if (mv or personal) else RULE_DISCLAIMER,
         "generated_at": utcnow(),
     }
-
-
-def _forecast_items(rows: list[dict[str, Any]], min_n: int) -> list[dict[str, Any]]:
-    items = []
-    for w in rows:
-        if w["students"] < min_n:
-            items.append(
-                {
-                    "label": f"Week of {w['week_start']:%d %b}",
-                    "value": "Hidden",
-                    "detail": f"Fewer than {min_n} students",
-                    "level": "neutral",
-                }
-            )
-            continue
-        share = w["high_pressure_share"] or 0.0
-        items.append(
-            {
-                "label": f"Week of {w['week_start']:%d %b}",
-                "value": f"{_pct(share)} of students",
-                "detail": f"likely overloaded · avg {w['mean_hours']} h predicted",
-                "probability": w["mean_overload_probability"],
-                "level": "high" if share >= 0.4 else "medium" if share >= 0.2 else "low",
-            }
-        )
-    return items
 
 
 # ------------------------------------------------------------------- project boards (Kanban)

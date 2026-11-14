@@ -17,8 +17,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.controllers.controllers import ensure_system_roles, issue_registration_key, sync_assignment
 from app.controllers.constants import STAFF_SIGNUP_ROLES
+from app.controllers.controllers import ensure_system_roles, issue_registration_key, sync_assignment
 from app.database import session_factory
 from app.models import models  # noqa: F401  (side-effect import)
 from app.models.models import (

@@ -272,18 +272,6 @@ def user_in_institution_by_email(db: Session, p: Principal, email: str) -> User:
 
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
-def enrolled_count(db: Session, section_ids: list[uuid.UUID]) -> int:
-    return (
-        db.scalar(
-            select(func.count(func.distinct(Enrollment.student_id))).where(
-                Enrollment.section_id.in_(section_ids), Enrollment.status == "active"
-            )
-        )
-        or 0
-    )
-
-
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 def section_students(db: Session, section_id: uuid.UUID) -> set[uuid.UUID]:
     return set(
         db.scalars(

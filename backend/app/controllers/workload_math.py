@@ -63,14 +63,6 @@ def percentile(values: list[float], p: float) -> float | None:
 LEVELS = ("light", "moderate", "heavy", "overloaded")
 
 
-LEVEL_LABEL = {
-    "light": "Light",
-    "moderate": "Moderate",
-    "heavy": "Heavy",
-    "overloaded": "Overloaded",
-}
-
-
 # Feature F12 / FR-12 — Weekly Workload Heatmap (Owner: Member 3)
 def level_for(ratio: float, t: dict[str, float]) -> str:
     if ratio < t["light_max"]:

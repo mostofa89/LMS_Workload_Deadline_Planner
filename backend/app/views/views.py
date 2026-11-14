@@ -17,10 +17,20 @@ from sqlalchemy.orm import Session
 
 from app import middleware
 from app.config import get_settings
-from app.controllers import controllers, model_chat, services, tasks
-from app.controllers.controllers import get_setting
-from app.controllers import access, actions, constants, data_types, formatting, queries
+from app.controllers import (
+    access,
+    actions,
+    constants,
+    controllers,
+    data_types,
+    formatting,
+    model_chat,
+    queries,
+    services,
+    tasks,
+)
 from app.controllers.constants import METRICS
+from app.controllers.controllers import get_setting
 from app.controllers.permissions import (
     CAPABILITIES,
     Principal,
