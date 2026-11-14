@@ -328,7 +328,7 @@ def drop(
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 @router.post("/sections/{section_id}/enrollments/import", response_model=schemas.ImportReport)
-async def import_roster(
+def import_roster(
     section_id: uuid.UUID,
     file: UploadFile = File(...),
     dry_run: bool = Query(False),
@@ -336,7 +336,7 @@ async def import_roster(
     db: Session = Depends(get_db),
 ) -> schemas.ImportReport:
     require_section(db, p, "enrollment.manage", section_id)
-    content = await file.read(1024 * 1024 + 1)
+    content = file.file.read(1024 * 1024 + 1)
     if len(content) > 1024 * 1024:
         raise ValidationFailed("Keep roster files under 1 MB.", code="CSV_TOO_LARGE")
     s = db.get(Section, section_id)

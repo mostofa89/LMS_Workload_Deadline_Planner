@@ -41,7 +41,9 @@ from app.controllers.queries import (
     _workload_students,
     active_guardian_links,
     current_term,
+    load_users,
     student_items,
+    student_items_many,
 )
 from app.controllers.services import ai
 from app.controllers.services import workload as workload_engine
@@ -231,8 +233,9 @@ def _workload_day_rows(db: Session, p: Principal, students: list[User], days: li
     hours: dict[date, float] = defaultdict(float)
     ratio: dict[date, float] = defaultdict(float)
     due: dict[date, dict[uuid.UUID, tuple[str, str]]] = defaultdict(dict)
+    items_by_student = student_items_many(db, students, start - timedelta(days=1), end, include_submitted=False)
     for s in students:
-        items = student_items(db, s, start - timedelta(days=1), end, include_submitted=False)
+        items = items_by_student[s.id]
         daily = workload_engine.daily_hours(items, spread, tz)
         avail = _workload_prefs(db, s.id).daily_available_hours or 4.0
         for d in days:
@@ -485,12 +488,21 @@ def cohort_heatmap(
     per_week_levels: dict[int, dict[str, int]] = defaultdict(lambda: dict.fromkeys(workload_math.LEVELS, 0))
     per_week_hours: dict[int, list[float]] = defaultdict(list)
     per_day_hours: dict[date, list[float]] = defaultdict(list)
-    for sid in student_ids:
-        student = db.get(User, sid)
-        if student is None:
-            continue
+    # One item load for every student and the whole range; weeks are then computed in memory.
+    tz = zone(tz_name)
+    range_start = datetime.combine(ws, datetime.min.time(), tzinfo=tz).astimezone(
+        workload_math.WORKLOAD_CALC_UTC
+    ) - timedelta(days=2)
+    range_end = datetime.combine(ws + timedelta(weeks=weeks), datetime.min.time(), tzinfo=tz).astimezone(
+        workload_math.WORKLOAD_CALC_UTC
+    ) + timedelta(days=2)
+    students = load_users(db, student_ids)
+    items_by_student = student_items_many(db, students, range_start, range_end, include_submitted=True)
+    for student in students:
         for i in range(weeks):
-            s = week_summary(db, student, ws + timedelta(weeks=i), include_submitted=True)
+            s = week_summary(
+                db, student, ws + timedelta(weeks=i), include_submitted=True, items=items_by_student[student.id]
+            )
             per_week_levels[i][s["level"]] += 1
             per_week_hours[i].append(s["hours"])
             for d in s["days"]:
@@ -562,8 +574,9 @@ def ui_workload_week(db: Session, p: Principal, week: str | None = None) -> dict
     end = datetime.combine(ws + timedelta(days=7 + max(spread, 0)), time(0), tzinfo=tz)
     hours: dict[str, list[float]] = defaultdict(lambda: [0.0] * 7)
     due: dict[str, list[set[Any]]] = defaultdict(lambda: [set() for _ in range(7)])
+    items_by_student = student_items_many(db, students, start, end, include_submitted=False)
     for s in students:
-        for it in student_items(db, s, start, end, include_submitted=False):
+        for it in items_by_student[s.id]:
             for d, h in workload_engine.distribute(it.effort_hours, it.due_at, it.release_at, spread, tz).items():
                 if ws <= d < ws + timedelta(days=7):
                     hours[it.course_code][(d - ws).days] += h
@@ -598,8 +611,9 @@ def ui_workload_monthly(db: Session, p: Principal) -> dict[str, Any]:
     start, end = datetime(year, 1, 1, tzinfo=tz), datetime(year + 1, 1, 1, tzinfo=tz)
     hours: dict[str, list[float]] = defaultdict(lambda: [0.0] * 12)
     due: dict[str, list[set[Any]]] = defaultdict(lambda: [set() for _ in range(12)])
+    items_by_student = student_items_many(db, students, start, end, include_submitted=True)
     for s in students:
-        for it in student_items(db, s, start, end, include_submitted=True):
+        for it in items_by_student[s.id]:
             local = it.due_at.astimezone(tz)
             if local.year != year:
                 continue

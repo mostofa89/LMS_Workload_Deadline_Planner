@@ -71,11 +71,13 @@ from app.controllers.queries import (
     _score_pct,
     institution_timezone,
     join_section_course,
+    load_users,
     scoped_sections,
     section_students,
     student_assessments,
+    student_items_many,
 )
-from app.controllers.workload_math import percentile, week_start
+from app.controllers.workload_math import WorkItem, percentile, week_start
 from app.models.models import (
     AdvisorAssignment,
     AdvisorIntervention,
@@ -413,7 +415,10 @@ def ui_department_performance(db: Session, p: Principal) -> list[dict[str, Any]]
 
 
 # Feature F22 / FR-22 — At-Risk Student Early Warning (Owner: Member 4)
-def student_risk(db: Session, student: User, now: datetime | None = None) -> dict[str, Any]:
+def student_risk(
+    db: Session, student: User, now: datetime | None = None, items: list[WorkItem] | None = None
+) -> dict[str, Any]:
+    """`items` may be preloaded for the next two weeks (cohort lists); otherwise loaded here."""
     now = now or utcnow()
     r = get_setting(db, student.institution_id, "risk.rules")
     since = now - timedelta(days=int(r["window_days"]))
@@ -439,7 +444,9 @@ def student_risk(db: Session, student: User, now: datetime | None = None) -> dic
     late_rate = late / submitted if submitted else 0.0
     tz = zone(student.timezone)
     ws = week_start(now.astimezone(tz).date())
-    overloaded = sum(1 for i in range(2) if week_summary(db, student, ws + timedelta(weeks=i))["level"] == "overloaded")
+    overloaded = sum(
+        1 for i in range(2) if week_summary(db, student, ws + timedelta(weeks=i), items=items)["level"] == "overloaded"
+    )
     reasons: list[dict[str, str]] = []
     if missing >= r["missing_watch"]:
         reasons.append({"code": "MISSING", "text": f"{missing} missed in the last {r['window_days']} days"})
@@ -496,11 +503,14 @@ def risk_list(
     out = []
     counts: dict[str, int] = defaultdict(int)
     reasons: dict[str, int] = defaultdict(int)
-    for sid in list(ids)[:2000]:
-        u = db.get(User, sid)
-        if u is None:
-            continue
-        r = student_risk(db, u, now)
+    now = now or utcnow()
+    students = load_users(db, list(ids)[:2000])
+    # Work items for the current and next week of every student in one load (week bounds vary by time zone).
+    items_by_student = student_items_many(
+        db, students, now - timedelta(days=9), now + timedelta(days=16), include_submitted=False
+    )
+    for u in students:
+        r = student_risk(db, u, now, items=items_by_student[u.id])
         counts[r["level"]] += 1
         for x in r["reasons"]:
             reasons[x["code"]] += 1
