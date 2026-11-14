@@ -12,7 +12,8 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.controllers import controllers, data_types
+from app.controllers import data_types, permissions
+from app.controllers.domains import notifications, reports
 from app.models.models import (
     AuditEvent,
     EscalationAlert,
@@ -203,7 +204,7 @@ def test_staff_reminders(db, world):
     db.flush()
     t.created_at = now - timedelta(hours=5)  # urgent target is 4 h -> overdue
     db.flush()
-    sent = controllers.send_staff_reminders(db, now)
+    sent = notifications.send_staff_reminders(db, now)
     assert sent >= 2
     kinds = {
         (n.user_id, n.data.get("exam_session_id") is not None, n.data.get("ticket_id") is not None)
@@ -211,7 +212,7 @@ def test_staff_reminders(db, world):
     }
     assert (world.registrar.id, True, False) in kinds
     assert (world.helpdesk.id, False, True) in kinds
-    assert controllers.send_staff_reminders(db, now) == 0  # idempotent
+    assert notifications.send_staff_reminders(db, now) == 0  # idempotent
 
 
 # ACTOR-TEST-007 (F18) repeated missed deadlines escalate to the section TA and to a linked guardian
@@ -221,7 +222,7 @@ def test_escalation_reaches_ta_and_guardian(db, world):
     now = utcnow()
     for i in range(3):
         make_assessment(db, world.s1, due=now - timedelta(days=i + 1))
-    controllers.run_escalations(db, now)
+    notifications.run_escalations(db, now)
     alert = db.scalar(
         select(EscalationAlert).where(
             EscalationAlert.student_id == world.student.id, EscalationAlert.rule_key == "repeated_missed"
@@ -273,7 +274,7 @@ def test_student_progress_report(client, world, db):
     assert [s["id"] for s in client.get(f"{API}/reports/students", headers=ha).json()] == [str(world.student.id)]
     res = client.post(f"{API}/reports", headers=ha, json=body)
     assert res.status_code == 202, res.text
-    ex = controllers.generate(db, __import__("uuid").UUID(res.json()["id"]))
+    ex = reports.generate(db, __import__("uuid").UUID(res.json()["id"]))
     assert ex.status == "ready" and (ex.row_count or 0) >= 1
     # Guardian with a link that shares deadlines.
     hg = world.h(world.guardian)
@@ -281,9 +282,9 @@ def test_student_progress_report(client, world, db):
     world.link(fields=["deadlines"])
     res = client.post(f"{API}/reports", headers=hg, json=body)
     assert res.status_code == 202, res.text
-    cols, rows, _ = controllers.build_rows(
+    cols, rows, _ = reports.build_rows(
         db,
-        controllers.load_principal(db, world.guardian, None),
+        permissions.load_principal(db, world.guardian, None),
         "student_progress",
         data_types.Filters(
             utcnow().date() - timedelta(days=10), utcnow().date() + timedelta(days=30), student_id=world.student.id

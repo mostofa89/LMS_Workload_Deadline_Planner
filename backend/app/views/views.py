@@ -15,32 +15,64 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from app import middleware
+from app import middleware, worker
 from app.config import get_settings
 from app.controllers import (
     actions,
     constants,
-    controllers,
     data_types,
     formatting,
-    model_chat,
     permissions,
     queries,
-    services,
-    tasks,
 )
 from app.controllers.constants import METRICS
 from app.controllers.controllers import get_setting
+from app.controllers.domains import (
+    access_control,
+    advising,
+    analytics,
+    assessments,
+    audit_config,
+    balancing,
+    clashes,
+    courses,
+    deadline_calendar,
+    discussions,
+    exams,
+    extensions,
+    global_search,
+    grading,
+    identity,
+    ml_insights,
+    ml_models,
+    notifications,
+    planner,
+    project_boards,
+    reports,
+    role_dashboards,
+    self_signup,
+    support,
+    workload,
+)
+from app.controllers.ics import build_ics
+from app.controllers.ml import TRAINERS
 from app.controllers.permissions import (
     CAPABILITIES,
     Principal,
     advisor_level,
     can_on_section,
+    can_read_section,
+    can_view,
     require_section,
     section_ctx,
 )
 from app.controllers.providers import calendar as calendar_provider
 from app.controllers.providers import sso
+from app.controllers.providers.realtime import channel
+from app.controllers.services import calendar as calendar_sync
+from app.controllers.services import storage
+from app.controllers.services.calendar import student_events
+from app.controllers.services.tasks import enqueue
 from app.database import get_db
 from app.models.models import (
     Assessment,
@@ -56,6 +88,7 @@ from app.models.models import (
     Role,
     Section,
     StoredFile,
+    SupportTicket,
     User,
     UserRole,
 )
@@ -297,7 +330,7 @@ app_router = APIRouter(prefix="/app", tags=["web-ui"])
 def login(
     body: schemas.LoginIn, request: Request, response: Response, db: Session = Depends(get_db)
 ) -> schemas.LoginOut:
-    out = controllers.login(db, body.email, body.password, client_ip(request), request.headers.get("user-agent"))
+    out = identity.login(db, body.email, body.password, client_ip(request), request.headers.get("user-agent"))
     return _login_out(response, out)
 
 
@@ -305,7 +338,7 @@ def login(
 @identity_router.get("/demo-mode")
 def demo_mode() -> dict[str, Any]:
     """Whether one-click demo sign-in is available (never in production)."""
-    on = controllers.demo_enabled()
+    on = identity.demo_enabled()
     return {"enabled": on, "roles": list(constants.DEMO_PERSONAS) if on else []}
 
 
@@ -314,7 +347,7 @@ def demo_mode() -> dict[str, Any]:
 def demo_token(
     body: schemas.UIDemoTokenIn, request: Request, response: Response, db: Session = Depends(get_db)
 ) -> schemas.TokenOut:
-    pair = controllers.demo_session(db, body.role, client_ip(request), request.headers.get("user-agent"))
+    pair = identity.demo_session(db, body.role, client_ip(request), request.headers.get("user-agent"))
     return _token_out(response, pair)
 
 
@@ -323,7 +356,7 @@ def demo_token(
 def mfa_verify(
     body: schemas.MfaVerifyIn, request: Request, response: Response, db: Session = Depends(get_db)
 ) -> schemas.TokenOut:
-    pair = controllers.verify_mfa(
+    pair = identity.verify_mfa(
         db, body.mfa_token, body.method, body.code, client_ip(request), request.headers.get("user-agent")
     )
     return _token_out(response, pair)
@@ -333,7 +366,7 @@ def mfa_verify(
 @identity_router.post("/mfa/send-code", response_model=schemas.MessageOut, status_code=202)
 def mfa_send_code(body: schemas.SendCodeIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
     middleware.enforce_email_send("otp:" + body.mfa_token[-24:], client_ip(request))
-    controllers.send_otp(db, body.mfa_token, body.channel)
+    identity.send_otp(db, body.mfa_token, body.channel)
     return schemas.MessageOut(message="Code sent. It expires in 10 minutes.")
 
 
@@ -341,8 +374,8 @@ def mfa_send_code(body: schemas.SendCodeIn, request: Request, db: Session = Depe
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 @identity_router.post("/mfa/enrollment/start", response_model=schemas.TotpStartOut)
 def enrollment_start(body: schemas.MfaTokenIn, db: Session = Depends(get_db)) -> schemas.TotpStartOut:
-    user = controllers.enrollment_user(db, body.mfa_token)
-    return schemas.TotpStartOut(**controllers.totp_begin(db, user))
+    user = courses.enrollment_user(db, body.mfa_token)
+    return schemas.TotpStartOut(**identity.totp_begin(db, user))
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
@@ -351,9 +384,9 @@ def enrollment_start(body: schemas.MfaTokenIn, db: Session = Depends(get_db)) ->
 def enrollment_confirm(
     body: schemas.EnrollConfirmIn, request: Request, response: Response, db: Session = Depends(get_db)
 ) -> schemas.EnrollConfirmOut:
-    user = controllers.enrollment_user(db, body.mfa_token)
-    codes = controllers.totp_confirm(db, user, body.code, client_ip(request))
-    pair = controllers.create_session(
+    user = courses.enrollment_user(db, body.mfa_token)
+    codes = identity.totp_confirm(db, user, body.code, client_ip(request))
+    pair = identity.create_session(
         db, user, method="password", mfa_verified=True, ip=client_ip(request), ua=request.headers.get("user-agent")
     )
     db.commit()
@@ -368,7 +401,7 @@ def refresh(
 ) -> schemas.TokenOut:
     raw = _refresh_from_request(request, body)
     try:
-        pair = controllers.refresh(db, raw, client_ip(request))
+        pair = identity.refresh(db, raw, client_ip(request))
     except NotAuthenticated:
         _clear_cookies(response)
         raise
@@ -382,7 +415,7 @@ def refresh(
 def session_status(request: Request, response: Response, db: Session = Depends(get_db)) -> J:
     """Read-only sign-in check for the public landing page (never rotates the refresh token)."""
     response.headers["Cache-Control"] = "no-store"
-    return controllers.session_status(db, request.cookies.get(REFRESH_COOKIE))
+    return identity.session_status(db, request.cookies.get(REFRESH_COOKIE))
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
@@ -394,7 +427,7 @@ def logout(
         raw = _refresh_from_request(request, body)
         sess = queries.session_for_refresh_token(db, raw)
         if sess:
-            controllers.revoke_session(db, sess, "logout")
+            identity.revoke_session(db, sess, "logout")
             db.commit()
     except NotAuthenticated:
         pass
@@ -448,7 +481,7 @@ def mfa_status(p: Principal = Depends(get_principal), db: Session = Depends(get_
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 @identity_router.post("/mfa/totp/start", response_model=schemas.TotpStartOut)
 def totp_start(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> schemas.TotpStartOut:
-    return schemas.TotpStartOut(**controllers.totp_begin(db, p.user))
+    return schemas.TotpStartOut(**identity.totp_begin(db, p.user))
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
@@ -456,7 +489,7 @@ def totp_start(p: Principal = Depends(get_principal), db: Session = Depends(get_
 def totp_confirm(
     body: schemas.CodeIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.RecoveryCodesOut:
-    return schemas.RecoveryCodesOut(recovery_codes=controllers.totp_confirm(db, p.user, body.code, p.ip))
+    return schemas.RecoveryCodesOut(recovery_codes=identity.totp_confirm(db, p.user, body.code, p.ip))
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
@@ -464,7 +497,7 @@ def totp_confirm(
 def new_recovery_codes(
     body: schemas.CodeIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.RecoveryCodesOut:
-    return schemas.RecoveryCodesOut(recovery_codes=controllers.regenerate_recovery_codes(db, p.user, body.code, p.ip))
+    return schemas.RecoveryCodesOut(recovery_codes=identity.regenerate_recovery_codes(db, p.user, body.code, p.ip))
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
@@ -472,14 +505,14 @@ def new_recovery_codes(
 def remove_totp(
     body: schemas.RemoveFactorIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.MessageOut:
-    controllers.remove_own_factor(db, p.user, body.password, body.code, p.ip)
+    identity.remove_own_factor(db, p.user, body.password, body.code, p.ip)
     return schemas.MessageOut(message="Authenticator app removed.")
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 @identity_router.post("/email-verification/confirm", response_model=schemas.MessageOut)
 def verify_email(body: schemas.VerifyEmailIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
-    controllers.confirm_email_verification(db, body.token, body.new_password, client_ip(request))
+    identity.confirm_email_verification(db, body.token, body.new_password, client_ip(request))
     return schemas.MessageOut(message="Your email address is confirmed. You can sign in now.")
 
 
@@ -489,7 +522,7 @@ def verify_email_code(
     body: schemas.VerifyEmailCodeIn, request: Request, db: Session = Depends(get_db)
 ) -> schemas.MessageOut:
     """Confirm the email address with the 6-digit code from the confirmation email."""
-    controllers.confirm_email_verification_code(db, body.email, body.code, body.new_password, client_ip(request))
+    identity.confirm_email_verification_code(db, body.email, body.code, body.new_password, client_ip(request))
     return schemas.MessageOut(message="Your email address is confirmed. You can sign in now.")
 
 
@@ -499,7 +532,7 @@ def resend_verification(
     body: schemas.ResendVerificationIn, request: Request, db: Session = Depends(get_db)
 ) -> schemas.MessageOut:
     middleware.enforce_email_send(body.email, client_ip(request))
-    controllers.resend_email_verification(db, body.email)
+    identity.resend_email_verification(db, body.email)
     return schemas.MessageOut(
         message="If that account needs confirming, we've sent a new code and link. Check your inbox."
     )
@@ -509,14 +542,14 @@ def resend_verification(
 @identity_router.post("/password-reset/request", response_model=schemas.MessageOut, status_code=202)
 def reset_request(body: schemas.ResetRequestIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
     middleware.enforce_email_send(body.email, client_ip(request))
-    controllers.request_password_reset(db, body.email, client_ip(request))
+    identity.request_password_reset(db, body.email, client_ip(request))
     return schemas.MessageOut(message="If an account exists for that email, we've sent a reset link. Check your inbox.")
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 @identity_router.post("/password-reset/confirm", response_model=schemas.MessageOut)
 def reset_confirm(body: schemas.ResetConfirmIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
-    controllers.confirm_password_reset(db, body.token, body.new_password, client_ip(request))
+    identity.confirm_password_reset(db, body.token, body.new_password, client_ip(request))
     return schemas.MessageOut(message="Password changed. Sign in with your new password.")
 
 
@@ -525,7 +558,7 @@ def reset_confirm(body: schemas.ResetConfirmIn, request: Request, db: Session = 
 def change_password(
     body: schemas.ChangePasswordIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.MessageOut:
-    controllers.change_password(db, p.user, body.current_password, body.new_password, p.session_id, p.ip)
+    identity.change_password(db, p.user, body.current_password, body.new_password, p.session_id, p.ip)
     return schemas.MessageOut(message="Password changed. Other devices were signed out.")
 
 
@@ -540,7 +573,7 @@ def sso_providers() -> list[schemas.SsoProviderOut]:
 def sso_start(provider: str, response: Response) -> schemas.OAuthStartOut:
     """Begins sign-in with Google or Apple: returns the provider's consent URL and binds the attempt
     to this browser. 501 while the provider has no credentials."""
-    url, binder = controllers.sso_start(provider)
+    url, binder = identity.sso_start(provider)
     _set_oauth_cookie(response, OAUTH_SSO_COOKIE, binder)
     response.headers["Cache-Control"] = "no-store"
     return schemas.OAuthStartOut(url=url)
@@ -587,7 +620,7 @@ def sso_callback(
 ) -> schemas.LoginOut:
     """Completes a provider sign-in. Answers `signup_required` (with a signup token) when the identity
     is genuine but has no account yet."""
-    out = controllers.sso_sign_in(
+    out = identity.sso_sign_in(
         db,
         provider,
         code,
@@ -609,14 +642,14 @@ def mfa_reset(
     p: Principal = Depends(require("mfa.reset")),
     db: Session = Depends(get_db),
 ) -> Response:
-    controllers.admin_reset_mfa(db, p.user, _target(db, p, user_id), body.reason, p.ip)
+    identity.admin_reset_mfa(db, p.user, _target(db, p, user_id), body.reason, p.ip)
     return Response(status_code=204)
 
 
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 @app_router.post("/lessons/{lesson_id}/complete")
 def ui_complete_lesson(lesson_id: uuid.UUID, body: schemas.UILessonIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_complete_lesson(db, p, lesson_id, body.done)
+    return identity.ui_complete_lesson(db, p, lesson_id, body.done)
 
 
 # ==================================================================================================
@@ -650,7 +683,7 @@ def create_user(
 ) -> schemas.UserOut:
     # Invitation = an email-confirmation link that also sets the first
     # password; the admin never sees or chooses a password.
-    u = controllers.create_user(db, p, body.email, body.full_name, body.timezone, body.role_key)
+    u = access_control.create_user(db, p, body.email, body.full_name, body.timezone, body.role_key)
     db.commit()
     db.refresh(u)
     return _user_out(u)
@@ -665,7 +698,7 @@ def set_status(
     db: Session = Depends(get_db),
 ) -> schemas.UserOut:
     u = _target(db, p, user_id)
-    controllers.set_status(db, p, u, body.status, body.reason)
+    access_control.set_status(db, p, u, body.status, body.reason)
     db.commit()
     return _user_out(u)
 
@@ -686,7 +719,7 @@ def add_grant(
     p: Principal = Depends(require("role.manage")),
     db: Session = Depends(get_db),
 ) -> schemas.GrantOut:
-    g = controllers.grant_role(
+    g = access_control.grant_role(
         db, p, _target(db, p, user_id), body.role_key, body.scope_type, body.scope_id, body.granted_capabilities
     )
     db.commit()
@@ -704,7 +737,7 @@ def remove_grant(
     g = db.get(UserRole, grant_id)
     if g is None or g.user_id != _target(db, p, user_id).id:
         raise NotFound()
-    controllers.revoke_grant(db, p, g)
+    access_control.revoke_grant(db, p, g)
     db.commit()
     return Response(status_code=204)
 
@@ -720,7 +753,7 @@ def list_roles(p: Principal = Depends(get_principal), db: Session = Depends(get_
 def create_role(
     body: schemas.RoleIn, p: Principal = Depends(require("role.manage")), db: Session = Depends(get_db)
 ) -> schemas.RoleOut:
-    r = controllers.create_custom_role(
+    r = access_control.create_custom_role(
         db, p, body.key, body.name, body.description, body.default_scope, body.capabilities
     )
     db.commit()
@@ -738,7 +771,7 @@ def set_role_caps(
     r = db.get(Role, role_id)
     if r is None:
         raise NotFound()
-    controllers.set_role_caps(db, p, r, body.capabilities)
+    access_control.set_role_caps(db, p, r, body.capabilities)
     db.commit()
     return _role_out(r)
 
@@ -746,13 +779,13 @@ def set_role_caps(
 # Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
 @app_router.get("/users")
 def ui_users(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_users(db, p)
+    return access_control.ui_users(db, p)
 
 
 # Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
 @app_router.post("/administrators", status_code=201)
 def ui_grant_admin(body: schemas.UIAdminGrantIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_grant_admin(db, p, str(body.email), body.role)
+    return access_control.ui_grant_admin(db, p, str(body.email), body.role)
 
 
 # Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
@@ -760,27 +793,27 @@ def ui_grant_admin(body: schemas.UIAdminGrantIn, p: Principal = P, db: Session =
 def ui_revoke_admin(
     user_id: uuid.UUID, role: Literal["admin", "superadmin"] = Query(...), p: Principal = P, db: Session = DB
 ) -> J:
-    return controllers.ui_revoke_admin(db, p, user_id, role)
+    return access_control.ui_revoke_admin(db, p, user_id, role)
 
 
 # Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
 @app_router.get("/role-permissions")
 def ui_role_permission_rows(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_role_permission_rows(db, p)
+    return access_control.ui_role_permission_rows(db, p)
 
 
 # Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
 @app_router.get("/permissions/{role_key}")
 def ui_role_permissions(role_key: str, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_role_permissions(db, p, role_key)
+    return access_control.ui_role_permissions(db, p, role_key)
 
 
 # Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
 @app_router.put("/permissions/{role_key}")
 def ui_update_role_permissions(role_key: str, body: schemas.UIPermissionsIn, p: Principal = P, db: Session = DB) -> J:
     if body.reset:
-        return controllers.ui_reset_role_permissions(db, p, role_key)
-    return controllers.ui_update_role_permissions(db, p, role_key, body.overrides)
+        return access_control.ui_reset_role_permissions(db, p, role_key)
+    return access_control.ui_update_role_permissions(db, p, role_key, body.overrides)
 
 
 # ==================================================================================================
@@ -821,7 +854,7 @@ def update_me(
 # Feature F3 / FR-03 — Profile and Notification Preferences (Owner: Member 1)
 @users_router.get("/me/preferences", response_model=schemas.PreferencesModel)
 def get_prefs(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> schemas.PreferencesModel:
-    pref = controllers.preferences(db, p.id)
+    pref = identity.preferences(db, p.id)
     db.commit()
     return schemas.PreferencesModel.model_validate(pref, from_attributes=True)
 
@@ -831,7 +864,7 @@ def get_prefs(p: Principal = Depends(get_principal), db: Session = Depends(get_d
 def put_prefs(
     body: schemas.PreferencesModel, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.PreferencesModel:
-    pref = controllers.preferences(db, p.id)
+    pref = identity.preferences(db, p.id)
     for k, val in body.model_dump().items():
         setattr(pref, k, val)
     db.commit()
@@ -842,7 +875,7 @@ def put_prefs(
 @app_router.get("/me")
 def ui_me(p: Principal = P, db: Session = DB) -> J:
     actions.touch_last_active(db, p.user)
-    return controllers.ui_me(db, p)
+    return identity.ui_me(db, p)
 
 
 # ==================================================================================================
@@ -863,7 +896,7 @@ def departments(p: Principal = Depends(get_principal), db: Session = Depends(get
 def create_department(
     body: schemas.DepartmentIn, p: Principal = Depends(require("course.manage")), db: Session = Depends(get_db)
 ) -> schemas.DepartmentOut:
-    d = controllers.create_department(db, p, body.model_dump())
+    d = courses.create_department(db, p, body.model_dump())
     db.commit()
     return schemas.DepartmentOut.model_validate(d, from_attributes=True)
 
@@ -879,7 +912,7 @@ def programs(p: Principal = Depends(get_principal), db: Session = Depends(get_db
 def create_program(
     body: schemas.ProgramIn, p: Principal = Depends(require("course.manage")), db: Session = Depends(get_db)
 ) -> schemas.ProgramOut:
-    pr = controllers.create_program(db, p, body.model_dump())
+    pr = courses.create_program(db, p, body.model_dump())
     db.commit()
     return schemas.ProgramOut.model_validate(pr, from_attributes=True)
 
@@ -895,7 +928,7 @@ def cohorts(p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 def create_cohort(
     body: schemas.CohortIn, p: Principal = Depends(require("course.manage")), db: Session = Depends(get_db)
 ) -> schemas.CohortOut:
-    c = controllers.create_cohort(db, p, body.model_dump())
+    c = courses.create_cohort(db, p, body.model_dump())
     db.commit()
     return schemas.CohortOut.model_validate(c, from_attributes=True)
 
@@ -919,7 +952,7 @@ def current_term(p: Principal = Depends(get_principal), db: Session = Depends(ge
 def create_term(
     body: schemas.TermIn, p: Principal = Depends(require("term.manage")), db: Session = Depends(get_db)
 ) -> schemas.TermOut:
-    t = controllers.create_term(db, p, body)
+    t = courses.create_term(db, p, body)
     db.commit()
     return schemas.TermOut.model_validate(t, from_attributes=True)
 
@@ -934,7 +967,7 @@ def patch_term(
     db: Session = Depends(get_db),
 ) -> schemas.TermOut:
     t = queries.get_term(db, p, term_id)
-    controllers.update_term(db, p, t, body)
+    courses.update_term(db, p, t, body)
     db.commit()
     return schemas.TermOut.model_validate(t, from_attributes=True)
 
@@ -945,7 +978,7 @@ def archive_term(
     term_id: uuid.UUID, p: Principal = Depends(require("term.archive")), db: Session = Depends(get_db)
 ) -> schemas.TermOut:
     t = queries.get_term(db, p, term_id)
-    controllers.archive_term(db, p, t)
+    courses.archive_term(db, p, t)
     db.commit()
     return schemas.TermOut.model_validate(t, from_attributes=True)
 
@@ -962,7 +995,7 @@ def holidays(p: Principal = Depends(get_principal), db: Session = Depends(get_db
 def create_holiday(
     body: schemas.HolidayIn, p: Principal = Depends(require("term.manage")), db: Session = Depends(get_db)
 ) -> schemas.HolidayOut:
-    h = controllers.create_holiday(db, p, body)
+    h = courses.create_holiday(db, p, body)
     db.commit()
     return schemas.HolidayOut.model_validate(h, from_attributes=True)
 
@@ -975,7 +1008,7 @@ def delete_holiday(
     h = db.get(Holiday, holiday_id)
     if h is None or h.institution_id != p.institution_id:
         raise NotFound()
-    controllers.delete_holiday(db, p, h)
+    courses.delete_holiday(db, p, h)
     db.commit()
     return Response(status_code=204)
 
@@ -997,7 +1030,7 @@ def list_courses(
     """Courses the caller manages or teaches, with the sections they may see. Students use /sections."""
     return [
         _course_out(c, [_section_out(db, s, p) for s in secs])
-        for c, secs in controllers.courses_in_scope(db, p, include_archived)
+        for c, secs in courses.courses_in_scope(db, p, include_archived)
     ]
 
 
@@ -1006,7 +1039,7 @@ def list_courses(
 def create_course(
     body: schemas.CourseIn, p: Principal = Depends(require("course.manage")), db: Session = Depends(get_db)
 ) -> schemas.CourseOut:
-    c = controllers.create_course(db, p, body.model_dump())
+    c = courses.create_course(db, p, body.model_dump())
     db.commit()
     return _course_out(c, [])
 
@@ -1019,7 +1052,7 @@ def create_section(
     p: Principal = Depends(require("course.manage")),
     db: Session = Depends(get_db),
 ) -> schemas.SectionOut:
-    s = controllers.create_section(db, p, course_id, body.code, body.cohort_id, [m.model_dump() for m in body.schedule])
+    s = courses.create_section(db, p, course_id, body.code, body.cohort_id, [m.model_dump() for m in body.schedule])
     db.commit()
     return _section_out(db, s)
 
@@ -1029,8 +1062,6 @@ def create_section(
 def get_section(
     section_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.SectionOut:
-    from app.controllers.permissions import can_read_section
-
     ctx = section_ctx(db, section_id)
     if ctx.institution_id != p.institution_id or not can_read_section(db, p, ctx, "course.read"):
         raise PermissionDenied()
@@ -1072,7 +1103,7 @@ def put_staff(
 ) -> schemas.StaffEntry:
     s, admin = _staff_section(db, p, section_id)
     user_id = body.user_id or queries.user_in_institution_by_email(db, p, str(body.email)).id
-    ur = controllers.set_staff(db, p, s, user_id, body.role_key, body.granted_capabilities, admin)
+    ur = courses.set_staff(db, p, s, user_id, body.role_key, body.granted_capabilities, admin)
     db.commit()
     u = db.get(User, user_id)
     return schemas.StaffEntry(
@@ -1093,7 +1124,7 @@ def delete_staff(
     db: Session = Depends(get_db),
 ) -> Response:
     s, admin = _staff_section(db, p, section_id)
-    controllers.remove_staff(db, p, s, user_id, role_key, admin)
+    courses.remove_staff(db, p, s, user_id, role_key, admin)
     db.commit()
     return Response(status_code=204)
 
@@ -1110,7 +1141,7 @@ def enroll(
     s = db.get(Section, section_id)
     assert s is not None
     student_id = body.student_id or queries.user_in_institution_by_email(db, p, str(body.email)).id
-    e = controllers.enroll(db, p, s, student_id)
+    e = courses.enroll(db, p, s, student_id)
     db.commit()
     return {"id": str(e.id), "status": e.status}
 
@@ -1126,7 +1157,7 @@ def drop(
     require_section(db, p, "enrollment.manage", section_id)
     s = db.get(Section, section_id)
     assert s is not None
-    controllers.drop(db, p, s, student_id)
+    courses.drop(db, p, s, student_id)
     db.commit()
     return Response(status_code=204)
 
@@ -1146,7 +1177,7 @@ async def import_roster(
         raise ValidationFailed("Keep roster files under 1 MB.", code="CSV_TOO_LARGE")
     s = db.get(Section, section_id)
     assert s is not None
-    report = controllers.import_csv(db, p, s, content, dry_run)
+    report = courses.import_csv(db, p, s, content, dry_run)
     if report.applied:  # validation errors => nothing was written
         db.commit()
     return report
@@ -1199,38 +1230,38 @@ def cohort_heatmap(
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 @app_router.get("/courses")
 def ui_courses(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_courses(db, p)
+    return courses.ui_courses(db, p)
 
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 @app_router.get("/course-catalog")
 def ui_course_catalog(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_course_catalog(db, p)
+    return courses.ui_course_catalog(db, p)
 
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 @app_router.post("/courses/{course_id}/enroll", status_code=201)
 def ui_enroll_course(course_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_enroll_in_course(db, p, course_id)
+    return courses.ui_enroll_in_course(db, p, course_id)
 
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 @app_router.get("/courses/{course_id}")
 def ui_course(course_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_course(db, p, course_id)
+    return courses.ui_course(db, p, course_id)
 
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 @app_router.get("/courses/{course_id}/modules")
 def ui_course_modules(course_id: uuid.UUID, p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_course_modules(db, p, course_id)
+    return courses.ui_course_modules(db, p, course_id)
 
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 # Feature F11 / FR-11 — Personal Workload Dashboard (Owner: Member 3)
 @app_router.get("/workload/by-course")
 def ui_workload_by_course(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_workload_by_course(db, p)
+    return courses.ui_workload_by_course(db, p)
 
 
 # ==================================================================================================
@@ -1282,7 +1313,7 @@ def list_assessments(
 def assessments_create(
     body: schemas.AssessmentIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.AssessmentOut:
-    a = controllers.assessments_create(db, p, body)
+    a = assessments.assessments_create(db, p, body)
     db.commit()
     return _assessments_out(db, p, a)
 
@@ -1304,7 +1335,7 @@ def patch(
     db: Session = Depends(get_db),
 ) -> schemas.AssessmentOut:
     a = _visible(db, p, assessment_id)
-    controllers.assessments_update(db, p, a, body)
+    assessments.assessments_update(db, p, a, body)
     db.commit()
     return _assessments_out(db, p, a)
 
@@ -1324,7 +1355,7 @@ def check(
     if due_at is not None and due_at.tzinfo is None:
         raise ValidationFailed("Include a time zone offset in due_at.")
     return schemas.WarningsOut(
-        warnings=controllers.prepublish_warnings(db, a, due_at), suggestions=controllers.suggest_dates(db, a)
+        warnings=assessments.prepublish_warnings(db, a, due_at), suggestions=clashes.suggest_dates(db, a)
     )
 
 
@@ -1337,7 +1368,7 @@ def publish(
     db: Session = Depends(get_db),
 ) -> schemas.AssessmentOut:
     a = _visible(db, p, assessment_id)
-    controllers.assessments_publish(db, p, a, body.publish_at, body.confirm_warnings)
+    assessments.assessments_publish(db, p, a, body.publish_at, body.confirm_warnings)
     db.commit()
     return _assessments_out(db, p, a)
 
@@ -1351,7 +1382,7 @@ def cancel(
     db: Session = Depends(get_db),
 ) -> schemas.AssessmentOut:
     a = _visible(db, p, assessment_id)
-    controllers.cancel(db, p, a, body.reason)
+    assessments.cancel(db, p, a, body.reason)
     db.commit()
     return _assessments_out(db, p, a)
 
@@ -1359,26 +1390,26 @@ def cancel(
 # Feature F5 / FR-05 — Assessment and Deadline Creation (Owner: Member 2)
 @app_router.get("/assignments")
 def ui_assignments(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_assignments(db, p)
+    return assessments.ui_assignments(db, p)
 
 
 # Feature F5 / FR-05 — Assessment and Deadline Creation (Owner: Member 2)
 @app_router.get("/assignments/{assessment_id}")
 def ui_assignment(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_assignment(db, p, assessment_id)
+    return assessments.ui_assignment(db, p, assessment_id)
 
 
 # Feature F5 / FR-05 — Assessment and Deadline Creation (Owner: Member 2)
 @app_router.get("/assessments")
 def ui_assessments(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_assessments(db, p)
+    return assessments.ui_assessments(db, p)
 
 
 # Feature F5 / FR-05 — Assessment and Deadline Creation (Owner: Member 2)
 @app_router.post("/assessments", status_code=201)
 def ui_create_assessment(body: schemas.UIAssessmentIn, p: Principal = P, db: Session = DB) -> J:
     data = body.model_dump(by_alias=True, mode="json")
-    return controllers.ui_create_assessment(db, p, data)
+    return assessments.ui_create_assessment(db, p, data)
 
 
 # ==================================================================================================
@@ -1399,7 +1430,7 @@ def calendar(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> list[schemas.CalendarEvent]:
-    events = controllers.calendar_events(
+    events = deadline_calendar.calendar_events(
         db, p, start, end, course_id=course_id, kind=kind, status=status, priority=priority
     )
     return [schemas.CalendarEvent(**e) for e in events]
@@ -1408,7 +1439,7 @@ def calendar(
 # Feature F6 / FR-06 — Unified Deadline Calendar (Owner: Member 2)
 @app_router.get("/calendar-events")
 def ui_calendar(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_calendar(db, p)
+    return deadline_calendar.ui_calendar(db, p)
 
 
 # ==================================================================================================
@@ -1421,9 +1452,6 @@ def ui_calendar(p: Principal = P, db: Session = DB) -> L:
 def extensions_create(
     body: schemas.ExtensionRequestIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.ExtensionOut:
-    from app.controllers.permissions import can_view
-    from app.models.models import StoredFile
-
     a = db.get(Assessment, body.assessment_id)
     if a is None or not can_view(db, p, a):
         raise NotFound()
@@ -1431,7 +1459,7 @@ def extensions_create(
         f = db.get(StoredFile, fid)
         if f is None or f.owner_id != p.id:
             raise PermissionDenied("Attach files you uploaded yourself.")
-    r = controllers.request(db, p, a, body.reason, body.requested_due_at, body.file_ids)
+    r = extensions.request(db, p, a, body.reason, body.requested_due_at, body.file_ids)
     db.commit()
     return _extensions_out(db, r)
 
@@ -1479,7 +1507,7 @@ def extensions_get_one(
 def decide(
     rid: uuid.UUID, body: schemas.DecisionIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.ExtensionOut:
-    r = controllers.decide(db, p, _get(db, p, rid), body.action, body.comment, body.counter_due_at)
+    r = extensions.decide(db, p, _get(db, p, rid), body.action, body.comment, body.counter_due_at)
     db.commit()
     return _extensions_out(db, r)
 
@@ -1492,7 +1520,7 @@ def counter_response(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.ExtensionOut:
-    r = controllers.respond_counter(db, p, _get(db, p, rid), body.accept, body.comment)
+    r = extensions.respond_counter(db, p, _get(db, p, rid), body.accept, body.comment)
     db.commit()
     return _extensions_out(db, r)
 
@@ -1502,7 +1530,7 @@ def counter_response(
 def withdraw(
     rid: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.ExtensionOut:
-    r = controllers.withdraw(db, p, _get(db, p, rid))
+    r = extensions.withdraw(db, p, _get(db, p, rid))
     db.commit()
     return _extensions_out(db, r)
 
@@ -1515,7 +1543,7 @@ def dispute(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.ExtensionOut:
-    r = controllers.dispute(db, p, _get(db, p, rid), body.comment)
+    r = extensions.dispute(db, p, _get(db, p, rid), body.comment)
     db.commit()
     return _extensions_out(db, r)
 
@@ -1523,13 +1551,13 @@ def dispute(
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 @app_router.get("/extensions")
 def ui_extensions(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_extensions(db, p)
+    return extensions.ui_extensions(db, p)
 
 
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 @app_router.post("/extensions", status_code=201)
 def ui_create_extension(body: schemas.UIExtensionIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_create_extension(
+    return extensions.ui_create_extension(
         db, p, body.assignment_id, body.reason, body.requested_deadline, body.file_ids
     )
 
@@ -1539,20 +1567,20 @@ def ui_create_extension(body: schemas.UIExtensionIn, p: Principal = P, db: Sessi
 def ui_review_extension(
     request_id: uuid.UUID, body: schemas.UIExtensionReviewIn, p: Principal = P, db: Session = DB
 ) -> J:
-    return controllers.ui_review_extension(db, p, request_id, body.decision, body.comment, body.approved_deadline)
+    return extensions.ui_review_extension(db, p, request_id, body.decision, body.comment, body.approved_deadline)
 
 
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 @app_router.post("/extensions/{request_id}/withdraw")
 def ui_withdraw_extension(request_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_withdraw_extension(db, p, request_id)
+    return extensions.ui_withdraw_extension(db, p, request_id)
 
 
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 # Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
 @app_router.get("/advisees/extensions")
 def ui_advisee_extensions(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_advisee_extensions(db, p)
+    return extensions.ui_advisee_extensions(db, p)
 
 
 # ------------------------------------------------------------------ actor coverage (F7, F8, F16, F23)
@@ -1562,21 +1590,21 @@ def ui_advisee_extensions(p: Principal = P, db: Session = DB) -> L:
 @extensions_router.post("/{rid}/advise")
 def extension_advise(rid: uuid.UUID, body: schemas.ExtensionReviewIn, p: Principal = P, db: Session = DB) -> J:
     """F7 — an Academic Advisor or the Help Desk records a review on an extension request (no decision)."""
-    return controllers.ui_advise_extension(db, p, rid, body.recommendation, body.comment)
+    return extensions.ui_advise_extension(db, p, rid, body.recommendation, body.comment)
 
 
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 @app_router.post("/extensions/{rid}/advise")
 def ui_extension_advise(rid: uuid.UUID, body: schemas.ExtensionReviewIn, p: Principal = P, db: Session = DB) -> J:
     """F7 — same as POST /extensions/{rid}/advise, in the web UI's shape."""
-    return controllers.ui_advise_extension(db, p, rid, body.recommendation, body.comment)
+    return extensions.ui_advise_extension(db, p, rid, body.recommendation, body.comment)
 
 
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 @app_router.get("/support/disputes")
 def ui_support_disputes(p: Principal = P, db: Session = DB) -> L:
     """F7 — disputed extension decisions the Help Desk can review."""
-    out = controllers.ui_support_disputes(db, p)
+    out = extensions.ui_support_disputes(db, p)
     actions.record_disputes_viewed(db, p, len(out))
     db.commit()
     return out
@@ -1599,12 +1627,10 @@ def submit(
 ) -> schemas.SubmissionOut:
     a = _visible(db, p, assessment_id)
     if body.file_id:
-        from app.models.models import StoredFile
-
         f = db.get(StoredFile, body.file_id)
         if f is None or f.owner_id != p.id:
             raise ValidationFailed("Attach a file you uploaded yourself.")
-    s = controllers.submit(db, p, a, body.body, body.file_id)
+    s = grading.submit(db, p, a, body.body, body.file_id)
     db.commit()
     return _sub_out(db, s)
 
@@ -1636,7 +1662,7 @@ def grade(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.SubmissionOut:
-    s = controllers.grade(db, p, _sub(db, submission_id), body.raw_score, body.feedback)
+    s = grading.grade(db, p, _sub(db, submission_id), body.raw_score, body.feedback)
     db.commit()
     return _sub_out(db, s, True)
 
@@ -1649,7 +1675,7 @@ def waive(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.SubmissionOut:
-    s = controllers.waive(db, p, _sub(db, submission_id), body.reason)
+    s = grading.waive(db, p, _sub(db, submission_id), body.reason)
     db.commit()
     return _sub_out(db, s, True)
 
@@ -1662,10 +1688,8 @@ async def upload(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> FileOut:
-    from app.config import get_settings
-
     data = await file.read(get_settings().max_upload_mb * 1024 * 1024 + 1)
-    f = services.save(db, p.id, purpose, file.filename or "upload", data)
+    f = storage.save(db, p.id, purpose, file.filename or "upload", data)
     db.commit()
     return FileOut.model_validate(f, from_attributes=True)
 
@@ -1680,7 +1704,7 @@ def integrations_download(
         raise NotFound()
     safe = "".join(c for c in f.original_name if c.isalnum() or c in "._- ")[:100] or "file"
     return Response(
-        services.read(f),
+        storage.read(f),
         media_type=f.content_type,
         headers={"Content-Disposition": f'attachment; filename="{safe}"', "X-Content-Type-Options": "nosniff"},
     )
@@ -1689,25 +1713,25 @@ def integrations_download(
 # Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
 @app_router.post("/assignments/{assessment_id}/submit", status_code=201)
 def ui_submit(assessment_id: uuid.UUID, body: schemas.UISubmitIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_submit(db, p, assessment_id, body.note, body.file_id)
+    return grading.ui_submit(db, p, assessment_id, body.note, body.file_id)
 
 
 # Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
 @app_router.get("/submissions")
 def ui_submissions(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_submissions(db, p)
+    return grading.ui_submissions(db, p)
 
 
 # Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
 @app_router.get("/grading-queue")
 def ui_grading_queue(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_grading_queue(db, p)
+    return grading.ui_grading_queue(db, p)
 
 
 # Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
 @app_router.post("/grading-queue/{submission_id}/grade")
 def ui_grade(submission_id: uuid.UUID, body: schemas.UIGradeIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_grade(db, p, submission_id, body.marks, body.feedback)
+    return grading.ui_grade(db, p, submission_id, body.marks, body.feedback)
 
 
 # Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
@@ -1717,7 +1741,7 @@ def put_late_policy(
 ) -> schemas.AssessmentOut:
     """F8 — configure an assessment's late policy (instructor/TA editors, Course Coordinator)."""
     a = _visible(db, p, assessment_id)
-    controllers.set_late_policy(db, p, a, body)
+    grading.set_late_policy(db, p, a, body)
     db.commit()
     return _assessments_out(db, p, a)
 
@@ -1726,7 +1750,7 @@ def put_late_policy(
 @app_router.get("/assessments/{assessment_id}/late-submissions")
 def ui_late_submissions(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> L:
     """F8 — late submissions with their penalty, for staff who may waive."""
-    return controllers.ui_late_submissions(db, p, assessment_id)
+    return grading.ui_late_submissions(db, p, assessment_id)
 
 
 # ==================================================================================================
@@ -1740,7 +1764,7 @@ def milestones(
     assessment_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> list[schemas.MilestoneOut]:
     a = _visible(db, p, assessment_id)
-    return [schemas.MilestoneOut(**m) for m in controllers.milestone_timeline(db, a)]
+    return [schemas.MilestoneOut(**m) for m in assessments.milestone_timeline(db, a)]
 
 
 # Feature F9 / FR-09 — Project Milestones (Owner: Member 2)
@@ -1754,10 +1778,10 @@ def add_milestone(
     db: Session = Depends(get_db),
 ) -> list[schemas.MilestoneOut]:
     a = _visible(db, p, assessment_id)
-    controllers.upsert_milestone(db, p, a, body)
+    assessments.upsert_milestone(db, p, a, body)
     db.commit()
     db.refresh(a)
-    return [schemas.MilestoneOut(**m) for m in controllers.milestone_timeline(db, a)]
+    return [schemas.MilestoneOut(**m) for m in assessments.milestone_timeline(db, a)]
 
 
 # Feature F9 / FR-09 — Project Milestones (Owner: Member 2)
@@ -1772,10 +1796,10 @@ def edit_milestone(
     if m is None:
         raise NotFound()
     a = _visible(db, p, m.assessment_id)
-    controllers.upsert_milestone(db, p, a, body, m)
+    assessments.upsert_milestone(db, p, a, body, m)
     db.commit()
     db.refresh(a)
-    return [schemas.MilestoneOut(**x) for x in controllers.milestone_timeline(db, a)]
+    return [schemas.MilestoneOut(**x) for x in assessments.milestone_timeline(db, a)]
 
 
 # ==================================================================================================
@@ -1791,7 +1815,7 @@ def effort(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.SubmissionOut:
-    s = controllers.report_effort(db, p, _sub(db, submission_id), body.actual_effort_hours)
+    s = assessments.report_effort(db, p, _sub(db, submission_id), body.actual_effort_hours)
     db.commit()
     return _sub_out(db, s)
 
@@ -1801,7 +1825,7 @@ def effort(
 def get_my_estimate(
     assessment_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.MyEstimateOut:
-    return schemas.MyEstimateOut(**controllers.my_estimate(db, p, _visible(db, p, assessment_id)))
+    return schemas.MyEstimateOut(**assessments.my_estimate(db, p, _visible(db, p, assessment_id)))
 
 
 # Feature F10 / FR-10 — Task Effort Estimation (Owner: Member 3)
@@ -1812,7 +1836,7 @@ def put_my_estimate(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.MyEstimateOut:
-    out = controllers.set_my_estimate(db, p, _visible(db, p, assessment_id), body.hours, body.note)
+    out = assessments.set_my_estimate(db, p, _visible(db, p, assessment_id), body.hours, body.note)
     db.commit()
     return schemas.MyEstimateOut(**out)
 
@@ -1822,7 +1846,7 @@ def put_my_estimate(
 def estimates_summary(
     assessment_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.EstimateSummaryOut:
-    return schemas.EstimateSummaryOut(**controllers.estimate_summary(db, p, _visible(db, p, assessment_id)))
+    return schemas.EstimateSummaryOut(**assessments.estimate_summary(db, p, _visible(db, p, assessment_id)))
 
 
 # ==================================================================================================
@@ -1835,7 +1859,7 @@ def estimates_summary(
 def ai_summary(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> AISuggestionOut:
     if not p.has_self("self.read"):
         raise PermissionDenied()
-    out = services.workload_summary(db, p.user)
+    out = workload.workload_summary(db, p.user)
     db.commit()
     return AISuggestionOut(**out)
 
@@ -1844,7 +1868,7 @@ def ai_summary(p: Principal = Depends(get_principal), db: Session = Depends(get_
 @workload_router.get("/workload/dashboard", response_model=schemas.Dashboard)
 def workload_dashboard(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> schemas.Dashboard:
     _student_self(p)
-    return schemas.Dashboard(**controllers.dashboard(db, p.user))
+    return schemas.Dashboard(**workload.dashboard(db, p.user))
 
 
 # Feature F11 / FR-11 — Personal Workload Dashboard (Owner: Member 3)
@@ -1853,7 +1877,7 @@ def week(
     week_of: date | None = None, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.WeekSummary:
     _student_self(p)
-    return schemas.WeekSummary(**controllers.week_summary(db, p.user, week_of))
+    return schemas.WeekSummary(**workload.week_summary(db, p.user, week_of))
 
 
 # ---------------------------------------------------------------- guardian
@@ -1872,7 +1896,7 @@ def guardian_students(
 def guardian_student(
     student_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.GuardianSummary:
-    out = controllers.guardian_view(db, p, student_id)
+    out = workload.guardian_view(db, p, student_id)
     db.commit()
     return schemas.GuardianSummary(**out)
 
@@ -1880,13 +1904,13 @@ def guardian_student(
 # Feature F11 / FR-11 — Personal Workload Dashboard (Owner: Member 3)
 @app_router.get("/workload/cells")
 def ui_workload_cells(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_workload_cells(db, p)
+    return workload.ui_workload_cells(db, p)
 
 
 # Feature F11 / FR-11 — Personal Workload Dashboard (Owner: Member 3)
 @app_router.get("/parent/summary")
 def ui_parent_summary(p: Principal = P, db: Session = DB) -> J:
-    out = controllers.ui_parent_summary_audited(db, p)
+    out = workload.ui_parent_summary_audited(db, p)
     db.commit()
     return out
 
@@ -1905,7 +1929,7 @@ def heatmap(
     db: Session = Depends(get_db),
 ) -> schemas.Heatmap:
     _student_self(p)
-    return schemas.Heatmap(**controllers.heatmap(db, p.user, weeks, start))
+    return schemas.Heatmap(**workload.heatmap(db, p.user, weeks, start))
 
 
 # Feature F12 / FR-12 — Weekly Workload Heatmap (Owner: Member 3)
@@ -1916,7 +1940,7 @@ def student_heatmap(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.Heatmap:
-    out = controllers.student_workload_heatmap(db, p, student_id, weeks)
+    out = workload.student_workload_heatmap(db, p, student_id, weeks)
     db.commit()
     return schemas.Heatmap(**out)
 
@@ -1927,20 +1951,20 @@ def ui_workload_calendar(
     month: str | None = Query(default=None, max_length=7), p: Principal = P, db: Session = DB
 ) -> J:
     """Day-by-day workload for one calendar month (`month=YYYY-MM`, the current month by default)."""
-    return controllers.ui_workload_calendar(db, p, month)
+    return workload.ui_workload_calendar(db, p, month)
 
 
 # Feature F12 / FR-12 — Weekly Workload Heatmap (Owner: Member 3)
 @app_router.get("/workload/week")
 def ui_workload_week(week: str | None = Query(default=None, max_length=10), p: Principal = P, db: Session = DB) -> J:
     """Course x weekday study hours and deadlines for one week (`week=YYYY-MM-DD`, this week by default)."""
-    return controllers.ui_workload_week(db, p, week)
+    return workload.ui_workload_week(db, p, week)
 
 
 # Feature F12 / FR-12 — Weekly Workload Heatmap (Owner: Member 3)
 @app_router.get("/workload/monthly")
 def ui_workload_monthly(p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_workload_monthly(db, p)
+    return workload.ui_workload_monthly(db, p)
 
 
 # Feature F12 / FR-12 — Weekly Workload Heatmap (Owner: Member 3)
@@ -1949,7 +1973,7 @@ def ui_coordinator_calendar(
     month: str | None = Query(default=None, max_length=7), p: Principal = P, db: Session = DB
 ) -> J:
     """Day-by-day deadlines of the coordinated courses for one calendar month (`month=YYYY-MM`)."""
-    return controllers.ui_coordinator_calendar(db, p, month)
+    return workload.ui_coordinator_calendar(db, p, month)
 
 
 # Feature F12 / FR-12 — Weekly Workload Heatmap (Owner: Member 3)
@@ -1958,7 +1982,7 @@ def ui_coordinator_heatmap(
     week: str | None = Query(default=None, max_length=10), p: Principal = P, db: Session = DB
 ) -> L:
     """Course x weekday deadlines for one week (`week=YYYY-MM-DD`, this week by default) plus per-month counts."""
-    return controllers.ui_coordinator_heatmap(db, p, week)
+    return workload.ui_coordinator_heatmap(db, p, week)
 
 
 # ==================================================================================================
@@ -1969,7 +1993,7 @@ def ui_coordinator_heatmap(
 # Feature F13 / FR-13 — Deadline Clash and Overload Detection (Owner: Member 3)
 @app_router.get("/workload/clashes")
 def ui_clashes(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_clashes(db, p)
+    return clashes.ui_clashes(db, p)
 
 
 # ==================================================================================================
@@ -2002,7 +2026,7 @@ def study_plans(p: Principal = Depends(get_principal), db: Session = Depends(get
 @planner_router.post("/study-plan/regenerate", response_model=schemas.RegenerateOut)
 def regenerate(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> schemas.RegenerateOut:
     _student_self(p)
-    out = controllers.regenerate(db, p.user)
+    out = planner.regenerate(db, p.user)
     db.commit()
     return schemas.RegenerateOut(**out)
 
@@ -2012,7 +2036,7 @@ def regenerate(p: Principal = Depends(get_principal), db: Session = Depends(get_
 def planner_accept(
     block_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.StudyBlockOut:
-    b = controllers.accept_block(db, p, block_id)
+    b = planner.accept_block(db, p, block_id)
     db.commit()
     return _block_out(db, b)
 
@@ -2022,7 +2046,7 @@ def planner_accept(
 def move(
     block_id: uuid.UUID, body: schemas.MoveBlockIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.StudyBlockOut:
-    b = controllers.move_block(db, p, block_id, body.start_at, body.end_at)
+    b = planner.move_block(db, p, block_id, body.start_at, body.end_at)
     db.commit()
     return _block_out(db, b)
 
@@ -2030,7 +2054,7 @@ def move(
 # Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 @planner_router.delete("/study-blocks/{block_id}", status_code=204)
 def delete_block(block_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> Response:
-    controllers.delete_block(db, p, block_id)
+    planner.delete_block(db, p, block_id)
     db.commit()
     return Response(status_code=204)
 
@@ -2038,31 +2062,31 @@ def delete_block(block_id: uuid.UUID, p: Principal = Depends(get_principal), db:
 # Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 @app_router.get("/study-blocks")
 def ui_study_blocks(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_study_blocks(db, p)
+    return planner.ui_study_blocks(db, p)
 
 
 # Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 @app_router.post("/study-blocks/generate")
 def ui_generate_plan(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_generate_plan(db, p)
+    return planner.ui_generate_plan(db, p)
 
 
 # Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 @app_router.post("/study-blocks/{block_id}/accept")
 def ui_accept_block(block_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_accept_block(db, p, block_id)
+    return planner.ui_accept_block(db, p, block_id)
 
 
 # Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 @app_router.patch("/study-blocks/{block_id}")
 def ui_move_block(block_id: uuid.UUID, body: schemas.UIBlockMoveIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_move_block(db, p, block_id, body.date, body.start_time, body.end_time)
+    return planner.ui_move_block(db, p, block_id, body.date, body.start_time, body.end_time)
 
 
 # Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 @app_router.delete("/study-blocks/{block_id}")
 def ui_delete_block(block_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_delete_block(db, p, block_id)
+    return planner.ui_delete_block(db, p, block_id)
 
 
 # ==================================================================================================
@@ -2078,7 +2102,7 @@ def dept_workload(
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
     f.validate()
-    return controllers.department_workload(db, p, f)
+    return balancing.department_workload(db, p, f)
 
 
 # Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
@@ -2089,7 +2113,7 @@ def request_swap(
     a = db.get(Assessment, body.assessment_id)
     if a is None or a.institution_id != p.institution_id:
         raise NotFound()
-    r = controllers.request_swap(db, p, a, body.proposed_due_at, body.reason)
+    r = balancing.request_swap(db, p, a, body.proposed_due_at, body.reason)
     db.commit()
     return _swap_out(r)
 
@@ -2108,7 +2132,7 @@ def decide_swap(
     r = db.get(DeadlineChangeRequest, rid)
     if r is None:
         raise NotFound()
-    controllers.decide_swap(db, p, r, body.accept, body.comment)
+    balancing.decide_swap(db, p, r, body.accept, body.comment)
     db.commit()
     return _swap_out(r)
 
@@ -2116,26 +2140,26 @@ def decide_swap(
 # Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
 @app_router.get("/instructor-workload")
 def ui_instructor_workload(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_instructor_workload(db, p)
+    return balancing.ui_instructor_workload(db, p)
 
 
 # Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
 @app_router.get("/deadline-swaps")
 def ui_swaps(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_swaps(db, p)
+    return balancing.ui_swaps(db, p)
 
 
 # Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
 @app_router.post("/deadline-swaps/{swap_id}/review")
 def ui_review_swap(swap_id: uuid.UUID, body: schemas.UISwapReviewIn, p: Principal = P, db: Session = DB) -> J:
     comment = body.comment.strip() or ("Approved." if body.decision == "approved" else "Not approved.")
-    return controllers.ui_review_swap(db, p, swap_id, body.decision, comment)
+    return balancing.ui_review_swap(db, p, swap_id, body.decision, comment)
 
 
 # Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
 @app_router.get("/coordinator/deadline-distribution")
 def ui_deadline_distribution(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_deadline_distribution(db, p)
+    return balancing.ui_deadline_distribution(db, p)
 
 
 # ==================================================================================================
@@ -2159,7 +2183,7 @@ def start(
     body: schemas.TimerStartIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.TimeEntryOut:
     p.require("timelog.manage")
-    e = controllers.start_timer(db, p, body.assessment_id, body.note)
+    e = planner.start_timer(db, p, body.assessment_id, body.note)
     db.commit()
     return _te(e)
 
@@ -2172,7 +2196,7 @@ def timer_action(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.TimeEntryOut:
-    fn = {"pause": controllers.pause_timer, "resume": controllers.resume_timer, "stop": controllers.stop_timer}[action]
+    fn = {"pause": planner.pause_timer, "resume": planner.resume_timer, "stop": planner.stop_timer}[action]
     e = fn(db, p, entry_id)
     db.commit()
     return _te(e)
@@ -2184,7 +2208,7 @@ def manual(
     body: schemas.ManualEntryIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.TimeEntryOut:
     p.require("timelog.manage")
-    e = controllers.manual_entry(db, p, body.assessment_id, body.started_at, body.ended_at, body.note)
+    e = planner.manual_entry(db, p, body.assessment_id, body.started_at, body.ended_at, body.note)
     db.commit()
     return _te(e)
 
@@ -2210,25 +2234,25 @@ def delete_entry(entry_id: uuid.UUID, p: Principal = Depends(get_principal), db:
 def summary(
     week_of: date | None = None, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.TimeSummary:
-    return schemas.TimeSummary(**controllers.weekly_time_summary(db, p.user, week_of))
+    return schemas.TimeSummary(**planner.weekly_time_summary(db, p.user, week_of))
 
 
 # Feature F16 / FR-16 — Time Tracking per Task (Owner: Member 3)
 @app_router.get("/timer-sessions")
 def ui_timer_sessions(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_timer_sessions(db, p)
+    return planner.ui_timer_sessions(db, p)
 
 
 # Feature F16 / FR-16 — Time Tracking per Task (Owner: Member 3)
 @app_router.post("/timer-sessions", status_code=201)
 def ui_log_timer(body: schemas.UITimerIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_log_timer(db, p, body.task_id, body.minutes, body.mode, body.task_title, body.date)
+    return planner.ui_log_timer(db, p, body.task_id, body.minutes, body.mode, body.task_title, body.date)
 
 
 # Feature F16 / FR-16 — Time Tracking per Task (Owner: Member 3)
 @app_router.get("/analytics/study-hours")
 def ui_study_hours(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_study_hours(db, p)
+    return planner.ui_study_hours(db, p)
 
 
 # Feature F16 / FR-16 — Time Tracking per Task (Owner: Member 3)
@@ -2237,7 +2261,7 @@ def ui_advisee_time_tracking(
     student_id: uuid.UUID, days: int = Query(28, ge=7, le=120), p: Principal = P, db: Session = DB
 ) -> J:
     """F16 — an advisee's logged time vs estimates (advisor; student consent "detail"; audited)."""
-    out = controllers.advisee_time_tracking(db, p, student_id, days)
+    out = planner.advisee_time_tracking(db, p, student_id, days)
     db.commit()
     return out
 
@@ -2332,8 +2356,6 @@ async def realtime(websocket: WebSocket) -> None:
     from starlette.concurrency import run_in_threadpool
     from starlette.websockets import WebSocketDisconnect
 
-    from app.controllers.providers.realtime import channel
-
     origin = websocket.headers.get("origin")
     if origin is not None and origin not in get_settings().allowed_origins:
         await _safe_close(websocket, 4403)
@@ -2399,25 +2421,25 @@ async def realtime(websocket: WebSocket) -> None:
 # Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
 @app_router.get("/notifications")
 def ui_notifications(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_notifications(db, p)
+    return notifications.ui_notifications(db, p)
 
 
 # Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
 @app_router.post("/notifications/read-all")
 def ui_notifications_read_all(p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_notifications_read_all(db, p)
+    return notifications.ui_notifications_read_all(db, p)
 
 
 # Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
 @app_router.post("/notifications/{nid}/read")
 def ui_notification_read(nid: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_notification_read(db, p, nid)
+    return notifications.ui_notification_read(db, p, nid)
 
 
 # Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
 @app_router.delete("/notifications/{nid}")
 def ui_notification_delete(nid: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_notification_delete(db, p, nid)
+    return notifications.ui_notification_delete(db, p, nid)
 
 
 # ==================================================================================================
@@ -2431,14 +2453,14 @@ def alerts(p: Principal = Depends(get_principal), db: Session = Depends(get_db))
     """Alerts are visible only to the recipients they were addressed to."""
     return [
         AlertOut.model_validate(a, from_attributes=True).model_copy(update={"student_name": name})
-        for a, name in controllers.alerts_for(db, p)
+        for a, name in notifications.alerts_for(db, p)
     ]
 
 
 # Feature F18 / FR-18 — Escalation Alerts (Owner: Member 4)
 @notifications_router.post("/alerts/{aid}/acknowledge", response_model=AlertOut)
 def ack(aid: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> AlertOut:
-    a, name = controllers.acknowledge_alert(db, p, aid)
+    a, name = notifications.acknowledge_alert(db, p, aid)
     db.commit()
     return AlertOut.model_validate(a, from_attributes=True).model_copy(update={"student_name": name})
 
@@ -2459,7 +2481,7 @@ def boards(p: Principal = Depends(get_principal), db: Session = Depends(get_db))
 def create_board(
     body: schemas.BoardIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.BoardOut:
-    b = controllers.create_board(db, p, body)
+    b = project_boards.create_board(db, p, body)
     db.commit()
     db.refresh(b)
     return _board(db, p, b)
@@ -2478,7 +2500,7 @@ def get_board(
 def set_columns(
     board_id: uuid.UUID, body: schemas.ColumnsIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.BoardOut:
-    b = controllers.set_columns(db, p, queries.get_board(db, p, board_id, write=True), body)
+    b = project_boards.set_columns(db, p, queries.get_board(db, p, board_id, write=True), body)
     db.commit()
     return _board(db, p, b)
 
@@ -2488,7 +2510,7 @@ def set_columns(
 def create_card(
     board_id: uuid.UUID, body: schemas.CardIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.CardOut:
-    c = controllers.create_card(db, p, queries.get_board(db, p, board_id, write=True), body)
+    c = project_boards.create_card(db, p, queries.get_board(db, p, board_id, write=True), body)
     db.commit()
     return _card(c)
 
@@ -2499,7 +2521,7 @@ def update_card(
     card_id: uuid.UUID, body: schemas.CardPatch, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.CardOut:
     c, b = queries._card_and_board(db, p, card_id)
-    controllers.update_card(db, p, b, c, body)
+    project_boards.update_card(db, p, b, c, body)
     db.commit()
     return _card(c)
 
@@ -2510,7 +2532,7 @@ def move_card(
     card_id: uuid.UUID, body: schemas.MoveIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.CardOut:
     c, b = queries._card_and_board(db, p, card_id)
-    controllers.move_card(db, p, b, c, body.column_id, body.position)
+    project_boards.move_card(db, p, b, c, body.column_id, body.position)
     db.commit()
     return _card(c)
 
@@ -2555,26 +2577,26 @@ def activity(
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @app_router.get("/kanban/projects")
 def ui_kanban_projects(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_kanban_projects(db, p)
+    return project_boards.ui_kanban_projects(db, p)
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @app_router.get("/kanban/projects/{board_id}/chat")
 def ui_project_chat(board_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_project_chat(db, p, board_id)
+    return project_boards.ui_project_chat(db, p, board_id)
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @app_router.patch("/kanban/projects/{board_id}/roles")
 def ui_project_roles(board_id: uuid.UUID, body: schemas.UIProjectRolesIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_kanban_update_roles(db, p, board_id, body.model_dump(mode="json"))
+    return project_boards.ui_kanban_update_roles(db, p, board_id, body.model_dump(mode="json"))
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @app_router.get("/project-groups")
 def ui_project_groups(p: Principal = P, db: Session = DB) -> L:
     """Group projects the caller staffs, with their groups and unplaced students (empty for students)."""
-    return controllers.ui_project_groups(db, p)
+    return project_boards.ui_project_groups(db, p)
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
@@ -2583,7 +2605,7 @@ def ui_assign_project_groups(
     assessment_id: uuid.UUID, body: schemas.UIGroupAssignIn, p: Principal = P, db: Session = DB
 ) -> J:
     """Places every enrolled student without a group into one, at random and evenly."""
-    return controllers.ui_assign_project_groups(db, p, assessment_id, body.group_size)
+    return project_boards.ui_assign_project_groups(db, p, assessment_id, body.group_size)
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
@@ -2591,45 +2613,45 @@ def ui_assign_project_groups(
 def ui_move_group_member(
     assessment_id: uuid.UUID, body: schemas.UIGroupMoveIn, p: Principal = P, db: Session = DB
 ) -> J:
-    return controllers.ui_move_group_member(db, p, assessment_id, body.student_id, body.board_id)
+    return project_boards.ui_move_group_member(db, p, assessment_id, body.student_id, body.board_id)
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @app_router.get("/kanban/tasks")
 def ui_kanban_tasks(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_kanban_tasks(db, p)
+    return project_boards.ui_kanban_tasks(db, p)
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @app_router.get("/kanban/activity")
 def ui_kanban_activity(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_kanban_activity(db, p)
+    return project_boards.ui_kanban_activity(db, p)
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @app_router.post("/kanban/tasks", status_code=201)
 def ui_kanban_create(body: schemas.UIKanbanIn, p: Principal = P, db: Session = DB) -> J:
     data = body.model_dump(by_alias=True, mode="json")
-    return controllers.ui_kanban_create(db, p, data)
+    return project_boards.ui_kanban_create(db, p, data)
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @app_router.post("/kanban/tasks/{card_id}/move")
 def ui_kanban_move(card_id: uuid.UUID, body: schemas.UIColumnIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_kanban_move(db, p, card_id, body.column)
+    return project_boards.ui_kanban_move(db, p, card_id, body.column)
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @app_router.patch("/kanban/tasks/{card_id}")
 def ui_kanban_update(card_id: uuid.UUID, body: schemas.UIKanbanPatch, p: Principal = P, db: Session = DB) -> J:
     data = body.model_dump(by_alias=True, mode="json", exclude_unset=True)
-    return controllers.ui_kanban_update(db, p, card_id, data)
+    return project_boards.ui_kanban_update(db, p, card_id, data)
 
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 @app_router.delete("/kanban/tasks/{card_id}")
 def ui_kanban_delete(card_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_kanban_delete(db, p, card_id)
+    return project_boards.ui_kanban_delete(db, p, card_id)
 
 
 # ==================================================================================================
@@ -2646,7 +2668,7 @@ def announcements(
     p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> list[schemas.AnnouncementOut]:
     now = utcnow()
-    return [_announcement_out(a, now) for a in controllers.visible_announcements(db, p)]
+    return [_announcement_out(a, now) for a in discussions.visible_announcements(db, p)]
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
@@ -2654,7 +2676,7 @@ def announcements(
 def create_announcement(
     body: schemas.AnnouncementIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.AnnouncementOut:
-    a = controllers.create_announcement(
+    a = discussions.create_announcement(
         db, p, body.scope_type, body.scope_id, body.title, body.body, body.pinned, body.publish_at
     )
     db.commit()
@@ -2710,7 +2732,7 @@ def add_post(
     tid: uuid.UUID, body: schemas.PostIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.PostOut:
     t = queries._thread(db, p, tid)[0]
-    post = controllers.add_post(db, p, t, body.body, body.parent_id, body.file_ids)
+    post = discussions.add_post(db, p, t, body.body, body.parent_id, body.file_ids)
     db.commit()
     return schemas.PostOut(
         id=post.id,
@@ -2730,7 +2752,7 @@ def add_post(
 def collaboration_accept(
     tid: uuid.UUID, body: schemas.AcceptIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.ThreadOut:
-    t = controllers.accept_answer(db, p, queries._thread(db, p, tid)[0], body.post_id)
+    t = discussions.accept_answer(db, p, queries._thread(db, p, tid)[0], body.post_id)
     db.commit()
     return get_thread(t.id, p, db)
 
@@ -2743,7 +2765,7 @@ def hide(
     post = db.get(DiscussionPost, post_id)
     if post is None:
         raise NotFound()
-    controllers.hide_post(db, p, post, body.reason)
+    discussions.hide_post(db, p, post, body.reason)
     db.commit()
     author = db.get(User, post.author_id)
     return schemas.PostOut(
@@ -2762,55 +2784,55 @@ def hide(
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.get("/directory")
 def ui_directory(q: str = Query("", max_length=80), p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_directory(db, p, q)
+    return discussions.ui_directory(db, p, q)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.get("/discussions")
 def ui_discussions(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_discussions(db, p)
+    return discussions.ui_discussions(db, p)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.post("/discussions", status_code=201)
 def ui_create_discussion(body: schemas.UIDiscussionIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_create_discussion(db, p, body.assignment_id, body.title, body.body, body.tags)
+    return discussions.ui_create_discussion(db, p, body.assignment_id, body.title, body.body, body.tags)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.post("/discussions/{thread_id}/reply")
 def ui_reply_discussion(thread_id: uuid.UUID, body: schemas.UITextIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_reply_discussion(db, p, thread_id, body.text)
+    return discussions.ui_reply_discussion(db, p, thread_id, body.text)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.post("/discussions/{thread_id}/like")
 def ui_like_discussion(thread_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_like_discussion(db, p, thread_id)
+    return discussions.ui_like_discussion(db, p, thread_id)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.post("/discussions/{thread_id}/view")
 def ui_view_discussion(thread_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_view_discussion(db, p, thread_id)
+    return discussions.ui_view_discussion(db, p, thread_id)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.post("/discussions/{thread_id}/accept-reply")
 def ui_accept_reply(thread_id: uuid.UUID, body: schemas.UIAcceptIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_accept_reply(db, p, thread_id, body.reply_id)
+    return discussions.ui_accept_reply(db, p, thread_id, body.reply_id)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.get("/announcements")
 def ui_announcements(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_announcements(db, p)
+    return discussions.ui_announcements(db, p)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.post("/announcements", status_code=201)
 def ui_create_announcement(body: schemas.UIAnnouncementIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_create_announcement(
+    return discussions.ui_create_announcement(
         db, p, body.course_id, body.title, body.body, body.pinned, body.publish_at
     )
 
@@ -2818,25 +2840,25 @@ def ui_create_announcement(body: schemas.UIAnnouncementIn, p: Principal = P, db:
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.get("/conversations")
 def ui_conversations(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_conversations(db, p)
+    return discussions.ui_conversations(db, p)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.post("/conversations", status_code=201)
 def ui_start_conversation(body: schemas.UIConversationIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_start_conversation(db, p, body.recipient_ids, body.subject, body.body)
+    return discussions.ui_start_conversation(db, p, body.recipient_ids, body.subject, body.body)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.get("/conversations/{conversation_id}/messages")
 def ui_messages(conversation_id: uuid.UUID, p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_messages(db, p, conversation_id)
+    return discussions.ui_messages(db, p, conversation_id)
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 @app_router.post("/conversations/{conversation_id}/messages", status_code=201)
 def ui_send_message(conversation_id: uuid.UUID, body: schemas.UIMessageIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_send_message(db, p, conversation_id, body.body)
+    return discussions.ui_send_message(db, p, conversation_id, body.body)
 
 
 # ==================================================================================================
@@ -2857,25 +2879,25 @@ def overview(
     p: Principal = Depends(require("analytics.read")),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return controllers.analytics_overview(db, p, f)
+    return analytics.analytics_overview(db, p, f)
 
 
 # Feature F21 / FR-21 — Submission and Progress Analytics (Owner: Member 4)
 @app_router.get("/analytics/submissions")
 def ui_submission_analytics(p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_submission_analytics(db, p)
+    return analytics.ui_submission_analytics(db, p)
 
 
 # Feature F21 / FR-21 — Submission and Progress Analytics (Owner: Member 4)
 @app_router.get("/analytics/monthly-activity")
 def ui_monthly_activity(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_monthly_activity(db, p)
+    return analytics.ui_monthly_activity(db, p)
 
 
 # Feature F21 / FR-21 — Submission and Progress Analytics (Owner: Member 4)
 @app_router.get("/analytics/department")
 def ui_department_performance(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_department_performance(db, p)
+    return analytics.ui_department_performance(db, p)
 
 
 # ==================================================================================================
@@ -2890,7 +2912,7 @@ def risk(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    out = controllers.risk_list_audited(db, p, f)
+    out = analytics.risk_list_audited(db, p, f)
     db.commit()
     return out
 
@@ -2898,13 +2920,13 @@ def risk(
 # Feature F22 / FR-22 — At-Risk Student Early Warning (Owner: Member 4)
 @app_router.get("/students-at-risk")
 def ui_students_at_risk(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_students_at_risk(db, p)
+    return analytics.ui_students_at_risk(db, p)
 
 
 # Feature F22 / FR-22 — At-Risk Student Early Warning (Owner: Member 4)
 @app_router.get("/analytics/risk-distribution")
 def ui_risk_distribution(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_risk_distribution(db, p)
+    return analytics.ui_risk_distribution(db, p)
 
 
 # ==================================================================================================
@@ -2919,11 +2941,10 @@ def create_report(
     p: Principal = Depends(require_any("report.export", "report.export_student")),
     db: Session = Depends(get_db),
 ) -> ReportOut:
-    ex = controllers.request_report(db, p, body)
+    ex = reports.request_report(db, p, body)
     db.commit()
-    from app.controllers.tasks import enqueue
 
-    enqueue("app.controllers.tasks.generate_report", str(ex.id))
+    enqueue("app.worker.generate_report", str(ex.id))
     db.refresh(ex)
     return ReportOut.model_validate(ex, from_attributes=True)
 
@@ -2942,7 +2963,7 @@ def report_students(
     p: Principal = Depends(require_any("report.export", "report.export_student")), db: Session = Depends(get_db)
 ) -> list[dict[str, Any]]:
     """F23 — students the caller may export a progress report for."""
-    return controllers.exportable_students(db, p)
+    return reports.exportable_students(db, p)
 
 
 # Feature F23 / FR-23 — Report Export (Owner: Member 4)
@@ -2961,7 +2982,7 @@ def analytics_download(
     p: Principal = Depends(require_any("report.export", "report.export_student")),
     db: Session = Depends(get_db),
 ) -> Response:
-    ex, path = controllers.report_for_download(db, p, rid)
+    ex, path = reports.report_for_download(db, p, rid)
     db.commit()
     media = (
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -2976,7 +2997,7 @@ def analytics_download(
 def create_schedule(
     body: ScheduleIn, p: Principal = Depends(require("report.export")), db: Session = Depends(get_db)
 ) -> ScheduleOut:
-    sched = controllers.create_report_schedule(db, p, body)
+    sched = reports.create_report_schedule(db, p, body)
     db.commit()
     return ScheduleOut.model_validate(sched, from_attributes=True)
 
@@ -3055,9 +3076,6 @@ def integrations(_: Principal = Depends(require("integration.manage"))) -> list[
 # Feature F24 / FR-24 — Calendar Synchronization [extra feature, no owner in the team table]
 @assessments_router.get("/calendar/export.ics")
 def export_ics(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> Response:
-    from app.controllers.ics import build_ics
-    from app.controllers.services import student_events
-
     ics = build_ics(student_events(db, p))
     return Response(
         ics,
@@ -3087,7 +3105,7 @@ def calendar_connect_start(
     """Begins a live calendar connection: returns the provider's consent URL."""
     if not p.has_self("self.read"):
         raise PermissionDenied("Calendar sync is available for students' own deadlines.")
-    url, binder = controllers.calendar_connect_start(p, provider)
+    url, binder = deadline_calendar.calendar_connect_start(p, provider)
     _set_oauth_cookie(response, OAUTH_CAL_COOKIE, binder)
     return schemas.OAuthStartOut(url=url)
 
@@ -3103,7 +3121,7 @@ def connect(
 ) -> ConnectionOut:
     if not p.has_self("self.read"):
         raise PermissionDenied("Calendar sync is available for students' own deadlines.")
-    conn = controllers.calendar_connect(
+    conn = deadline_calendar.calendar_connect(
         db, p, body.provider, body.authorization_code, body.state, request.cookies.get(OAUTH_CAL_COOKIE)
     )
     db.commit()
@@ -3117,7 +3135,7 @@ def sync_now(cid: uuid.UUID, p: Principal = Depends(get_principal), db: Session 
     """Pushes deadlines to the connected calendar. A provider failure is reported in `error` (and on
     the connection) with whatever was synced before it kept."""
     conn = _conn(db, p, cid)
-    stats = services.sync(db, conn)
+    stats = calendar_sync.sync(db, conn)
     db.commit()
     return {"simulated": conn.simulated, **stats}
 
@@ -3128,7 +3146,7 @@ def integrations_revoke(
     cid: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> ConnectionOut:
     c = _conn(db, p, cid)
-    services.revoke(db, c)
+    calendar_sync.revoke(db, c)
     db.commit()
     return ConnectionOut.model_validate(c, from_attributes=True)
 
@@ -3141,7 +3159,7 @@ def integrations_revoke(
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @admin_router.get("/settings", response_model=list[SettingOut])
 def list_settings(p: Principal = Depends(require("config.manage")), db: Session = Depends(get_db)) -> list[SettingOut]:
-    return [SettingOut(**s) for s in controllers.all_settings(db, p.institution_id)]
+    return [SettingOut(**s) for s in audit_config.all_settings(db, p.institution_id)]
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
@@ -3161,7 +3179,7 @@ def reset_setting(
     key: str, p: Principal = Depends(require("config.manage")), db: Session = Depends(get_db)
 ) -> SettingOut:
     """Removes the institution's value so the built-in default applies again (audited)."""
-    return SettingOut(**controllers.reset_setting(db, p, key))
+    return SettingOut(**audit_config.reset_setting(db, p, key))
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
@@ -3207,55 +3225,55 @@ def list_events(
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @app_router.get("/audit-logs")
 def ui_audit_logs(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_audit_logs(db, p)
+    return audit_config.ui_audit_logs(db, p)
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @app_router.get("/system-thresholds")
 def ui_thresholds(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_thresholds(db, p)
+    return audit_config.ui_thresholds(db, p)
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @app_router.post("/system-thresholds/{threshold_id}")
 def ui_update_threshold(threshold_id: str, body: schemas.UIValueIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_update_threshold(db, p, threshold_id, body.value)
+    return audit_config.ui_update_threshold(db, p, threshold_id, body.value)
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @app_router.get("/notification-templates")
 def ui_notification_templates(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_notification_templates(db, p)
+    return audit_config.ui_notification_templates(db, p)
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @app_router.put("/notification-templates/{kind}")
 def ui_update_notification_template(kind: str, body: schemas.UITemplateIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_update_notification_template(db, p, kind, body.model_dump(exclude_none=True))
+    return audit_config.ui_update_notification_template(db, p, kind, body.model_dump(exclude_none=True))
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @app_router.delete("/notification-templates/{kind}")
 def ui_reset_notification_template(kind: str, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_reset_notification_template(db, p, kind)
+    return audit_config.ui_reset_notification_template(db, p, kind)
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @app_router.get("/super-admin")
 def ui_super_overview(p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_super_overview(db, p)
+    return access_control.ui_super_overview(db, p)
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @app_router.get("/semester")
 def ui_semester(p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_semester(db, p)
+    return audit_config.ui_semester(db, p)
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 @app_router.get("/terms")
 def ui_terms(p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_terms(db, p)
+    return audit_config.ui_terms(db, p)
 
 
 # ==================================================================================================
@@ -3271,7 +3289,7 @@ def ui_terms(p: Principal = P, db: Session = DB) -> J:
 # Feature F26 / FR-26 — Role Dashboards [extra feature, no owner in the team table]
 @dashboards_router.get("", response_model=schemas.AvailableOut)
 def available(p: Principal = Depends(get_principal)) -> schemas.AvailableOut:
-    roles = controllers.available(p)
+    roles = role_dashboards.available(p)
     default = next((r for r in PRIORITY if r in roles), None)
     return schemas.AvailableOut(roles=roles, default=default)  # type: ignore[arg-type]
 
@@ -3281,9 +3299,9 @@ def available(p: Principal = Depends(get_principal)) -> schemas.AvailableOut:
 def dashboards_dashboard(
     role: schemas.DashboardKey, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.DashboardOut:
-    if role not in controllers.available(p):
+    if role not in role_dashboards.available(p):
         raise NotFound()
-    data = controllers.BUILDERS[role](db, p)
+    data = role_dashboards.BUILDERS[role](db, p)
     db.commit()  # some panels record audited reads
     return schemas.DashboardOut(role=role, generated_at=utcnow().isoformat(), data=jsonable_encoder(data))
 
@@ -3291,13 +3309,13 @@ def dashboards_dashboard(
 # Feature F26 / FR-26 — Role Dashboards [extra feature, no owner in the team table]
 @app_router.get("/activity/recent")
 def ui_recent_activity(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_recent_activity(db, p)
+    return role_dashboards.ui_recent_activity(db, p)
 
 
 # Feature F26 / FR-26 — Role Dashboards [extra feature, no owner in the team table]
 @app_router.get("/admin/overview")
 def ui_admin_overview(p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_admin_overview(db, p)
+    return role_dashboards.ui_admin_overview(db, p)
 
 
 # ==================================================================================================
@@ -3310,7 +3328,7 @@ def ui_admin_overview(p: Principal = P, db: Session = DB) -> J:
 def exam_overview(
     term_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.ExamOverview:
-    return schemas.ExamOverview(**controllers.exams_overview(db, p, queries.get_term(db, p, term_id)))
+    return schemas.ExamOverview(**exams.exams_overview(db, p, queries.get_term(db, p, term_id)))
 
 
 # Feature F27 / FR-27 — Exam Timetable [extra feature, no owner in the team table]
@@ -3321,9 +3339,9 @@ def schedule_exam(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.ExamOverview:
-    sess = controllers.schedule(db, p, assessment_id, body.starts_at, body.duration_minutes, body.room)
+    sess = exams.schedule(db, p, assessment_id, body.starts_at, body.duration_minutes, body.room)
     db.commit()
-    return schemas.ExamOverview(**controllers.exams_overview(db, p, queries.get_term(db, p, sess.term_id)))
+    return schemas.ExamOverview(**exams.exams_overview(db, p, queries.get_term(db, p, sess.term_id)))
 
 
 # Feature F27 / FR-27 — Exam Timetable [extra feature, no owner in the team table]
@@ -3331,7 +3349,7 @@ def schedule_exam(
 def unschedule_exam(
     assessment_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> Response:
-    controllers.unschedule(db, p, assessment_id)
+    exams.unschedule(db, p, assessment_id)
     db.commit()
     return Response(status_code=204)
 
@@ -3344,7 +3362,7 @@ def publish_timetable(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.PublishOut:
-    at, n = controllers.exams_publish(db, p, queries.get_term(db, p, term_id), body.confirm_clashes)
+    at, n = exams.exams_publish(db, p, queries.get_term(db, p, term_id), body.confirm_clashes)
     db.commit()
     return schemas.PublishOut(published_at=at, notified_students=n)
 
@@ -3352,25 +3370,25 @@ def publish_timetable(
 # Feature F27 / FR-27 — Exam Timetable [extra feature, no owner in the team table]
 @exams_router.get("/me/exams", response_model=list[schemas.MyExam])
 def my_exams(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> list[schemas.MyExam]:
-    return [schemas.MyExam(**r) for r in controllers.student_exam_sessions(db, p.id)]
+    return [schemas.MyExam(**r) for r in exams.student_exam_sessions(db, p.id)]
 
 
 # Feature F27 / FR-27 — Exam Timetable [extra feature, no owner in the team table]
 @app_router.get("/exams")
 def ui_exams(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_exams(db, p)
+    return exams.ui_exams(db, p)
 
 
 # Feature F27 / FR-27 — Exam Timetable [extra feature, no owner in the team table]
 @app_router.post("/exams", status_code=201)
 def ui_schedule_exam(body: schemas.UIExamIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_schedule_exam(db, p, body.model_dump(by_alias=True, mode="json"))
+    return exams.ui_schedule_exam(db, p, body.model_dump(by_alias=True, mode="json"))
 
 
 # Feature F27 / FR-27 — Exam Timetable [extra feature, no owner in the team table]
 @app_router.post("/exams/publish")
 def ui_publish_exams(body: schemas.UIConfirmIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_publish_exams(db, p, body.confirm)
+    return exams.ui_publish_exams(db, p, body.confirm)
 
 
 # ==================================================================================================
@@ -3384,12 +3402,10 @@ def ui_publish_exams(body: schemas.UIConfirmIn, p: Principal = P, db: Session = 
 def ticket_triage(
     ticket_id: uuid.UUID, p: Principal = Depends(require("support.manage")), db: Session = Depends(get_db)
 ) -> schemas.TriageOut:
-    from app.models.models import SupportTicket
-
     t = db.get(SupportTicket, ticket_id)
     if t is None or t.institution_id != p.institution_id:
         raise NotFound()
-    out = controllers.predict_triage(db, t.subject, t.description, ticket_id=t.id)
+    out = ml_models.predict_triage(db, t.subject, t.description, ticket_id=t.id)
     db.commit()
     return schemas.TriageOut(**out)
 
@@ -3399,7 +3415,7 @@ def ticket_triage(
 def create_ticket(
     body: schemas.TicketIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.TicketOut:
-    t = controllers.support_create(db, p, body)
+    t = support.support_create(db, p, body)
     db.commit()
     db.refresh(t)
     return _support_out(db, p, t)
@@ -3416,7 +3432,7 @@ def list_tickets(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> Page[schemas.TicketOut]:
-    rows, total = controllers.list_tickets(
+    rows, total = support.list_tickets(
         db, p, params, status=status, category=category, mine_only=mine, assigned_to_me=assigned_to_me
     )
     return Page(
@@ -3430,7 +3446,7 @@ def list_tickets(
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 @support_router.get("/tickets/stats", response_model=schemas.TicketStats)
 def ticket_stats(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> schemas.TicketStats:
-    return schemas.TicketStats(**controllers.stats(db, p))
+    return schemas.TicketStats(**role_dashboards.stats(db, p))
 
 
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
@@ -3449,7 +3465,7 @@ def patch_ticket(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.TicketOut:
-    t = controllers.support_update(db, p, queries.get_ticket(db, p, ticket_id), body)
+    t = support.support_update(db, p, queries.get_ticket(db, p, ticket_id), body)
     db.commit()
     db.refresh(t)
     return _support_out(db, p, t)
@@ -3463,7 +3479,7 @@ def support_add_comment(
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> schemas.TicketOut:
-    t = controllers.comment(db, p, queries.get_ticket(db, p, ticket_id), body.body, body.internal)
+    t = support.comment(db, p, queries.get_ticket(db, p, ticket_id), body.body, body.internal)
     db.commit()
     db.refresh(t)
     return _support_out(db, p, t)
@@ -3472,31 +3488,31 @@ def support_add_comment(
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 @app_router.get("/tickets")
 def ui_tickets(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_tickets(db, p)
+    return support.ui_tickets(db, p)
 
 
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 @app_router.post("/tickets", status_code=201)
 def ui_create_ticket(body: schemas.UITicketIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_create_ticket(db, p, body.subject, body.description, body.category, body.priority)
+    return support.ui_create_ticket(db, p, body.subject, body.description, body.category, body.priority)
 
 
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 @app_router.post("/tickets/{ticket_id}/reply")
 def ui_reply_ticket(ticket_id: uuid.UUID, body: schemas.UITicketReplyIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_reply_ticket(db, p, ticket_id, body.text, body.internal)
+    return support.ui_reply_ticket(db, p, ticket_id, body.text, body.internal)
 
 
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 @app_router.post("/tickets/{ticket_id}/status")
 def ui_ticket_status(ticket_id: uuid.UUID, body: schemas.UITicketStatusIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_ticket_status(db, p, ticket_id, body.status)
+    return support.ui_ticket_status(db, p, ticket_id, body.status)
 
 
 # Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 @app_router.get("/support/users")
 def ui_support_lookup(q: str = Query("", max_length=80), p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_support_lookup(db, p, q)
+    return support.ui_support_lookup(db, p, q)
 
 
 # ==================================================================================================
@@ -3509,7 +3525,7 @@ def ui_support_lookup(q: str = Query("", max_length=80), p: Principal = P, db: S
 def student_detail(
     student_id: uuid.UUID, p: Principal = Depends(require("student.read_assigned")), db: Session = Depends(get_db)
 ) -> schemas.StudentDetail:
-    out = schemas.StudentDetail(**controllers.student_detail(db, p, student_id))
+    out = schemas.StudentDetail(**advising.student_detail(db, p, student_id))
     db.commit()  # audit of the read
     return out
 
@@ -3521,8 +3537,7 @@ def list_interventions(
 ) -> list[schemas.InterventionOut]:
     permissions.require_assigned(db, p, student_id)
     return [
-        schemas.InterventionOut(**controllers.intervention_out(db, iv))
-        for iv in queries.interventions_for(db, student_id)
+        schemas.InterventionOut(**advising.intervention_out(db, iv)) for iv in queries.interventions_for(db, student_id)
     ]
 
 
@@ -3534,9 +3549,9 @@ def create_intervention(
     p: Principal = Depends(require("intervention.manage")),
     db: Session = Depends(get_db),
 ) -> schemas.InterventionOut:
-    iv = controllers.create_intervention(db, p, student_id, body)
+    iv = advising.create_intervention(db, p, student_id, body)
     db.commit()
-    return schemas.InterventionOut(**controllers.intervention_out(db, iv))
+    return schemas.InterventionOut(**advising.intervention_out(db, iv))
 
 
 # Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
@@ -3547,9 +3562,9 @@ def update_intervention(
     p: Principal = Depends(require("intervention.manage")),
     db: Session = Depends(get_db),
 ) -> schemas.InterventionOut:
-    iv = controllers.update_intervention(db, p, intervention_id, body)
+    iv = advising.update_intervention(db, p, intervention_id, body)
     db.commit()
-    return schemas.InterventionOut(**controllers.intervention_out(db, iv))
+    return schemas.InterventionOut(**advising.intervention_out(db, iv))
 
 
 # Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
@@ -3557,7 +3572,7 @@ def update_intervention(
 def recent_interventions(
     p: Principal = Depends(require("student.read_assigned")), db: Session = Depends(get_db)
 ) -> list[schemas.InterventionOut]:
-    return [schemas.InterventionOut(**controllers.intervention_out(db, iv)) for iv in controllers.my_recent(db, p)]
+    return [schemas.InterventionOut(**advising.intervention_out(db, iv)) for iv in role_dashboards.my_recent(db, p)]
 
 
 # Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
@@ -3565,7 +3580,7 @@ def recent_interventions(
 def advisor_students(
     p: Principal = Depends(require("student.read_assigned")), db: Session = Depends(get_db)
 ) -> list[dict[str, Any]]:
-    out = controllers.advisor_students(db, p)
+    out = advising.advisor_students(db, p)
     db.commit()
     return out
 
@@ -3575,7 +3590,7 @@ def advisor_students(
 def assign_advisor(
     body: schemas.AdvisorAssignIn, p: Principal = Depends(require("user.manage")), db: Session = Depends(get_db)
 ) -> dict[str, str]:
-    a = controllers.assign_advisor(db, p, body.advisor_id, body.student_id)
+    a = advising.assign_advisor(db, p, body.advisor_id, body.student_id)
     db.commit()
     return {"id": str(a.id)}
 
@@ -3583,13 +3598,13 @@ def assign_advisor(
 # Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
 @app_router.post("/advisees/{student_id}/interventions", status_code=201)
 def ui_add_intervention(student_id: uuid.UUID, body: schemas.UIInterventionIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_add_intervention(db, p, student_id, body.model_dump())
+    return advising.ui_add_intervention(db, p, student_id, body.model_dump())
 
 
 # Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
 @app_router.get("/advisees")
 def ui_advisees(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_advisees(db, p)
+    return advising.ui_advisees(db, p)
 
 
 # ==================================================================================================
@@ -3602,7 +3617,7 @@ def ui_advisees(p: Principal = P, db: Session = DB) -> L:
 def search(
     q: str = Query(min_length=2, max_length=100), p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.SearchOut:
-    hits = controllers.search(db, p, q)
+    hits = global_search.search(db, p, q)
     db.commit()
     return schemas.SearchOut(query=q, hits=[schemas.SearchHit(**h) for h in hits])
 
@@ -3626,7 +3641,7 @@ def signup_options(db: Session = Depends(get_db)) -> schemas.SignupOptionsOut:
 @identity_router.post("/signup", response_model=schemas.MessageOut, status_code=202)
 def signup(body: schemas.SignupIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
     middleware.enforce_email_send(body.email, client_ip(request))
-    controllers.signup(
+    self_signup.signup(
         db,
         account_type=body.account_type,
         full_name=body.full_name,
@@ -3651,7 +3666,7 @@ def signup_sso(
 ) -> schemas.LoginOut:
     """Creates the account for an identity Google or Apple verified, then signs the person in. The
     signup key or guardian code is required exactly as for a password signup."""
-    out = controllers.sso_signup(
+    out = self_signup.sso_signup(
         db,
         signup_token=body.signup_token,
         account_type=body.account_type,
@@ -3672,7 +3687,7 @@ def signup_sso(
 def create_link(
     body: schemas.GuardianLinkIn, p: Principal = Depends(require("user.manage")), db: Session = Depends(get_db)
 ) -> schemas.GuardianLinkOut:
-    link = controllers.create_guardian_link(
+    link = self_signup.create_guardian_link(
         db, p, body.guardian_id, body.student_id, body.permitted_fields, body.notify
     )
     db.commit()
@@ -3691,7 +3706,7 @@ def consent(
     link_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.GuardianLinkOut:
     link = _link(db, link_id)
-    controllers.consent_guardian_link(db, p, link)
+    self_signup.consent_guardian_link(db, p, link)
     db.commit()
     return _link_out(db, link)
 
@@ -3705,7 +3720,7 @@ def verify(
     student = db.get(User, link.student_id)
     if student is None or student.institution_id != p.institution_id:
         raise NotFound()
-    controllers.verify_guardian_link(db, p, link)
+    self_signup.verify_guardian_link(db, p, link)
     db.commit()
     return _link_out(db, link)
 
@@ -3716,7 +3731,7 @@ def revoke_link(
     link_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.GuardianLinkOut:
     link = _link(db, link_id)
-    controllers.revoke_guardian_link(db, p, link)
+    self_signup.revoke_guardian_link(db, p, link)
     db.commit()
     return _link_out(db, link)
 
@@ -3739,7 +3754,7 @@ def issue_key(
 ) -> schemas.RegistrationKeyCreatedOut:
     if body.scope_id is not None and not _scope_in_institution(db, body.scope_type, body.scope_id, p.institution_id):
         raise NotFound()
-    k, raw = controllers.issue_registration_key(
+    k, raw = self_signup.issue_registration_key(
         db,
         institution_id=p.institution_id,
         role_key=body.role_key,
@@ -3765,7 +3780,7 @@ def revoke_key(
     k = db.get(RegistrationKey, key_id)
     if k is None or k.institution_id != p.institution_id:
         raise NotFound()
-    controllers.revoke_registration_key(db, k, p.id, p.ip)
+    self_signup.revoke_registration_key(db, k, p.id, p.ip)
     db.commit()
     return _key_out(k)
 
@@ -3792,7 +3807,7 @@ def my_invites(p: Principal = Depends(get_principal), db: Session = Depends(get_
 def create_invite(
     body: schemas.GuardianInviteIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.GuardianInviteCreatedOut:
-    inv, raw = controllers.create_guardian_invite(db, p, body.permitted_fields, body.notify)
+    inv, raw = self_signup.create_guardian_invite(db, p, body.permitted_fields, body.notify)
     db.commit()
     return schemas.GuardianInviteCreatedOut(**_invite_out(inv).model_dump(), code=raw)
 
@@ -3805,7 +3820,7 @@ def revoke_invite(
     inv = db.get(GuardianInvite, invite_id)
     if inv is None:
         raise NotFound()
-    controllers.revoke_guardian_invite(db, p, inv)
+    self_signup.revoke_guardian_invite(db, p, inv)
     db.commit()
     return _invite_out(inv)
 
@@ -3815,7 +3830,7 @@ def revoke_invite(
 def redeem_invite(
     body: schemas.RedeemCodeIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.GuardianLinkOut:
-    link = controllers.redeem_guardian_invite(db, p, body.code)
+    link = self_signup.redeem_guardian_invite(db, p, body.code)
     db.commit()
     return _link_out(db, link)
 
@@ -3823,43 +3838,43 @@ def redeem_invite(
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @app_router.get("/registration-keys")
 def ui_registration_keys(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_registration_keys(db, p)
+    return self_signup.ui_registration_keys(db, p)
 
 
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @app_router.post("/registration-keys", status_code=201)
 def ui_create_registration_key(body: schemas.UIRegKeyIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_create_registration_key(db, p, body.role, body.note, body.max_uses, body.expires_in_days)
+    return self_signup.ui_create_registration_key(db, p, body.role, body.note, body.max_uses, body.expires_in_days)
 
 
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @app_router.post("/registration-keys/{key_id}/revoke")
 def ui_revoke_registration_key(key_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_revoke_registration_key(db, p, key_id)
+    return self_signup.ui_revoke_registration_key(db, p, key_id)
 
 
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @app_router.delete("/registration-keys/{key_id}")
 def ui_delete_registration_key(key_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_delete_registration_key(db, p, key_id)
+    return self_signup.ui_delete_registration_key(db, p, key_id)
 
 
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @app_router.get("/family-invites")
 def ui_family_invites(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_family_invites(db, p)
+    return self_signup.ui_family_invites(db, p)
 
 
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @app_router.post("/family-invites", status_code=201)
 def ui_create_family_invite(body: schemas.UIFamilyInviteIn, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_create_family_invite(db, p, body.guardian_email, body.relation, body.permitted_fields)
+    return self_signup.ui_create_family_invite(db, p, body.guardian_email, body.relation, body.permitted_fields)
 
 
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 @app_router.post("/family-invites/{invite_id}/revoke")
 def ui_revoke_family_invite(invite_id: uuid.UUID, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_revoke_family_invite(db, p, invite_id)
+    return self_signup.ui_revoke_family_invite(db, p, invite_id)
 
 
 # ==================================================================================================
@@ -3890,7 +3905,7 @@ def train(
 ) -> schemas.TrainOut:
     actions.record_training_requested(db, p, f"ML training requested ({body.task}, synthetic data)", body.model_dump())
     db.commit()
-    res = tasks.train_model.delay(body.task, str(p.id), body.rows, body.seed, body.fast)
+    res = worker.train_model.delay(body.task, str(p.id), body.rows, body.seed, body.fast)
     if res.ready():  # eager mode (tests / single-process dev)
         return schemas.TrainOut(job_id=res.id, status="completed", version_id=uuid.UUID(res.get()))
     return schemas.TrainOut(job_id=res.id, status="queued")
@@ -3904,7 +3919,7 @@ def activate(
     p: Principal = Depends(require("ml.manage")),
     db: Session = Depends(get_db),
 ) -> schemas.ModelVersionOut:
-    mv = controllers.activate(db, p, queries.get_version(db, version_id), body.acknowledge_synthetic)
+    mv = ml_models.activate(db, p, queries.get_version(db, version_id), body.acknowledge_synthetic)
     db.commit()
     return _mv(mv)
 
@@ -3914,7 +3929,7 @@ def activate(
 def retire(
     version_id: uuid.UUID, p: Principal = Depends(require("ml.manage")), db: Session = Depends(get_db)
 ) -> schemas.ModelVersionOut:
-    mv = controllers.retire(db, p, queries.get_version(db, version_id))
+    mv = ml_models.retire(db, p, queries.get_version(db, version_id))
     db.commit()
     return _mv(mv)
 
@@ -3924,7 +3939,7 @@ def retire(
 def model_drift(
     version_id: uuid.UUID, p: Principal = Depends(require("ml.read")), db: Session = Depends(get_db)
 ) -> dict[str, object]:
-    return controllers.drift_for(db, queries.get_version(db, version_id))
+    return ml_models.drift_for(db, queries.get_version(db, version_id))
 
 
 # Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
@@ -3932,7 +3947,7 @@ def model_drift(
 def monitoring(
     p: Principal = Depends(require("ml.read")), db: Session = Depends(get_db)
 ) -> list[schemas.MonitoringRow]:
-    return [schemas.MonitoringRow(**row) for row in controllers.monitoring(db)]
+    return [schemas.MonitoringRow(**row) for row in ml_models.monitoring(db)]
 
 
 # Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
@@ -3955,7 +3970,7 @@ def predictions(
 def get_student_risk(
     student_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.RiskOut:
-    out = controllers.student_risk_assessment(db, p, student_id)
+    out = ml_models.student_risk_assessment(db, p, student_id)
     db.commit()
     return schemas.RiskOut(**out)
 
@@ -3968,7 +3983,7 @@ def effort_prediction(
     a = db.get(Assessment, assessment_id)
     if a is None or a.institution_id != p.institution_id:
         raise NotFound()
-    out = controllers.predict_effort(db, p, a)
+    out = ml_models.predict_effort(db, p, a)
     db.commit()
     return schemas.EffortOut(**out)
 
@@ -3980,7 +3995,7 @@ def my_forecast(
 ) -> schemas.ForecastOut:
     if not p.has_self("self.read"):
         raise PermissionDenied()
-    out = schemas.ForecastOut(**controllers.forecast_student(db, p.user, weeks))
+    out = schemas.ForecastOut(**ml_models.forecast_student(db, p.user, weeks))
     db.commit()  # prediction history
     return out
 
@@ -3998,7 +4013,7 @@ def student_forecast(
         raise NotFound()
     if not (p.has("ml.read") or advisor_level(db, p, student_id) == "detail"):
         raise NotFound()
-    out = schemas.ForecastOut(**controllers.forecast_student(db, u, weeks))
+    out = schemas.ForecastOut(**ml_models.forecast_student(db, u, weeks))
     db.commit()
     return out
 
@@ -4012,7 +4027,7 @@ def estimation_analysis(
     p: Principal = Depends(require("analytics.read")),
     db: Session = Depends(get_db),
 ) -> schemas.EstimationOut:
-    return schemas.EstimationOut(**controllers.estimation_analysis_in_scope(db, p, term_id, course_id, department_id))
+    return schemas.EstimationOut(**ml_models.estimation_analysis_in_scope(db, p, term_id, course_id, department_id))
 
 
 # ------------------------------------------------------------ ML for every role
@@ -4022,15 +4037,13 @@ def estimation_analysis(
 @ml_router.get("/insights", response_model=list[str])
 def my_insight_roles(p: Principal = Depends(get_principal)) -> list[str]:
     """Roles the caller holds, each of which has an ML insight card."""
-    from app.controllers.controllers import available
-
-    return available(p)
+    return role_dashboards.available(p)
 
 
 # Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
 @ml_router.get("/insights/{role}", response_model=schemas.InsightOut)
 def insight(role: str, p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> schemas.InsightOut:
-    out = controllers.insights(db, p, role)
+    out = ml_insights.insights(db, p, role)
     db.commit()  # personal models may have been (re)fitted
     return schemas.InsightOut(**out)
 
@@ -4055,7 +4068,7 @@ def retrain_my_personal_models(
 # Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
 @app_router.get("/ml/models")
 def ui_ml_models(p: Principal = P, db: Session = DB) -> L:
-    return controllers.ui_ml_models(db, p)
+    return ml_models.ui_ml_models(db, p)
 
 
 # Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
@@ -4063,7 +4076,6 @@ def ui_ml_models(p: Principal = P, db: Session = DB) -> L:
 def ui_ml_retrain(p: Principal = Depends(require("ml.manage")), db: Session = DB) -> J:
     """Queues a training run per model (synthetic data). New versions are candidates: an administrator
     reviews the held-out metrics and activates them; nothing is switched on automatically."""
-    from app.controllers.ml import TRAINERS
 
     actions.record_training_requested(
         db, p, "Retraining of all models requested (synthetic data)", {"tasks": list(TRAINERS)}
@@ -4071,15 +4083,15 @@ def ui_ml_retrain(p: Principal = Depends(require("ml.manage")), db: Session = DB
     db.commit()
     jobs = []
     for task in TRAINERS:
-        res = tasks.train_model.delay(task, str(p.id), 3000, 7, False)
+        res = worker.train_model.delay(task, str(p.id), 3000, 7, False)
         jobs.append({"task": task, "jobId": res.id, "status": "completed" if res.ready() else "queued"})
-    return {"ok": True, "requestedAt": formatting._iso(controllers.utcnow()), "jobs": jobs}
+    return {"ok": True, "requestedAt": formatting._iso(utcnow()), "jobs": jobs}
 
 
 # Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
 @app_router.get("/ml/{role}")
 def ui_ml_predictions(role: str, p: Principal = P, db: Session = DB) -> J:
-    return controllers.ui_ml_predictions(db, p, role)
+    return ml_insights.ui_ml_predictions(db, p, role)
 
 
 # Per-role model chat: ask questions about your role's prediction model. Answers come from a local
@@ -4087,7 +4099,7 @@ def ui_ml_predictions(role: str, p: Principal = P, db: Session = DB) -> J:
 # Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
 @app_router.get("/ml/{role}/chat")
 def ui_model_chat_info(role: str, p: Principal = P, db: Session = DB) -> J:
-    return model_chat.chat_info(db, p, role)
+    return ml_insights.model_chat_info(db, p, role)
 
 
 # Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
@@ -4095,7 +4107,7 @@ def ui_model_chat_info(role: str, p: Principal = P, db: Session = DB) -> J:
 def ui_model_chat(role: str, body: schemas.ModelChatIn, p: Principal = P, db: Session = DB) -> J:
     s = get_settings()
     middleware.enforce("model_chat", str(p.id), s.chat_per_minute, 60)
-    return model_chat.ask(db, p, role, [m.model_dump() for m in body.messages])
+    return ml_insights.ask_model(db, p, role, [m.model_dump() for m in body.messages])
 
 
 # ==================================================================================================

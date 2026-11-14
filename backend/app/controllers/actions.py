@@ -12,6 +12,8 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.controllers.controllers import record, set_setting
+from app.controllers.domains.identity import revoke_all_sessions, revoke_session
 from app.controllers.permissions import Principal, can_view
 from app.controllers.queries import get_board
 from app.models.models import (
@@ -19,6 +21,7 @@ from app.models.models import (
     AuthSession,
     Card,
     CardActivity,
+    CardComment,
     DiscussionThread,
     InstructorAssignment,
     Notification,
@@ -35,8 +38,6 @@ from app.utils import NotFound, utcnow
 
 
 def sign_out_everywhere(db: Session, p: Principal) -> int:
-    from app.controllers.controllers import record, revoke_all_sessions
-
     n = revoke_all_sessions(db, p.id, "logout_all")
     record(
         db,
@@ -51,8 +52,6 @@ def sign_out_everywhere(db: Session, p: Principal) -> int:
 
 
 def revoke_own_session(db: Session, p: Principal, session_id: uuid.UUID) -> None:
-    from app.controllers.controllers import record, revoke_session
-
     sess = db.get(AuthSession, session_id)
     if sess is None or sess.user_id != p.id:
         raise NotFound()
@@ -77,7 +76,6 @@ def revoke_own_session(db: Session, p: Principal, session_id: uuid.UUID) -> None
 
 def record_user_search(db: Session, p: Principal, q: str | None) -> bool:
     """Helpdesk searches are audited (user managers' own searches are not). Returns True if recorded."""
-    from app.controllers.controllers import record
 
     if not (p.has("support.read") and not p.has("user.manage")):
         return False
@@ -145,8 +143,6 @@ def sync_assignment(db: Session, ur: UserRole, role_key: str, actor_id: uuid.UUI
 
 # Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 def record_disputes_viewed(db: Session, p: Principal, count: int) -> None:
-    from app.controllers.controllers import record
-
     record(
         db,
         "read.disputes_viewed",
@@ -194,7 +190,6 @@ def mark_all_notifications_read(db: Session, p: Principal) -> None:
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 def add_card_comment(db: Session, p: Principal, card_id: uuid.UUID, text: str) -> Any:
     """Comment on a task-board card (board members only) and record it in the card's activity."""
-    from app.models.models import Card, CardComment
 
     c = db.get(Card, card_id)
     if c is None:
@@ -240,7 +235,6 @@ def start_thread(db: Session, p: Principal, assessment_id: uuid.UUID, title: str
 
 def change_setting(db: Session, p: Principal, key: str, value: Any) -> Any:
     """Validates and stores an institution setting, audited with before/after. Returns the new value."""
-    from app.controllers.controllers import record, set_setting
 
     old, new = set_setting(db, p.institution_id, key, value, p.id)
     record(
@@ -270,7 +264,6 @@ def change_setting(db: Session, p: Principal, key: str, value: Any) -> Any:
 
 def record_training_requested(db: Session, p: Principal, summary: str, meta: dict[str, Any]) -> None:
     """ML training runs on synthetic data and only produces candidates; requesting one is audited."""
-    from app.controllers.controllers import record
 
     record(
         db,

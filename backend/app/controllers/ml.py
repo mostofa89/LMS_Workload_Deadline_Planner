@@ -47,6 +47,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.controllers.domains.workload import week_summary
 from app.controllers.queries import student_assessments
 from app.controllers.workload_math import week_start
 from app.models.models import (
@@ -56,6 +57,7 @@ from app.models.models import (
     ExtensionRequest,
     Milestone,
     Submission,
+    TimeEntry,
     User,
 )
 from app.utils import utcnow, zone
@@ -633,8 +635,6 @@ def effort_ratio_history(db: Session, student_id: uuid.UUID) -> float:
 
 
 def risk_features(db: Session, student: User, now: datetime | None = None, window_days: int = 42) -> dict[str, float]:
-    from app.controllers.controllers import week_summary
-
     now = now or utcnow()
     since = now - timedelta(days=window_days)
     rows = db.execute(
@@ -679,9 +679,6 @@ def risk_features(db: Session, student: User, now: datetime | None = None, windo
 
 
 def forecast_features(db: Session, student: User, week: date) -> dict[str, float]:
-    from app.controllers.controllers import week_summary
-    from app.models.models import TimeEntry
-
     s = week_summary(db, student, week)
     tz = zone(student.timezone)
     prev_start = datetime.combine(week - timedelta(days=7), datetime.min.time(), tzinfo=tz)
@@ -2085,3 +2082,48 @@ GATES.update(
         "resolution_time": [("r2", ">=", 0.30), ("mae", "<ref", 0.0)],
     }
 )
+
+
+SYNTHETIC_FRAMES = {
+    "risk": risk_frame,
+    "effort": effort_frame,
+    "forecast": forecast_frame,
+    "estimation": estimation_frame,
+    "triage": triage_frame,
+    "grading": grading_frame,
+    "extension_demand": extension_demand_frame,
+    "week_pressure": week_pressure_frame,
+    "exam_slot": exam_slot_frame,
+    "deadline_miss": deadline_miss_frame,
+    "clash_day": clash_day_frame,
+    "course_performance": course_performance_frame,
+    "ticket_load": ticket_load_frame,
+    "resolution_time": resolution_time_frame,
+    "login_anomaly": login_anomaly_frame,
+}
+
+
+SCORING: dict[str, Any] = {
+    "risk": "f1_macro",
+    "effort": "neg_mean_absolute_error",
+    "estimation": "neg_mean_absolute_error",
+    "grading": "neg_mean_absolute_error",
+    "extension_demand": "neg_mean_absolute_error",
+    "week_pressure": "roc_auc",
+    "exam_slot": "roc_auc",
+    "login_anomaly": anomaly_auc_scorer,
+    "deadline_miss": "roc_auc",
+    "clash_day": "roc_auc",
+    "course_performance": "neg_mean_absolute_error",
+    "ticket_load": "neg_mean_absolute_error",
+    "resolution_time": "neg_mean_absolute_error",
+}
+
+
+LABELS = {
+    **RISK_FEATURES,
+    **EFFORT_NUMERIC,
+    **EFFORT_CATEGORICAL,
+    **FORECAST_FEATURES,
+    **ROLE_LABELS,
+}

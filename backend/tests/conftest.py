@@ -78,9 +78,6 @@ def db(engine, monkeypatch) -> Iterator[Session]:  # type: ignore[no-untyped-def
     conn = engine.connect()
     trans = conn.begin()
     session = Session(bind=conn, join_transaction_mode="create_savepoint", expire_on_commit=False, autoflush=False)
-    import app.controllers.tasks as tasks
-
-    monkeypatch.setattr(tasks, "session_factory", lambda: _NoCloseSession(session))
     monkeypatch.setattr(dbmod, "session_factory", lambda: _NoCloseSession(session))
     yield session
     session.close()

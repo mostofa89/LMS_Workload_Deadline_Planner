@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse, Response
 
 from app import database
 from app.config import get_settings
+from app.security import token_digest
 from app.utils import TooManyRequests, request_id_ctx
 
 # ==================================================================================================
@@ -170,8 +171,6 @@ RATELIMIT_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 def _digest(value: str) -> str:
-    from app.security import token_digest
-
     return token_digest(value)[:32]
 
 

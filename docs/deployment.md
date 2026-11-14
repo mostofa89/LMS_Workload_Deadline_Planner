@@ -84,7 +84,7 @@ SHA-256 matches). Recommended: nightly dumps kept 30 days, PITR (WAL archiving),
 - `GET /health` liveness; `GET /ready` database + Redis (503 when degraded).
 - `GET /metrics` Prometheus text per process (`lms_http_requests_total`, `lms_http_request_seconds_sum`);
   restrict it at the proxy.
-- Celery: `docker compose exec worker celery -A app.controllers.tasks inspect ping`; alert on failed tasks and on
+- Celery: `docker compose exec worker celery -A app.worker inspect ping`; alert on failed tasks and on
   missing `send_reminders` runs for > 15 min (Administration → System settings → Background jobs shows the `job_runs` ledger).
 - Logs: JSON lines with `request_id` (returned as `X-Request-ID`); passwords, OTPs, tokens and Authorization
   headers are never logged.

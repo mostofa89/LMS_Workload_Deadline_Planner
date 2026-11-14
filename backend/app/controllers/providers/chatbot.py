@@ -1,17 +1,18 @@
-"""Chatbot provider adapter: Ollama chat integration, rule-based fallback, and engine status."""
+"""Chat engine client: an open-source model served locally by Ollama.
+
+Nothing leaves the machine running the backend. Callers fall back to rule-based answers whenever
+`chat()` raises `EngineUnavailable`.
+"""
 
 from __future__ import annotations
 
-import logging
 import re
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any
 
 import httpx
 
 from app.config import get_settings
-
-log = logging.getLogger("app.providers.chatbot")
 
 _THINK = re.compile(r"<think>.*?</think>", re.S)
 
@@ -20,47 +21,31 @@ class EngineUnavailable(Exception):
     pass
 
 
-class ChatbotProvider(Protocol):
-    name: str
-
-    def chat(self, system: str, history: list[dict[str, str]]) -> str: ...
-
-
-class OllamaChatbotProvider:
-    name = "ollama"
-
-    def chat(self, system: str, history: list[dict[str, str]]) -> str:
-        s = get_settings()
-        try:
-            r = httpx.post(
-                f"{s.chat_ollama_url.rstrip('/')}/api/chat",
-                json={
-                    "model": s.chat_model,
-                    "messages": [{"role": "system", "content": system}, *history],
-                    "stream": False,
-                    "options": {"temperature": 0.2, "num_ctx": 8192},
-                },
-                timeout=s.chat_timeout_seconds,
-            )
-            r.raise_for_status()
-            text = str(r.json()["message"]["content"])
-        except (httpx.HTTPError, KeyError, ValueError) as exc:
-            raise EngineUnavailable(type(exc).__name__) from exc
-        text = _THINK.sub("", text).strip()
-        if not text:
-            raise EngineUnavailable("empty_answer")
-        return text
-
-
-# Test hook: replace the chat provider call (signature: system, history -> answer).
+# Test hook: replaces the engine (signature: system, history -> answer).
 engine_override: Callable[[str, list[dict[str, str]]], str] | None = None
 
 
-def ollama_chat(system: str, history: list[dict[str, str]]) -> str:
-    """Send a chat completion request to the active chatbot provider or test hook."""
-    if engine_override is not None:
-        return engine_override(system, history)
-    return OllamaChatbotProvider().chat(system, history)
+def chat(system: str, history: list[dict[str, str]]) -> str:  # pragma: no cover - needs a running Ollama
+    s = get_settings()
+    try:
+        r = httpx.post(
+            f"{s.chat_ollama_url.rstrip('/')}/api/chat",
+            json={
+                "model": s.chat_model,
+                "messages": [{"role": "system", "content": system}, *history],
+                "stream": False,
+                "options": {"temperature": 0.2, "num_ctx": 8192},
+            },
+            timeout=s.chat_timeout_seconds,
+        )
+        r.raise_for_status()
+        text = str(r.json()["message"]["content"])
+    except (httpx.HTTPError, KeyError, ValueError) as exc:
+        raise EngineUnavailable(type(exc).__name__) from exc
+    text = _THINK.sub("", text).strip()
+    if not text:
+        raise EngineUnavailable("empty_answer")
+    return text
 
 
 def engine_status() -> dict[str, Any]:

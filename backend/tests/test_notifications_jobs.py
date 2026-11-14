@@ -9,15 +9,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import func, select
 
-from app.controllers.controllers import (
-    deliver,
-    notify,
-    process_due_deliveries,
-    quiet_hours_end,
-    run_escalations,
-    send_reminders,
-)
+from app.controllers.controllers import notify, quiet_hours_end
+from app.controllers.domains.notifications import process_due_deliveries, run_escalations, send_reminders
 from app.controllers.providers.email import SimulatedEmailProvider
+from app.controllers.services.email import deliver
 from app.models.models import DueDateOverride, EscalationAlert, Notification, NotificationDelivery, UserPreferences
 from app.utils import utcnow
 from tests.factories import make_assessment
@@ -195,7 +190,7 @@ def test_missed_and_repeated_missed_escalations(client, world, db):
 
 # JOB-01 ledger idempotency and retry after failure
 def test_run_once_is_idempotent_and_retries_failed_runs(db):
-    from app.controllers.tasks import run_once
+    from app.controllers.services.tasks import run_once
 
     calls = []
     assert run_once("t", "k", lambda s: calls.append(1) or 1, db)["skipped"] is False
@@ -207,7 +202,7 @@ def test_run_once_is_idempotent_and_retries_failed_runs(db):
 
 
 def test_job_tasks_run_end_to_end(world, db):
-    from app.controllers import tasks
+    from app import worker as tasks
 
     due = utcnow() + timedelta(hours=1)
     make_assessment(db, world.s1, due=due)
@@ -221,8 +216,8 @@ def test_job_tasks_run_end_to_end(world, db):
 
 
 def test_beat_schedule_covers_every_periodic_job():
-    from app.controllers import tasks
-    from app.controllers.tasks import celery_app
+    from app import worker as tasks
+    from app.controllers.services.tasks import celery_app
 
     sched = celery_app.conf.beat_schedule
     names = {e["task"] for e in sched.values()}
@@ -260,7 +255,7 @@ def test_real_celery_worker_roundtrip():
             "-m",
             "celery",
             "-A",
-            "app.controllers.tasks",
+            "app.worker",
             "worker",
             "--pool=solo",
             "-Q",
@@ -289,8 +284,8 @@ def test_real_celery_worker_roundtrip():
 def test_queued_delivery_wakes_worker_after_commit_only(world, db, monkeypatch):
     from sqlalchemy.orm import Session
 
-    from app.controllers import tasks as queue
-    from app.controllers.tasks import celery_app
+    from app.controllers.services import tasks as queue
+    from app.controllers.services.tasks import celery_app
 
     world.student.preferences.quiet_hours_start = None
     world.student.preferences.quiet_hours_end = None
@@ -315,7 +310,7 @@ def test_queued_delivery_wakes_worker_after_commit_only(world, db, monkeypatch):
 
 # NOTIF-TEST-ASYNC-2 the woken task sends due deliveries (SKIP LOCKED, no ledger)
 def test_deliver_now_task_sends_due_deliveries(world, db, monkeypatch):
-    from app.controllers import tasks
+    from app import worker as tasks
 
     world.student.preferences.quiet_hours_start = None
     world.student.preferences.quiet_hours_end = None
@@ -323,7 +318,9 @@ def test_deliver_now_task_sends_due_deliveries(world, db, monkeypatch):
     n = notify(db, world.student, "assessment_published", {"title": "Y", "course": "C", "due": "soon"})
     d = db.scalar(select(NotificationDelivery).where(NotificationDelivery.notification_id == n.id))
     assert d.status == "queued"
-    monkeypatch.setattr(tasks, "session_factory", lambda: lambda: _NoClose(db))
+    from app import database
+
+    monkeypatch.setattr(database, "session_factory", lambda: lambda: _NoClose(db))
     assert tasks.deliver_now.apply().get() >= 1
     db.refresh(d)
     assert d.status in ("simulated", "sent", "delivered")

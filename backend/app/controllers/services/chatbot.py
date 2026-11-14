@@ -5,9 +5,9 @@ estimates for instructors and TAs, and so on). This module lets the signed-in us
 
 How an answer is produced
 -------------------------
-1. The user's own, already-authorized prediction payload is loaded with the same access check as
-   ``GET /app/ml/{role}`` (``controllers.ui_ml_predictions``), so the chat can never see more than
-   the dashboard card does.
+1. The caller passes the user's own, already-authorized prediction payload, loaded with the same
+   access check as ``GET /app/ml/{role}`` (``domains.ml_insights.ui_ml_predictions``), so the chat can
+   never see more than the dashboard card does.
 2. If an open-source model is being served locally by Ollama (``settings.chat_provider ==
    "ollama"``), the payload is given to it as context together with the conversation. Nothing
    leaves the machine running the backend.
@@ -28,12 +28,8 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
-import httpx
-from sqlalchemy.orm import Session
-
 from app.config import get_settings
-from app.controllers import controllers
-from app.controllers.permissions import Principal
+from app.controllers.providers import chatbot as chatbot_provider
 
 log = logging.getLogger("app.model_chat")
 
@@ -316,75 +312,22 @@ def _system_prompt(role: str, data: dict[str, Any]) -> str:
     )
 
 
-_THINK = re.compile(r"<think>.*?</think>", re.S)
-
-
-class EngineUnavailable(Exception):
-    pass
-
-
-def _ollama_chat(system: str, history: list[dict[str, str]]) -> str:  # pragma: no cover - needs a running Ollama
-    s = get_settings()
-    try:
-        r = httpx.post(
-            f"{s.chat_ollama_url.rstrip('/')}/api/chat",
-            json={
-                "model": s.chat_model,
-                "messages": [{"role": "system", "content": system}, *history],
-                "stream": False,
-                "options": {"temperature": 0.2, "num_ctx": 8192},
-            },
-            timeout=s.chat_timeout_seconds,
-        )
-        r.raise_for_status()
-        text = str(r.json()["message"]["content"])
-    except (httpx.HTTPError, KeyError, ValueError) as exc:
-        raise EngineUnavailable(type(exc).__name__) from exc
-    text = _THINK.sub("", text).strip()
-    if not text:
-        raise EngineUnavailable("empty_answer")
-    return text
-
-
-# Test hook: replace the Ollama call (signature: system, history -> answer).
-engine_override: Callable[[str, list[dict[str, str]]], str] | None = None
-
-
-def engine_status() -> dict[str, Any]:
-    """Whether the local open-source model can answer right now (cheap check, short timeout)."""
-    s = get_settings()
-    if engine_override is not None:
-        return {"engine": "test", "model": "test", "available": True}
-    if s.chat_provider != "ollama":
-        return {"engine": "rules", "model": None, "available": False, "reason": "disabled"}
-    try:  # pragma: no cover - depends on a local Ollama
-        r = httpx.get(f"{s.chat_ollama_url.rstrip('/')}/api/tags", timeout=1.5)
-        r.raise_for_status()
-        models = r.json().get("models", [])
-        names = {m.get("name") for m in models} | {m.get("model") for m in models}
-        ok = s.chat_model in names or f"{s.chat_model}:latest" in names
-        reason = None if ok else "model_not_pulled"
-        return {"engine": "ollama", "model": s.chat_model, "available": ok, "reason": reason}
-    except (httpx.HTTPError, ValueError):
-        return {"engine": "ollama", "model": s.chat_model, "available": False, "reason": "ollama_not_running"}
-
-
 # ---------------------------------------------------------------- public entry points
 
 
-def chat_info(db: Session, p: Principal, role: str) -> dict[str, Any]:
-    data = controllers.ui_ml_predictions(db, p, role)  # same access check as the dashboard card
+def chat_info(data: dict[str, Any]) -> dict[str, Any]:
+    """Chat panel header for one role, from that role's authorized prediction payload."""
     return {
         "role": data["role"],
         "model": data["model"]["name"],
         "suggestions": SPECS[data["role"]].questions,
-        "engine": engine_status(),
+        "engine": chatbot_provider.engine_status(),
         "disclaimer": data["predictions"].get("disclaimer"),
     }
 
 
-def ask(db: Session, p: Principal, role: str, messages: list[dict[str, str]]) -> dict[str, Any]:
-    data = controllers.ui_ml_predictions(db, p, role)
+def answer(data: dict[str, Any], messages: list[dict[str, str]]) -> dict[str, Any]:
+    """Answer the last message from the authorized prediction payload: local model first, rules as fallback."""
     role = data["role"]
     question = messages[-1]["content"]
     history = messages[-HISTORY_TURNS:]
@@ -392,19 +335,20 @@ def ask(db: Session, p: Principal, role: str, messages: list[dict[str, str]]) ->
     source, reason, engine_model = "rules", None, None
 
     s = get_settings()
-    use_engine = engine_override is not None or s.chat_provider == "ollama"
-    answer = ""
+    override = chatbot_provider.engine_override
+    use_engine = override is not None or s.chat_provider == "ollama"
+    text = ""
     if use_engine:
         try:
-            call = engine_override or _ollama_chat
-            answer = call(_system_prompt(role, data), history)
-            source, engine_model = "open_source_model", ("test" if engine_override else s.chat_model)
-        except EngineUnavailable as exc:
+            call = override or chatbot_provider.chat
+            text = call(_system_prompt(role, data), history)
+            source, engine_model = "open_source_model", ("test" if override else s.chat_model)
+        except chatbot_provider.EngineUnavailable as exc:
             reason = str(exc) or "unavailable"
     else:
         reason = "disabled"
     if source == "rules":
-        answer = rule_answer(role, data, question)
+        text = rule_answer(role, data, question)
 
     log.info(
         "model_chat",
@@ -417,7 +361,7 @@ def ask(db: Session, p: Principal, role: str, messages: list[dict[str, str]]) ->
         },
     )
     return {
-        "answer": answer[:MAX_ANSWER_CHARS],
+        "answer": text[:MAX_ANSWER_CHARS],
         "source": source,
         "engineModel": engine_model,
         "fallbackReason": reason,

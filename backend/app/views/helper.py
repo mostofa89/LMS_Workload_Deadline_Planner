@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from app import database
 from app.config import get_settings
-from app.controllers import constants, controllers, data_types, permissions, queries
+from app.controllers import constants, data_types, permissions, queries
+from app.controllers.domains import deadline_calendar, ml_models, support, workload
 from app.controllers.permissions import Principal, can_on_section, section_ctx
 from app.database import get_db
 from app.models.models import (
@@ -49,7 +50,7 @@ from app.models.models import (
     User,
     UserRole,
 )
-from app.security import get_principal
+from app.security import decode_jwt, get_principal
 from app.utils import (
     AppError,
     NotAuthenticated,
@@ -240,7 +241,7 @@ def _assessments_out(
         state=a.state,
         publish_at=a.publish_at,
         version=a.version,
-        major=controllers.major(db, a),
+        major=deadline_calendar.major(db, a),
         late_policy=schemas.LatePolicyIn(
             mode=lp.mode,
             grace_minutes=lp.grace_minutes,
@@ -255,10 +256,10 @@ def _assessments_out(
         if prefetch is not None:
             ov = prefetch["overrides"].get(a.id)
             eff = max(a.due_at, ov) if ov else a.due_at
-            out.my_status = controllers.student_status(db, a, p.id, sub=prefetch["subs"].get(a.id), due=eff)
+            out.my_status = deadline_calendar.student_status(db, a, p.id, sub=prefetch["subs"].get(a.id), due=eff)
         else:
-            eff = controllers.effective_due(db, a, p.id)
-            out.my_status = controllers.student_status(db, a, p.id)
+            eff = queries.effective_due(db, a, p.id)
+            out.my_status = deadline_calendar.student_status(db, a, p.id)
         out.effective_due_at, out.has_extension = eff, eff != a.due_at
     return out
 
@@ -437,8 +438,6 @@ WS_RECHECK_SECONDS = 60.0
 
 def _ws_authenticate(token: str) -> tuple[uuid.UUID, float] | None:
     """Same checks as get_principal: valid access JWT, live session, active user."""
-    from app.models.models import User
-    from app.security import decode_jwt
 
     claims = decode_jwt(token, "access")
     if claims is None:
@@ -554,9 +553,6 @@ def _posts(db: Session, t: DiscussionThread, moderator: bool) -> list[schemas.Po
 
 
 def _moderator(db: Session, p: Principal, assessment_id: uuid.UUID) -> bool:
-    from app.controllers.permissions import can_on_section, section_ctx
-    from app.models.models import Assessment
-
     a = db.get(Assessment, assessment_id)
     return a is not None and can_on_section(p, "discussion.moderate", section_ctx(db, a.section_id))
 
@@ -678,7 +674,7 @@ def _support_out(db: Session, p: Principal, t: SupportTicket, with_events: bool 
                 actor_name=nm(e.actor_id),
                 created_at=e.created_at,
             )
-            for e in controllers.visible_events(p, t)
+            for e in support.visible_events(p, t)
         ]
         if with_events
         else [],
@@ -741,8 +737,6 @@ def _key_out(k: RegistrationKey) -> schemas.RegistrationKeyOut:
 
 
 def _scope_in_institution(db: Session, scope_type: str, scope_id: uuid.UUID, institution_id: uuid.UUID) -> bool:
-    from app.models.models import Course, Section
-
     if scope_type == "department":
         d = db.get(Department, scope_id)
         return d is not None and d.institution_id == institution_id
@@ -779,7 +773,7 @@ def _invite_out(i: GuardianInvite) -> schemas.GuardianInviteOut:
 
 
 def _mv(mv: ModelVersion) -> schemas.ModelVersionOut:
-    return schemas.ModelVersionOut(**controllers.version_summary(mv))
+    return schemas.ModelVersionOut(**ml_models.version_summary(mv))
 
 
 OAUTH_SSO_COOKIE = "lms_oauth_sso"
@@ -836,14 +830,14 @@ def _heatmap_out(
 ) -> schemas.CohortHeatmap:
     tz = queries.institution_timezone(db, p.institution_id)
     return schemas.CohortHeatmap(
-        **controllers.cohort_heatmap(db, section_ids, weeks, start or utcnow().date(), tz, p.institution_id)
+        **workload.cohort_heatmap(db, section_ids, weeks, start or utcnow().date(), tz, p.institution_id)
     )
 
 
 def _personal_models_out(db: Session, p: Principal, refresh: bool) -> list[schemas.PersonalModelOut]:
     kinds = [k for r, k in constants.PERSONAL_FOR_ROLE.items() if r in p.role_keys]
     out = [
-        schemas.PersonalModelOut(**controllers.personal_out(controllers.personal_model(db, p.user, k, refresh=refresh)))
+        schemas.PersonalModelOut(**ml_models.personal_out(ml_models.personal_model(db, p.user, k, refresh=refresh)))
         for k in kinds
     ]
     db.commit()

@@ -22,14 +22,14 @@ case "${1:-}" in
   seed)    LMS_ENV=development LMS_DEMO_SKIP_ML=1 python -m app.seed demo ;;  # demo data refuses production
   up)
     nohup uvicorn app.main:app --port 8002 --no-server-header > "$D/logs/api.log" 2>&1 &
-    nohup celery -A app.controllers.tasks worker -Q default --concurrency 2 -n default@smoke --loglevel INFO > "$D/logs/worker.log" 2>&1 &
-    nohup celery -A app.controllers.tasks worker -Q ml --concurrency 1 -n ml@smoke --loglevel INFO > "$D/logs/worker-ml.log" 2>&1 &
-    nohup celery -A app.controllers.tasks beat -s "$D/celerybeat-schedule" --loglevel INFO > "$D/logs/beat.log" 2>&1 &
+    nohup celery -A app.worker worker -Q default --concurrency 2 -n default@smoke --loglevel INFO > "$D/logs/worker.log" 2>&1 &
+    nohup celery -A app.worker worker -Q ml --concurrency 1 -n ml@smoke --loglevel INFO > "$D/logs/worker-ml.log" 2>&1 &
+    nohup celery -A app.worker beat -s "$D/celerybeat-schedule" --loglevel INFO > "$D/logs/beat.log" 2>&1 &
     ;;
-  ping) celery -A app.controllers.tasks inspect ping --timeout 5 ;;
+  ping) celery -A app.worker inspect ping --timeout 5 ;;
   train)  # ML training must go to the ml queue and be consumed only by worker-ml
     python - <<'PY'
-from app.controllers.tasks import celery_app
+from app.worker import celery_app
 r = celery_app.send_task("lms.train_model", args=["risk", None, 1500, 7, True], queue="ml")
 print("trained candidate version", r.get(timeout=300), "(not activated)")
 PY

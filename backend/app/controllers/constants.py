@@ -8,11 +8,9 @@ from __future__ import annotations
 
 import re
 from datetime import timedelta
-from typing import Any
 
 from pydantic import TypeAdapter
 
-from app.controllers import ml as ml_mod
 from app.controllers.data_types import (
     EscalationRules,
     LatePolicyDefault,
@@ -494,51 +492,6 @@ GUARDIAN_INVITE_DAYS = 7
 
 
 MAX_OPEN_INVITES = 5
-
-
-SYNTHETIC_FRAMES = {
-    "risk": ml_mod.risk_frame,
-    "effort": ml_mod.effort_frame,
-    "forecast": ml_mod.forecast_frame,
-    "estimation": ml_mod.estimation_frame,
-    "triage": ml_mod.triage_frame,
-    "grading": ml_mod.grading_frame,
-    "extension_demand": ml_mod.extension_demand_frame,
-    "week_pressure": ml_mod.week_pressure_frame,
-    "exam_slot": ml_mod.exam_slot_frame,
-    "deadline_miss": ml_mod.deadline_miss_frame,
-    "clash_day": ml_mod.clash_day_frame,
-    "course_performance": ml_mod.course_performance_frame,
-    "ticket_load": ml_mod.ticket_load_frame,
-    "resolution_time": ml_mod.resolution_time_frame,
-    "login_anomaly": ml_mod.login_anomaly_frame,
-}
-
-
-SCORING: dict[str, Any] = {
-    "risk": "f1_macro",
-    "effort": "neg_mean_absolute_error",
-    "estimation": "neg_mean_absolute_error",
-    "grading": "neg_mean_absolute_error",
-    "extension_demand": "neg_mean_absolute_error",
-    "week_pressure": "roc_auc",
-    "exam_slot": "roc_auc",
-    "login_anomaly": ml_mod.anomaly_auc_scorer,
-    "deadline_miss": "roc_auc",
-    "clash_day": "roc_auc",
-    "course_performance": "neg_mean_absolute_error",
-    "ticket_load": "neg_mean_absolute_error",
-    "resolution_time": "neg_mean_absolute_error",
-}
-
-
-LABELS = {
-    **ml_mod.RISK_FEATURES,
-    **ml_mod.EFFORT_NUMERIC,
-    **ml_mod.EFFORT_CATEGORICAL,
-    **ml_mod.FORECAST_FEATURES,
-    **ml_mod.ROLE_LABELS,
-}
 
 
 RULE_TO_LEVEL = {"none": "low", "watch": "medium", "elevated": "high", "high": "high"}

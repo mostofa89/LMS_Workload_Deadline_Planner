@@ -14,6 +14,8 @@ from sqlalchemy import Select, cast, false, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
+from app.controllers.constants import ADMIN_ROLES
+from app.controllers.controllers import get_setting
 from app.models.models import (
     AdvisorAssignment,
     Assessment,
@@ -25,6 +27,7 @@ from app.models.models import (
     ExtensionRequest,
     GuardianLink,
     InstructorAssignment,
+    PermissionOverride,
     Section,
     StoredFile,
     Submission,
@@ -222,7 +225,6 @@ ROLE_PRECEDENCE = [
 def guardian_fields(db: Session, p: Principal, student_id: uuid.UUID) -> set[str] | None:
     """Fields a guardian may see for this student, or None (no access).
     Requires an active, verified link (and consent when policy requires)."""
-    from app.controllers.controllers import get_setting
 
     if not p.has("guardian.read_linked"):
         return None
@@ -459,7 +461,6 @@ class Principal:
 
 def role_overrides(db: Session, institution_id: uuid.UUID) -> dict[str, dict[str, bool]]:
     """Per-role capability overrides an administrator set for this institution (built-in roles only)."""
-    from app.models.models import PermissionOverride
 
     return {
         r.role_key: dict(r.overrides or {})
@@ -874,7 +875,6 @@ def _check_caps_known(caps: list[str]) -> None:
 def ensure_no_escalation(actor: Principal, caps: set[str], role_key: str | None = None) -> None:
     """Nobody can hand out administrator-only capabilities they don't hold, and only holders of
     `admin.manage` (super administrators) can grant the administrator roles themselves."""
-    from app.controllers.constants import ADMIN_ROLES
 
     held = {c for g in actor.grants for c in g.caps}
     if (role_key in ADMIN_ROLES or "admin.manage" in caps) and "admin.manage" not in held:
