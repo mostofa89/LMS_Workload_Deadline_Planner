@@ -9,7 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import get_settings
 from app.controllers.constants import ADMIN_ROLES
@@ -1401,7 +1401,7 @@ def _workload_students(db: Session, p: Principal) -> list[User]:
             .limit(200)
         )
     )
-    return [u for u in (db.get(User, i) for i in ids) if u is not None]
+    return load_users(db, ids)
 
 
 def _deadlines_in(
@@ -1475,82 +1475,113 @@ def student_items(
 ) -> list[WorkItem]:
     """Published, non-canceled assessments in the student's active sections
     with effective due date in [start, end), plus assigned Kanban cards."""
-    inst = student.institution_id
-    w_min = float(get_setting(db, inst, "clash.major_weight_min"))
-    types = list(get_setting(db, inst, "clash.major_types"))
-    spread = int(get_setting(db, inst, "workload.spread_days"))
-    # Widen the window: an item due after `end` can still load days inside it.
-    q_end = end + timedelta(days=spread)
-    rows = db.execute(
-        join_section_course(select(Assessment, Course.code))
-        .join(
-            Enrollment,
-            (Enrollment.section_id == Section.id)
-            & (Enrollment.student_id == student.id)
-            & (Enrollment.status == "active"),
-        )
-        .where(
-            Assessment.state == "published",
-            Assessment.canceled_at.is_(None),
-            Assessment.due_at < q_end + timedelta(days=60),
-        )
-    ).all()
-    ids = [a.id for a, _ in rows]
-    overrides = overrides_for_student(db, student.id, ids)
-    submitted = (
-        set(
-            db.scalars(
-                select(Submission.assessment_id).where(
-                    Submission.student_id == student.id, Submission.assessment_id.in_(ids)
-                )
-            )
-        )
-        if ids
-        else set()
-    )
-    items: list[WorkItem] = []
-    for a, code in rows:
-        due = max(a.due_at, overrides[a.id]) if a.id in overrides else a.due_at
-        if not (start <= due < q_end):
-            continue
-        sub = a.id in submitted
-        if exclude_ids and a.id in exclude_ids:
-            continue
-        if sub and not include_submitted:
-            continue
-        items.append(
-            WorkItem(
-                "assessment",
-                a.id,
-                a.title,
-                code,
-                a.kind,
-                float(a.weight),
-                due,
-                a.release_at,
-                a.estimated_effort_hours,
-                sub,
-                is_major(a.kind, float(a.weight), w_min, types),
-            )
-        )
-    # Kanban card deadlines feed members' workload (assigned cards only).
-    cards = db.execute(
-        select(Card, Course.code)
-        .join(Board, Board.id == Card.board_id)
-        .join(BoardMember, (BoardMember.board_id == Board.id) & (BoardMember.user_id == student.id))
-        .join(Section, Section.id == Board.section_id)
-        .join(Course, Course.id == Section.course_id)
-        .where(Card.due_at.is_not(None), Card.due_at >= start, Card.due_at < q_end)
-    ).all()
-    for card, code in cards:
-        if str(student.id) in (card.assignee_ids or []):
-            assert card.due_at is not None
-            items.append(
-                WorkItem("card", card.id, card.title, code, "task", 0.0, card.due_at, None, card.effort_hours, False)
-            )
+    items = student_items_many(db, [student], start, end, include_submitted=include_submitted)[student.id]
+    if exclude_ids:
+        items = [it for it in items if not (it.source == "assessment" and it.id in exclude_ids)]
     if extra:
         items.extend(extra)
     return items
+
+
+def student_items_many(
+    db: Session, students: list[User], start: datetime, end: datetime, *, include_submitted: bool = True
+) -> dict[uuid.UUID, list[WorkItem]]:
+    """`student_items` for several students with one set of queries per institution (no per-student queries).
+
+    The window is widened by the institution's `workload.spread_days`: an item due after `end` can still load days
+    inside it. Each student's list keeps the same order as a single-student load (assessments, then cards)."""
+    out: dict[uuid.UUID, list[WorkItem]] = {s.id: [] for s in students}
+    by_inst: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+    for s in students:
+        by_inst[s.institution_id].append(s.id)
+    for inst, ids in by_inst.items():
+        w_min = float(get_setting(db, inst, "clash.major_weight_min"))
+        types = list(get_setting(db, inst, "clash.major_types"))
+        spread = int(get_setting(db, inst, "workload.spread_days"))
+        q_end = end + timedelta(days=spread)
+        rows = db.execute(
+            join_section_course(select(Assessment, Course.code, Enrollment.student_id))
+            .join(
+                Enrollment,
+                (Enrollment.section_id == Section.id)
+                & (Enrollment.student_id.in_(ids))
+                & (Enrollment.status == "active"),
+            )
+            .where(
+                Assessment.state == "published",
+                Assessment.canceled_at.is_(None),
+                Assessment.due_at < q_end + timedelta(days=60),
+            )
+        ).all()
+        assessment_ids = list({a.id for a, _, _ in rows})
+        overrides: dict[tuple[uuid.UUID, uuid.UUID], datetime] = {}
+        submitted: set[tuple[uuid.UUID, uuid.UUID]] = set()
+        if assessment_ids:
+            overrides = {
+                (sid, aid): due
+                for sid, aid, due in db.execute(
+                    select(DueDateOverride.student_id, DueDateOverride.assessment_id, DueDateOverride.due_at).where(
+                        DueDateOverride.student_id.in_(ids), DueDateOverride.assessment_id.in_(assessment_ids)
+                    )
+                )
+            }
+            submitted = {
+                (sid, aid)
+                for sid, aid in db.execute(
+                    select(Submission.student_id, Submission.assessment_id).where(
+                        Submission.student_id.in_(ids), Submission.assessment_id.in_(assessment_ids)
+                    )
+                )
+            }
+        for a, code, sid in rows:
+            ov = overrides.get((sid, a.id))
+            due = max(a.due_at, ov) if ov is not None else a.due_at
+            if not (start <= due < q_end):
+                continue
+            sub = (sid, a.id) in submitted
+            if sub and not include_submitted:
+                continue
+            out[sid].append(
+                WorkItem(
+                    "assessment",
+                    a.id,
+                    a.title,
+                    code,
+                    a.kind,
+                    float(a.weight),
+                    due,
+                    a.release_at,
+                    a.estimated_effort_hours,
+                    sub,
+                    is_major(a.kind, float(a.weight), w_min, types),
+                )
+            )
+        # Kanban card deadlines feed members' workload (assigned cards only).
+        cards = db.execute(
+            select(Card, Course.code, BoardMember.user_id)
+            .join(Board, Board.id == Card.board_id)
+            .join(BoardMember, (BoardMember.board_id == Board.id) & (BoardMember.user_id.in_(ids)))
+            .join(Section, Section.id == Board.section_id)
+            .join(Course, Course.id == Section.course_id)
+            .where(Card.due_at.is_not(None), Card.due_at >= start, Card.due_at < q_end)
+        ).all()
+        for card, code, uid in cards:
+            if str(uid) in (card.assignee_ids or []):
+                assert card.due_at is not None
+                out[uid].append(
+                    WorkItem(
+                        "card", card.id, card.title, code, "task", 0.0, card.due_at, None, card.effort_hours, False
+                    )
+                )
+    return out
+
+
+def load_users(db: Session, ids: list[uuid.UUID]) -> list[User]:
+    """Users with their preferences in one round trip, in the order of `ids` (missing ids are skipped)."""
+    if not ids:
+        return []
+    found = {u.id: u for u in db.scalars(select(User).where(User.id.in_(ids)).options(selectinload(User.preferences)))}
+    return [found[i] for i in ids if i in found]
 
 
 def _avg_score_pct() -> Select[Any]:

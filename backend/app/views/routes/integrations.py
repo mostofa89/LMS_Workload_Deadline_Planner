@@ -54,13 +54,13 @@ router = APIRouter(tags=["integrations"])
 
 # Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
 @router.post("/files", response_model=FileOut, status_code=201)
-async def upload(
+def upload(
     purpose: Literal["submission", "extension", "card", "post", "assessment"] = Form(...),
     file: UploadFile = File(...),
     p: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> FileOut:
-    data = await file.read(get_settings().max_upload_mb * 1024 * 1024 + 1)
+    data = file.file.read(get_settings().max_upload_mb * 1024 * 1024 + 1)
     f = storage.save(db, p.id, purpose, file.filename or "upload", data)
     db.commit()
     return FileOut.model_validate(f, from_attributes=True)
