@@ -70,6 +70,7 @@ def mfa_reset(
     db: Session = Depends(get_db),
 ) -> Response:
     identity.admin_reset_mfa(db, p.user, _target(db, p, user_id), body.reason, p.ip)
+    db.commit()
     return Response(status_code=204)
 
 

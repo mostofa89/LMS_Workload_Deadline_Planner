@@ -470,7 +470,7 @@ def ui_assign_project_groups(db: Session, p: Principal, assessment_id: uuid.UUID
         summary=f"{len(placed)} student(s) placed into {len(touched)} group(s) for {a.title}"[:300],
         meta={"group_size": group_size, "placed": len(placed), "groups": len(boards)},
     )
-    db.commit()
+    db.flush()
     return {**_group_project_out(db, a), "placed": len(placed)}
 
 
@@ -521,7 +521,7 @@ def ui_move_group_member(
         summary=f"Student moved to {target.name}"[:300],
         meta={"student_id": str(student_id)},
     )
-    db.commit()
+    db.flush()
     return _group_project_out(db, a)
 
 
@@ -537,7 +537,7 @@ def ui_kanban_update_roles(db: Session, p: Principal, board_id: uuid.UUID, body:
             raise ValidationFailed("Project roles can only be assigned to current members.")
         member.role = str(role).strip()[:60] or "Member"
     board.role_requirements = [str(x).strip()[:60] for x in body.get("role_requirements", []) if str(x).strip()]
-    db.commit()
+    db.flush()
     return next(x for x in ui_kanban_projects(db, p) if x["id"] == str(board.id))
 
 
@@ -576,7 +576,7 @@ def _one_card(db: Session, p: Principal, c: Card) -> dict[str, Any]:
 def ui_kanban_move(db: Session, p: Principal, card_id: uuid.UUID, column: str) -> dict[str, Any]:
     c, b = _card_and_board(db, p, card_id)
     move_card(db, p, b, c, _column_for(b, column), 10_000)
-    db.commit()
+    db.flush()
     return {"ok": True}
 
 
@@ -601,7 +601,7 @@ def ui_kanban_create(db: Session, p: Principal, body: dict[str, Any]) -> dict[st
     )
     if body.get("priority") in ("critical", "high", "medium", "low"):
         c.priority = body["priority"]
-    db.commit()
+    db.flush()
     return _one_card(db, p, c)
 
 
@@ -630,7 +630,7 @@ def ui_kanban_update(db: Session, p: Principal, card_id: uuid.UUID, body: dict[s
     if body.get("comment"):
         db.add(CardComment(card_id=c.id, author_id=p.id, body=str(body["comment"])[:5000]))
         _collaboration_activity(db, c, p, "commented")
-    db.commit()
+    db.flush()
     return _one_card(db, p, c)
 
 
@@ -648,5 +648,5 @@ def ui_kanban_delete(db: Session, p: Principal, card_id: uuid.UUID) -> dict[str,
         summary=c.title,
     )
     db.delete(c)
-    db.commit()
+    db.flush()
     return {"deleted": True}

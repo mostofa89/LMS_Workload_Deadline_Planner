@@ -380,7 +380,7 @@ def ui_update_role_permissions(db: Session, p: Principal, role_key: str, flags: 
         summary=f"Changed {ROLE_LABELS.get(role_key, role_key)} permissions",
         meta={"added": sorted(added), "removed": sorted(removed), "previous_overrides": ov},
     )
-    db.commit()
+    db.flush()
     return ui_role_permissions(db, p, role_key)
 
 
@@ -476,7 +476,7 @@ def ui_grant_admin(db: Session, p: Principal, email: str, role_key: str) -> dict
     if user.status != "active":
         raise Conflict("This account is disabled. Re-enable it first.", code="USER_DISABLED")
     grant_role(db, p, user, role_key, "institution", None, None)
-    db.commit()
+    db.flush()
     return ui_super_overview(db, p)
 
 
@@ -499,5 +499,5 @@ def ui_revoke_admin(db: Session, p: Principal, user_id: uuid.UUID, role_key: str
     ):
         raise Conflict("You can't remove the last super administrator.", code="LAST_SUPERADMIN")
     revoke_grant(db, p, grant)
-    db.commit()
+    db.flush()
     return ui_super_overview(db, p)

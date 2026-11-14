@@ -167,7 +167,7 @@ def ui_notifications(db: Session, p: Principal) -> list[dict[str, Any]]:
 def ui_notification_read(db: Session, p: Principal, nid: uuid.UUID) -> dict[str, Any]:
     n = _own_notification(db, p, nid)
     n.read_at = n.read_at or utcnow()
-    db.commit()
+    db.flush()
     return {"ok": True}
 
 
@@ -178,13 +178,13 @@ def ui_notifications_read_all(db: Session, p: Principal) -> dict[str, Any]:
         .where(Notification.user_id == p.id, Notification.read_at.is_(None))
         .values(read_at=utcnow())
     )
-    db.commit()
+    db.flush()
     return {"ok": True}
 
 
 def ui_notification_delete(db: Session, p: Principal, nid: uuid.UUID) -> dict[str, Any]:
     db.delete(_own_notification(db, p, nid))
-    db.commit()
+    db.flush()
     return {"deleted": True}
 
 

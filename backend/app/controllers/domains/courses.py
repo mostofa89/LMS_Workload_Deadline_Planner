@@ -560,7 +560,7 @@ def ui_enroll_in_course(db: Session, p: Principal, section_id: uuid.UUID) -> dic
     if section is None or section.course.institution_id != p.institution_id:
         raise NotFound("We couldn't find that course.")
     enrollment = enroll(db, p, section, p.id, source="self")
-    db.commit()
+    db.flush()
     return {"id": str(enrollment.id), "sectionId": str(section.id), "status": enrollment.status}
 
 

@@ -102,7 +102,9 @@ def reset_setting(
     key: str, p: Principal = Depends(require("config.manage")), db: Session = Depends(get_db)
 ) -> SettingOut:
     """Removes the institution's value so the built-in default applies again (audited)."""
-    return SettingOut(**audit_config.reset_setting(db, p, key))
+    out = SettingOut(**audit_config.reset_setting(db, p, key))
+    db.commit()
+    return out
 
 
 # Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
