@@ -1,0 +1,999 @@
+erDiagram
+  advisor_assignments {
+      uuid advisor_id FK
+      uuid student_id FK
+      boolean active
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  advisor_interventions {
+      uuid advisor_id FK
+      uuid student_id FK
+      string kind
+      string summary
+      text notes
+      string outcome
+      date follow_up_on
+      string risk_level_at_time
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  ai_usage_logs {
+      uuid user_id FK
+      string feature
+      string provider
+      boolean used_fallback
+      string fallback_reason
+      string fields_sent
+      datetime at
+      uuid id PK
+  }
+  announcements {
+      uuid institution_id FK
+      string scope_type
+      uuid scope_id
+      string title
+      text body
+      boolean pinned
+      datetime publish_at
+      uuid author_id FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  assessments {
+      uuid institution_id FK
+      uuid section_id FK
+      string kind
+      string title
+      text description
+      datetime release_at
+      datetime due_at
+      decimal weight
+      float max_marks
+      string submission_type
+      float estimated_effort_hours
+      int difficulty
+      string audience
+      string state
+      datetime publish_at
+      datetime published_at
+      datetime canceled_at
+      uuid late_policy_id FK
+      uuid created_by FK
+      int version
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  audit_events {
+      uuid institution_id FK
+      uuid actor_id FK
+      string action
+      string category
+      string target_type
+      string target_id
+      string ip
+      string request_id
+      string summary
+      json meta
+      datetime at
+      uuid id PK
+  }
+  auth_sessions {
+      uuid user_id FK
+      string auth_method
+      boolean mfa_verified
+      string ip
+      string user_agent
+      datetime last_seen_at
+      datetime expires_at
+      datetime revoked_at
+      string revoked_reason
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  board_columns {
+      uuid board_id FK
+      string name
+      int position
+      uuid id PK
+  }
+  board_members {
+      uuid board_id PK
+      uuid user_id PK
+  }
+  boards {
+      uuid section_id FK
+      uuid assessment_id FK
+      string name
+      uuid created_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  calendar_connections {
+      uuid user_id FK
+      string provider
+      boolean simulated
+      string access_token_encrypted
+      string status
+      datetime last_sync_at
+      string last_error
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  calendar_sync_records {
+      uuid connection_id FK
+      string source_type
+      uuid source_id
+      string external_event_id
+      string content_hash
+      string status
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  card_activity {
+      uuid card_id FK
+      uuid actor_id FK
+      string action
+      json detail
+      datetime at
+      uuid id PK
+  }
+  card_comments {
+      uuid card_id FK
+      uuid author_id FK
+      text body
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  cards {
+      uuid board_id FK
+      uuid column_id FK
+      string title
+      text description
+      datetime due_at
+      float effort_hours
+      json labels
+      json assignee_ids
+      json checklist
+      json file_ids
+      int position
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  clash_records {
+      uuid institution_id FK
+      string run_key
+      uuid assessment_a_id FK
+      uuid assessment_b_id FK
+      int affected_students
+      datetime detected_at
+      text note
+      uuid id PK
+  }
+  cohorts {
+      uuid institution_id FK
+      uuid program_id FK
+      string code
+      string name
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  courses {
+      uuid institution_id FK
+      uuid department_id FK
+      uuid term_id FK
+      string code
+      string title
+      decimal credits
+      string status
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  deadline_change_requests {
+      uuid assessment_id FK
+      uuid requested_by FK
+      datetime proposed_due_at
+      text reason
+      string status
+      uuid decided_by FK
+      text decision_comment
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  departments {
+      uuid institution_id FK
+      string code
+      string name
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  discussion_posts {
+      uuid thread_id FK
+      uuid parent_id FK
+      uuid author_id FK
+      text body
+      json mention_ids
+      json file_ids
+      boolean hidden
+      string hidden_reason
+      uuid hidden_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  discussion_threads {
+      uuid assessment_id FK
+      uuid author_id FK
+      string title
+      text body
+      uuid accepted_post_id
+      boolean hidden
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  due_date_overrides {
+      uuid assessment_id FK
+      uuid student_id FK
+      datetime due_at
+      string source
+      uuid extension_id
+      uuid created_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  effort_logs {
+      uuid student_id FK
+      uuid assessment_id FK
+      float hours
+      string source
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  email_verification_tokens {
+      uuid user_id FK
+      string email
+      string token_hash
+      datetime expires_at
+      datetime used_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  enrollments {
+      uuid section_id FK
+      uuid student_id FK
+      string status
+      string source
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  escalation_alerts {
+      uuid student_id FK
+      string rule_key
+      string level
+      json reasons
+      json recipient_ids
+      string run_key
+      string status
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  exam_sessions {
+      uuid assessment_id FK
+      uuid term_id FK
+      datetime starts_at
+      int duration_minutes
+      string room
+      uuid scheduled_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  extension_events {
+      uuid request_id FK
+      uuid actor_id FK
+      string actor_role
+      string action
+      text comment
+      datetime due_at
+      datetime at
+      uuid id PK
+  }
+  extension_requests {
+      uuid assessment_id FK
+      uuid student_id FK
+      text reason
+      datetime original_due_at
+      datetime requested_due_at
+      datetime counter_due_at
+      datetime approved_due_at
+      string status
+      boolean requires_coordinator
+      boolean notify_advisor
+      json file_ids
+      boolean disputed
+      datetime decided_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  grades {
+      uuid submission_id FK
+      float raw_score
+      float adjusted_score
+      text feedback
+      uuid graded_by FK
+      datetime graded_at
+      int version
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  guardian_invites {
+      uuid student_id FK
+      string code_hash
+      string code_hint
+      json permitted_fields
+      boolean notify
+      datetime expires_at
+      datetime used_at
+      uuid used_by FK
+      datetime revoked_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  guardian_links {
+      uuid guardian_id FK
+      uuid student_id FK
+      string status
+      datetime student_consented_at
+      datetime verified_at
+      uuid verified_by FK
+      datetime revoked_at
+      json permitted_fields
+      boolean notify
+      uuid invite_id FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  holidays {
+      uuid institution_id FK
+      date day
+      string name
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  institution_settings {
+      uuid institution_id FK
+      string key
+      json value
+      uuid updated_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  institutions {
+      string name
+      string slug
+      string timezone
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  instructor_assignments {
+      uuid section_id FK
+      uuid instructor_id FK
+      boolean is_primary
+      uuid assigned_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  job_runs {
+      string job_name
+      string run_key
+      string status
+      datetime started_at
+      datetime finished_at
+      json detail
+      string error
+      uuid id PK
+  }
+  late_policies {
+      uuid institution_id FK
+      uuid course_id FK
+      string name
+      string mode
+      int grace_minutes
+      float percent_per_day
+      float max_deduction_percent
+      int hard_cutoff_hours
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  login_throttles {
+      string key PK
+      int failures
+      datetime last_failure_at
+      datetime next_allowed_at
+      datetime locked_until
+  }
+  mfa_factors {
+      uuid user_id FK
+      string kind
+      string secret_encrypted
+      datetime confirmed_at
+      int last_used_step
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  milestone_dependencies {
+      uuid milestone_id PK
+      uuid depends_on_id PK
+  }
+  milestones {
+      uuid assessment_id FK
+      string title
+      string deliverable
+      datetime due_at
+      float weight
+      int progress
+      int position
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  ml_predictions {
+      string task
+      uuid model_version_id FK
+      string method
+      string subject_type
+      uuid subject_id
+      json features
+      json output
+      json explanation
+      uuid requested_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  model_versions {
+      string task
+      int version
+      string algorithm
+      json params
+      json metrics
+      json cv
+      json feature_names
+      json importances
+      json baseline
+      int training_rows
+      int test_rows
+      string data_label
+      string artifact_path
+      string artifact_sha256
+      string status
+      uuid trained_by FK
+      uuid activated_by FK
+      datetime activated_at
+      text notes
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  notification_deliveries {
+      uuid notification_id FK
+      uuid user_id FK
+      string channel
+      string provider
+      boolean simulated
+      string to_address
+      string subject
+      text body
+      string status
+      string provider_message_id
+      int attempts
+      datetime next_attempt_at
+      string last_error
+      string idempotency_key
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  notifications {
+      uuid user_id FK
+      string kind
+      string title
+      text body
+      string why
+      json data
+      datetime read_at
+      string idempotency_key
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  otp_challenges {
+      uuid user_id FK
+      string channel
+      string code_hash
+      datetime expires_at
+      int attempts
+      datetime consumed_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  password_reset_tokens {
+      uuid user_id FK
+      string token_hash
+      datetime expires_at
+      datetime used_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  personal_models {
+      uuid user_id FK
+      string kind
+      int version
+      string status
+      int n_obs
+      json params
+      json metrics
+      datetime trained_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  programs {
+      uuid institution_id FK
+      uuid department_id FK
+      string code
+      string name
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  recovery_codes {
+      uuid user_id FK
+      string code_hash
+      datetime used_at
+      uuid id PK
+  }
+  refresh_tokens {
+      uuid session_id FK
+      string token_hash
+      datetime issued_at
+      datetime expires_at
+      datetime used_at
+      uuid replaced_by_id
+      uuid id PK
+  }
+  registration_keys {
+      uuid institution_id FK
+      string role_key
+      string scope_type
+      uuid scope_id
+      string label
+      string key_hash
+      string key_hint
+      int max_uses
+      int uses
+      datetime expires_at
+      datetime revoked_at
+      datetime last_used_at
+      uuid created_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  report_exports {
+      uuid requested_by FK
+      string kind
+      string file_format
+      json filters
+      string status
+      int row_count
+      string storage_key
+      string error
+      datetime finished_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  report_schedules {
+      uuid owner_id FK
+      string kind
+      string file_format
+      json filters
+      string frequency
+      string last_run_key
+      boolean active
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  role_capabilities {
+      uuid role_id PK
+      string capability PK
+  }
+  roles {
+      uuid institution_id FK
+      string key
+      string name
+      string description
+      boolean is_system
+      string default_scope
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  sections {
+      uuid course_id FK
+      uuid cohort_id FK
+      string code
+      json schedule
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  sso_identities {
+      uuid user_id FK
+      string provider
+      string subject
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  stored_files {
+      uuid owner_id FK
+      string purpose
+      string original_name
+      string content_type
+      int size_bytes
+      string sha256
+      string storage_key
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  student_risk_scores {
+      uuid student_id FK
+      uuid institution_id FK
+      string level
+      float probability_high
+      string method
+      uuid model_version_id FK
+      uuid prediction_id FK
+      json reasons
+      datetime computed_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  study_blocks {
+      uuid student_id FK
+      uuid plan_id FK
+      uuid assessment_id FK
+      datetime start_at
+      datetime end_at
+      string status
+      boolean locked
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  study_plans {
+      uuid student_id FK
+      string status
+      datetime horizon_start
+      datetime horizon_end
+      int blocks_created
+      int blocks_kept
+      json unscheduled
+      json notes
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  submissions {
+      uuid assessment_id FK
+      uuid student_id FK
+      datetime submitted_at
+      text body
+      uuid file_id
+      datetime effective_due_at
+      boolean is_late
+      int late_days
+      float penalty_percent
+      boolean waived
+      string waiver_reason
+      uuid waived_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  support_tickets {
+      uuid institution_id FK
+      uuid requester_id FK
+      uuid assignee_id FK
+      string category
+      string priority
+      string status
+      string subject
+      text description
+      uuid extension_id FK
+      datetime resolved_at
+      int version
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  ta_assignments {
+      uuid section_id FK
+      uuid ta_id FK
+      boolean can_grade
+      uuid assigned_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  terms {
+      uuid institution_id FK
+      string code
+      string name
+      date start_date
+      date end_date
+      string status
+      datetime timetable_published_at
+      uuid timetable_published_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  ticket_events {
+      uuid ticket_id FK
+      uuid actor_id FK
+      string kind
+      text body
+      string from_value
+      string to_value
+      boolean internal
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  time_entries {
+      uuid student_id FK
+      uuid assessment_id FK
+      datetime started_at
+      datetime ended_at
+      datetime last_resumed_at
+      int accumulated_seconds
+      string state
+      string source
+      string note
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  user_preferences {
+      uuid user_id PK
+      json channels
+      json events
+      string quiet_hours_start
+      string quiet_hours_end
+      string digest
+      float available_hours_per_week
+      float daily_available_hours
+      int study_block_minutes
+      json study_days
+      string study_window_start
+      string study_window_end
+      string advisor_visibility
+      boolean leaderboard_opt_in
+      boolean ai_opt_in
+      datetime created_at
+      datetime updated_at
+  }
+  user_roles {
+      uuid user_id FK
+      uuid role_id FK
+      string scope_type
+      uuid scope_id
+      json granted_capabilities
+      uuid created_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  users {
+      uuid institution_id FK
+      string email
+      string full_name
+      string password_hash
+      string status
+      string photo_url
+      string phone
+      string timezone
+      string locale
+      datetime last_login_at
+      datetime password_changed_at
+      datetime email_verified_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  workload_estimates {
+      uuid assessment_id FK
+      string source
+      float hours
+      uuid model_version_id FK
+      uuid created_by FK
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
+  assessments |o--o{ boards : assessment_id
+  assessments |o--o{ study_blocks : assessment_id
+  assessments |o--o{ time_entries : assessment_id
+  assessments ||--o{ clash_records : assessment_a_id
+  assessments ||--o{ clash_records : assessment_b_id
+  assessments ||--o{ deadline_change_requests : assessment_id
+  assessments ||--o{ discussion_threads : assessment_id
+  assessments ||--o{ due_date_overrides : assessment_id
+  assessments ||--o{ effort_logs : assessment_id
+  assessments ||--o{ exam_sessions : assessment_id
+  assessments ||--o{ extension_requests : assessment_id
+  assessments ||--o{ milestones : assessment_id
+  assessments ||--o{ submissions : assessment_id
+  assessments ||--o{ workload_estimates : assessment_id
+  auth_sessions ||--o{ refresh_tokens : session_id
+  board_columns ||--o{ cards : column_id
+  boards ||--o{ board_columns : board_id
+  boards ||--o{ board_members : board_id
+  boards ||--o{ cards : board_id
+  calendar_connections ||--o{ calendar_sync_records : connection_id
+  cards ||--o{ card_activity : card_id
+  cards ||--o{ card_comments : card_id
+  cohorts |o--o{ sections : cohort_id
+  courses |o--o{ late_policies : course_id
+  courses ||--o{ sections : course_id
+  departments ||--o{ courses : department_id
+  departments ||--o{ programs : department_id
+  discussion_posts |o--o{ discussion_posts : parent_id
+  discussion_threads ||--o{ discussion_posts : thread_id
+  extension_requests |o--o{ support_tickets : extension_id
+  extension_requests ||--o{ extension_events : request_id
+  guardian_invites |o--o{ guardian_links : invite_id
+  institutions |o--o{ audit_events : institution_id
+  institutions |o--o{ roles : institution_id
+  institutions ||--o{ announcements : institution_id
+  institutions ||--o{ assessments : institution_id
+  institutions ||--o{ clash_records : institution_id
+  institutions ||--o{ cohorts : institution_id
+  institutions ||--o{ courses : institution_id
+  institutions ||--o{ departments : institution_id
+  institutions ||--o{ holidays : institution_id
+  institutions ||--o{ institution_settings : institution_id
+  institutions ||--o{ late_policies : institution_id
+  institutions ||--o{ programs : institution_id
+  institutions ||--o{ registration_keys : institution_id
+  institutions ||--o{ student_risk_scores : institution_id
+  institutions ||--o{ support_tickets : institution_id
+  institutions ||--o{ terms : institution_id
+  institutions ||--o{ users : institution_id
+  late_policies |o--o{ assessments : late_policy_id
+  milestones ||--o{ milestone_dependencies : depends_on_id
+  milestones ||--o{ milestone_dependencies : milestone_id
+  ml_predictions |o--o{ student_risk_scores : prediction_id
+  model_versions |o--o{ ml_predictions : model_version_id
+  model_versions |o--o{ student_risk_scores : model_version_id
+  model_versions |o--o{ workload_estimates : model_version_id
+  notifications |o--o{ notification_deliveries : notification_id
+  programs ||--o{ cohorts : program_id
+  roles ||--o{ role_capabilities : role_id
+  roles ||--o{ user_roles : role_id
+  sections ||--o{ assessments : section_id
+  sections ||--o{ boards : section_id
+  sections ||--o{ enrollments : section_id
+  sections ||--o{ instructor_assignments : section_id
+  sections ||--o{ ta_assignments : section_id
+  study_plans |o--o{ study_blocks : plan_id
+  submissions ||--o{ grades : submission_id
+  support_tickets ||--o{ ticket_events : ticket_id
+  terms ||--o{ courses : term_id
+  terms ||--o{ exam_sessions : term_id
+  users |o--o{ advisor_interventions : advisor_id
+  users |o--o{ assessments : created_by
+  users |o--o{ audit_events : actor_id
+  users |o--o{ deadline_change_requests : decided_by
+  users |o--o{ discussion_posts : hidden_by
+  users |o--o{ due_date_overrides : created_by
+  users |o--o{ exam_sessions : scheduled_by
+  users |o--o{ extension_events : actor_id
+  users |o--o{ grades : graded_by
+  users |o--o{ guardian_invites : used_by
+  users |o--o{ guardian_links : verified_by
+  users |o--o{ institution_settings : updated_by
+  users |o--o{ instructor_assignments : assigned_by
+  users |o--o{ ml_predictions : requested_by
+  users |o--o{ model_versions : activated_by
+  users |o--o{ model_versions : trained_by
+  users |o--o{ notification_deliveries : user_id
+  users |o--o{ registration_keys : created_by
+  users |o--o{ submissions : waived_by
+  users |o--o{ support_tickets : assignee_id
+  users |o--o{ ta_assignments : assigned_by
+  users |o--o{ terms : timetable_published_by
+  users |o--o{ ticket_events : actor_id
+  users |o--o{ user_roles : created_by
+  users |o--o{ workload_estimates : created_by
+  users ||--o{ advisor_assignments : advisor_id
+  users ||--o{ advisor_assignments : student_id
+  users ||--o{ advisor_interventions : student_id
+  users ||--o{ ai_usage_logs : user_id
+  users ||--o{ announcements : author_id
+  users ||--o{ auth_sessions : user_id
+  users ||--o{ board_members : user_id
+  users ||--o{ boards : created_by
+  users ||--o{ calendar_connections : user_id
+  users ||--o{ card_activity : actor_id
+  users ||--o{ card_comments : author_id
+  users ||--o{ deadline_change_requests : requested_by
+  users ||--o{ discussion_posts : author_id
+  users ||--o{ discussion_threads : author_id
+  users ||--o{ due_date_overrides : student_id
+  users ||--o{ effort_logs : student_id
+  users ||--o{ email_verification_tokens : user_id
+  users ||--o{ enrollments : student_id
+  users ||--o{ escalation_alerts : student_id
+  users ||--o{ extension_requests : student_id
+  users ||--o{ guardian_invites : student_id
+  users ||--o{ guardian_links : guardian_id
+  users ||--o{ guardian_links : student_id
+  users ||--o{ instructor_assignments : instructor_id
+  users ||--o{ mfa_factors : user_id
+  users ||--o{ notifications : user_id
+  users ||--o{ otp_challenges : user_id
+  users ||--o{ password_reset_tokens : user_id
+  users ||--o{ personal_models : user_id
+  users ||--o{ recovery_codes : user_id
+  users ||--o{ report_exports : requested_by
+  users ||--o{ report_schedules : owner_id
+  users ||--o{ sso_identities : user_id
+  users ||--o{ stored_files : owner_id
+  users ||--o{ student_risk_scores : student_id
+  users ||--o{ study_blocks : student_id
+  users ||--o{ study_plans : student_id
+  users ||--o{ submissions : student_id
+  users ||--o{ support_tickets : requester_id
+  users ||--o{ ta_assignments : ta_id
+  users ||--o{ time_entries : student_id
+  users ||--o{ user_preferences : user_id
+  users ||--o{ user_roles : user_id

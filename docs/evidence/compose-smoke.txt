@@ -1,0 +1,50 @@
+# Stack smoke test 2026-11-05T06:00:00Z (flat MVC layout)
+Docker Hub is blocked in the build environment, so images could not be pulled/built here.
+The same services and commands as docker-compose.yml were run as native processes (ops/smoke_stack.sh)
+with LMS_ENV=production and freshly generated secrets in a git-ignored .env.
+
+$ docker compose config -q
+valid (services: redis db migrate api web worker worker-ml beat )
+
+$ ops/smoke_stack.sh migrate
+INFO  [alembic.runtime.migration] Running upgrade 0001 -> 0002, Add opt-in flags (leaderboards, AI suggestions) to user preferences.
+INFO  [alembic.runtime.migration] Running upgrade 0002 -> 0003, LMS full-stack spec: instructor/TA assignments, grades, workload estimates,
+INFO  [alembic.runtime.migration] Running upgrade 0003 -> 0004, self sign-up: registration keys and guardian invites
+INFO  [alembic.runtime.migration] Running upgrade 0004 -> 0005, personal models
+INFO  [alembic.runtime.migration] Running upgrade 0005 -> 0006, role models: widen ML task names (grading, extension_demand, week_pressure, exam_slot, login_anomaly)
+Synchronized 10 built-in roles.
+
+$ ops/smoke_stack.sh seed
+Password for every account: Demo-password-2026!
+Sign in as student1@demo.example.edu, instructor1@demo.example.edu, head@demo.example.edu, ...
+
+$ ops/smoke_stack.sh up && ops/smoke_stack.sh ping
+->  ml@smoke: OK
+->  default@smoke: OK
+2 nodes online.
+
+$ curl /health ; curl /ready
+{"status":"ok"}
+{"status":"ready","checks":{"database":"ok","redis":"ok"}}
+
+$ python ops/smoke_async.py
+PASS student clears quiet hours
+PASS instructor creates assessment
+PASS instructor publishes assessment
+PASS student receives in-app notification
+  delivery status: simulated
+PASS channel delivery processed by the Celery worker (not inline)
+PASS delivered within seconds (woken after commit, not the minute sweep)
+PASS security headers on API responses
+PASS wrong password and unknown email get the same generic 401
+PASS unauthenticated request rejected
+PASS cross-origin refresh refused
+SMOKE OK
+
+$ ops/smoke_stack.sh train
+trained candidate version 6717d088-d1a9-456f-9078-7f3dd3ccffc5 (not activated)
+PASS consumed by worker-ml
+PASS default worker did not take it
+
+$ ops/smoke_stack.sh logscan
+PASS no passwords, tokens or Authorization headers in 4 service logs
