@@ -1,0 +1,17 @@
+# Frontend quality gates 2026-11-05T05:58:52Z
+$ npm run typecheck
+
+$ npm run lint
+
+$ npm test
+ Test Files  6 passed (6)
+      Tests  26 passed (26)
+$ npm run build
+dist/assets/charts-DymXyzP4.js                            432.27 kB │ gzip: 123.06 kB
+✓ built in 12.50s
+$ npm audit --omit=dev
+found 0 vulnerabilities
+$ npm audit (incl. dev tooling)
+Severity: moderate
+7 moderate severity vulnerabilities
+Accepted (dev-only lint tooling, not shipped): one advisory (minimatch, counted once per dependent typescript-eslint package = 7). The fix is minimatch 11.0.1, a major version < 2 weeks old that ESLint 9 does not support.
