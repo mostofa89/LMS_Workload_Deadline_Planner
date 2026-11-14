@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import secrets
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -16,9 +17,17 @@ import jwt
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from cryptography.fernet import Fernet, InvalidToken
+from fastapi import Depends, Request
+from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.utils import utcnow
+from app.controllers.permissions import Principal, load_principal
+from app.database import get_db
+from app.models.models import (
+    AuthSession,
+    User,
+)
+from app.utils import NotAuthenticated, PermissionDenied, user_id_ctx, utcnow
 
 # ==================================================================================================
 # SECURITY   (formerly app/core/security.py)
@@ -154,3 +163,65 @@ def decrypt(ciphertext: str) -> str | None:
 
 def expires_in(minutes: int = 0, days: int = 0) -> datetime:
     return utcnow() + timedelta(minutes=minutes, days=days)
+
+
+# Request dependencies: authenticated principal, capability guard, client IP.
+def client_ip(request: Request) -> str | None:
+    # Behind a trusted reverse proxy, uvicorn --proxy-headers sets client.host.
+    return request.client.host if request.client else None
+
+
+def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
+    # Request-scoped caches (settings, course policies) start empty each request.
+    for k in ("settings_cache", "course_policy_cache"):
+        db.info.pop(k, None)
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer "):
+        raise NotAuthenticated()
+    claims = decode_jwt(auth[7:].strip(), "access")
+    if claims is None:
+        raise NotAuthenticated()
+    try:
+        user_id = uuid.UUID(claims["sub"])
+        sid = uuid.UUID(claims["sid"])
+    except (KeyError, ValueError) as exc:
+        raise NotAuthenticated() from exc
+    # Session check on every request => revocation takes effect immediately,
+    # not only when the 15-minute access token expires.
+    sess = db.get(AuthSession, sid)
+    now = utcnow()
+    if sess is None or sess.user_id != user_id or sess.revoked_at is not None or sess.expires_at <= now:
+        raise NotAuthenticated()
+    user = db.get(User, user_id)
+    if user is None or user.status != "active":
+        raise NotAuthenticated()
+    if sess.last_seen_at is None or now - sess.last_seen_at > timedelta(minutes=5):
+        sess.last_seen_at = now
+        db.commit()
+    user_id_ctx.set(str(user.id))
+    return load_principal(db, user, sid, client_ip(request))
+
+
+# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
+def require(cap: str) -> Callable[[Principal], Principal]:
+    """Coarse gate: the principal holds `cap` in *some* scope. Endpoints then
+    apply the resource-specific scope check."""
+
+    def dep(p: Principal = Depends(get_principal)) -> Principal:
+        p.require(cap)
+        return p
+
+    return dep
+
+
+# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
+def require_any(*caps: str) -> Callable[[Principal], Principal]:
+    """Coarse gate: the principal holds at least one of `caps` in some scope (F23 report export accepts
+    `report.export` or `report.export_student`). Endpoints still apply resource-specific checks."""
+
+    def dep(p: Principal = Depends(get_principal)) -> Principal:
+        if not any(p.has(c) for c in caps):
+            raise PermissionDenied()
+        return p
+
+    return dep

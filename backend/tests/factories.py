@@ -9,7 +9,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.controllers.controllers import create_session, ensure_system_roles, sync_assignment
+from app.controllers.actions import sync_assignment
+from app.controllers.controllers import create_session, ensure_system_roles
 from app.models.models import (
     AdvisorAssignment,
     Assessment,

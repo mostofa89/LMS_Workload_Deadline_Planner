@@ -15,15 +15,19 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.controllers.access import can_manage, can_read, can_view, is_agent, require_staff
 from app.controllers.formatting import apply_role_overrides, normalize_email
 from app.controllers.permissions import (
     ROLE_LABELS,
     SYSTEM_ROLES,
     Principal,
+    can_manage,
     can_on_section,
+    can_read,
+    can_view,
     guardian_fields,
+    is_agent,
     readable_section_ids_stmt,
+    require_staff,
     section_ctx,
     section_ids_stmt,
 )

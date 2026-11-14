@@ -7,30 +7,34 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import timedelta
 from typing import Any
 
-from fastapi import Depends, Request
-from sqlalchemy import Select, false, or_, select
+from sqlalchemy import Select, cast, false, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
-from app.database import get_db
 from app.models.models import (
     AdvisorAssignment,
-    AuthSession,
+    Assessment,
+    Board,
+    BoardMember,
     Cohort,
     Course,
     Enrollment,
+    ExtensionRequest,
     GuardianLink,
+    InstructorAssignment,
     Section,
+    StoredFile,
+    Submission,
+    TAAssignment,
+    Term,
     User,
     UserPreferences,
     UserRole,
 )
-from app.security import decode_jwt
-from app.utils import NotAuthenticated, NotFound, PermissionDenied, user_id_ctx, utcnow
+from app.utils import Conflict, NotFound, PermissionDenied, ValidationFailed
 
 # ==================================================================================================
 # SHARED — used by several features (routers, helpers, settings and base classes)
@@ -237,43 +241,6 @@ def guardian_fields(db: Session, p: Principal, student_id: uuid.UUID) -> set[str
         return None
     ceiling = set(get_setting(db, p.institution_id, "guardian.allowed_fields"))
     return set(link.permitted_fields) & ceiling
-
-
-# Request dependencies: authenticated principal, capability guard, client IP.
-def client_ip(request: Request) -> str | None:
-    # Behind a trusted reverse proxy, uvicorn --proxy-headers sets client.host.
-    return request.client.host if request.client else None
-
-
-def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
-    # Request-scoped caches (settings, course policies) start empty each request.
-    for k in ("settings_cache", "course_policy_cache"):
-        db.info.pop(k, None)
-    auth = request.headers.get("authorization", "")
-    if not auth.lower().startswith("bearer "):
-        raise NotAuthenticated()
-    claims = decode_jwt(auth[7:].strip(), "access")
-    if claims is None:
-        raise NotAuthenticated()
-    try:
-        user_id = uuid.UUID(claims["sub"])
-        sid = uuid.UUID(claims["sid"])
-    except (KeyError, ValueError) as exc:
-        raise NotAuthenticated() from exc
-    # Session check on every request => revocation takes effect immediately,
-    # not only when the 15-minute access token expires.
-    sess = db.get(AuthSession, sid)
-    now = utcnow()
-    if sess is None or sess.user_id != user_id or sess.revoked_at is not None or sess.expires_at <= now:
-        raise NotAuthenticated()
-    user = db.get(User, user_id)
-    if user is None or user.status != "active":
-        raise NotAuthenticated()
-    if sess.last_seen_at is None or now - sess.last_seen_at > timedelta(minutes=5):
-        sess.last_seen_at = now
-        db.commit()
-    user_id_ctx.set(str(user.id))
-    return load_principal(db, user, sid, client_ip(request))
 
 
 # The web UI works with 28 page-level keys (e.g. "grading.grade"). They are NOT a second permission
@@ -628,35 +595,6 @@ def require_student(
         raise PermissionDenied()
 
 
-# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
-def require(cap: str) -> Callable[[Principal], Principal]:
-    """Coarse gate: the principal holds `cap` in *some* scope. Endpoints then
-    apply the resource-specific scope check."""
-
-    def dep(p: Principal = Depends(get_principal)) -> Principal:
-        p.require(cap)
-        return p
-
-    return dep
-
-
-# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
-def require_any(*caps: str) -> Callable[[Principal], Principal]:
-    """Coarse gate: the principal holds at least one of `caps` in some scope (F23 report export accepts
-    `report.export` or `report.export_student`). Endpoints still apply resource-specific checks."""
-
-    def dep(p: Principal = Depends(get_principal)) -> Principal:
-        if not any(p.has(c) for c in caps):
-            raise PermissionDenied()
-        return p
-
-    return dep
-
-
-if __name__ == "__main__":
-    print(render_matrix_markdown())
-
-
 def ui_flags_for_caps(caps: set[str]) -> dict[str, bool]:
     return {k: bool(d.get("always")) or bool(caps & set(d.get("any", []))) for k, d in UI_PERMISSIONS.items()}
 
@@ -888,3 +826,175 @@ def advisor_level(db: Session, p: Principal, student_id: uuid.UUID) -> str | Non
         return None
     pref = db.get(UserPreferences, student_id)
     return pref.advisor_visibility if pref else "aggregate"
+
+
+if __name__ == "__main__":
+    print(render_matrix_markdown())
+
+
+def ensure_writable(db: Session, section: Section) -> None:
+    course = db.get(Course, section.course_id)
+    term = db.get(Term, course.term_id) if course else None
+    if course is None or course.status == "archived" or (term and term.status == "archived"):
+        raise Conflict("This course's term is archived. Archived terms are read-only.", code="TERM_ARCHIVED")
+
+
+def require_staff(db: Session, p: Principal, a: Assessment, cap: str) -> None:
+    ctx = section_ctx(db, a.section_id)
+    if ctx.institution_id != p.institution_id or not can_on_section(p, cap, ctx):
+        raise PermissionDenied()
+
+
+def can_view(db: Session, p: Principal, a: Assessment) -> bool:
+    ctx = section_ctx(db, a.section_id)
+    if ctx.institution_id != p.institution_id:
+        return False
+    if can_on_section(p, "assessment.read", ctx):
+        return True
+    return (
+        p.has_self("self.read")
+        and a.state == "published"
+        and a.canceled_at is None
+        and is_enrolled(db, p.id, a.section_id)
+    )
+
+
+def is_agent(p: Principal) -> bool:
+    return p.has("support.read")
+
+
+# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
+def _check_caps_known(caps: list[str]) -> None:
+    unknown = sorted(set(caps) - set(CAPABILITIES))
+    if unknown:
+        raise ValidationFailed("Unknown capabilities: " + ", ".join(unknown), code="UNKNOWN_CAPABILITY")
+
+
+# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
+def ensure_no_escalation(actor: Principal, caps: set[str], role_key: str | None = None) -> None:
+    """Nobody can hand out administrator-only capabilities they don't hold, and only holders of
+    `admin.manage` (super administrators) can grant the administrator roles themselves."""
+    from app.controllers.constants import ADMIN_ROLES
+
+    held = {c for g in actor.grants for c in g.caps}
+    if (role_key in ADMIN_ROLES or "admin.manage" in caps) and "admin.manage" not in held:
+        raise PermissionDenied("Only a super administrator can give administrator access.", code="ESCALATION_DENIED")
+    missing = (caps & GOVERNANCE_CAPS) - held
+    if missing:
+        raise PermissionDenied(
+            "You can't give administrative access you don't hold yourself.", code="ESCALATION_DENIED"
+        )
+
+
+def _manages_institution(p: Principal) -> bool:
+    return p.institution_id in p.scopes("course.manage").get("institution", set())
+
+
+# Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
+def can_review_extension(db: Session, p: Principal, req: ExtensionRequest) -> bool:
+    """F7 — an Academic Advisor may review an assigned student's open request; the Help Desk may review a
+    disputed request in its institution. Neither can approve or reject (that needs `extension.approve`)."""
+    if not p.has("extension.review"):
+        return False
+    student = db.get(User, req.student_id)
+    if student is None or student.institution_id != p.institution_id:
+        return False
+    if advisor_level(db, p, req.student_id) is not None:
+        return req.status in ("requested", "pending_coordinator", "countered") or req.disputed
+    return p.has("support.read") and req.disputed
+
+
+def can_download(db: Session, p: Principal, f: StoredFile) -> bool:
+    """Owner, or staff who can read the submission / extension the file belongs to."""
+    if f.owner_id == p.id:
+        return True
+    sub = db.scalar(select(Submission).where(Submission.file_id == f.id))
+    if sub is not None:
+        a = db.get(Assessment, sub.assessment_id)
+        return a is not None and can_on_section(p, "submission.read", section_ctx(db, a.section_id))
+    ext = db.scalar(select(ExtensionRequest).where(cast(ExtensionRequest.file_ids, JSONB).contains([str(f.id)])))
+    if ext is not None:
+        a = db.get(Assessment, ext.assessment_id)
+        return a is not None and can_on_section(p, "extension.read", section_ctx(db, a.section_id))
+    return False
+
+
+# Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
+def can_manage_late_policy(db: Session, p: Principal, a: Assessment) -> bool:
+    ctx = section_ctx(db, a.section_id)
+    if ctx.institution_id != p.institution_id:
+        return False
+    return can_on_section(p, "latepolicy.manage", ctx) or can_on_section(p, "assessment.update", ctx)
+
+
+# Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
+def is_member(db: Session, board_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    return db.get(BoardMember, (board_id, user_id)) is not None
+
+
+# Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
+def can_manage(db: Session, p: Principal, b: Board) -> bool:
+    return is_member(db, b.id, p.id) or can_on_section(p, "board.manage", section_ctx(db, b.section_id))
+
+
+# Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
+def can_read(db: Session, p: Principal, b: Board) -> bool:
+    return can_manage(db, p, b) or can_on_section(p, "course.read", section_ctx(db, b.section_id))
+
+
+def _staff_on(db: Session, p_user_id: uuid.UUID, section_id: uuid.UUID) -> bool:
+    return bool(
+        db.scalar(
+            select(InstructorAssignment.id).where(
+                InstructorAssignment.section_id == section_id, InstructorAssignment.instructor_id == p_user_id
+            )
+        )
+        or db.scalar(
+            select(TAAssignment.id).where(TAAssignment.section_id == section_id, TAAssignment.ta_id == p_user_id)
+        )
+    )
+
+
+# Feature F22 / FR-22 — At-Risk Student Early Warning (Owner: Member 4)
+def can_view_student_risk(db: Session, p: Principal, student_id: uuid.UUID) -> bool:
+    if p.has("ml.read") or advisor_level(db, p, student_id) is not None:
+        return True
+    sections = db.scalars(
+        select(Enrollment.section_id).where(Enrollment.student_id == student_id, Enrollment.status == "active")
+    )
+    return any(can_on_section(p, "risk.read", section_ctx(db, s)) for s in sections)
+
+
+# Feature F23 / FR-23 — Report Export (Owner: Member 4)
+def can_export_student(db: Session, p: Principal, student_id: uuid.UUID) -> bool:
+    """F23 — who may export one student's progress report: an assigned advisor (student allows
+    "detail"), a linked guardian, or staff holding `report.export` on one of the student's sections."""
+    if p.has("report.export_student"):
+        if advisor_level(db, p, student_id) == "detail":
+            return True
+        if guardian_fields(db, p, student_id):
+            return True
+    if p.has("report.export"):
+        secs = db.scalars(
+            select(Enrollment.section_id).where(Enrollment.student_id == student_id, Enrollment.status == "active")
+        ).all()
+        return any(can_on_section(p, "submission.read", section_ctx(db, s)) for s in secs)
+    return False
+
+
+def require_assigned(db: Session, p: Principal, student_id: uuid.UUID) -> tuple[User, str]:
+    level = advisor_level(db, p, student_id)
+    if level is None:
+        raise NotFound()  # don't reveal whether the student exists
+    u = db.get(User, student_id)
+    if u is None or u.institution_id != p.institution_id:
+        raise NotFound()
+    return u, level
+
+
+# Capabilities only administrators hold. Whoever grants a role or issues a registration key must hold every
+# one of these that the role carries, so access delegated to a "user manager" can never mint an administrator.
+GOVERNANCE_CAPS: frozenset[str] = frozenset(
+    set(SYSTEM_ROLES["superadmin"]["caps"])  # type: ignore[call-overload]
+    - {c for k, v in SYSTEM_ROLES.items() if k not in ("admin", "superadmin") for c in v["caps"]}  # type: ignore[attr-defined]
+)

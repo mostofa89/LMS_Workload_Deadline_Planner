@@ -466,7 +466,7 @@ def test_registrar_sees_institution_exam_calendar_only(client, world, db):
 def test_rate_limits(client, world, monkeypatch):
     from app import middleware as ratelimit
     from app.config import get_settings
-    from app.controllers.tasks import redis_conn
+    from app.database import redis_conn
 
     s = get_settings()
     for k in redis_conn().scan_iter("lms:rl:*"):
@@ -511,7 +511,7 @@ def test_rate_limits(client, world, monkeypatch):
         def boom():
             raise ConnectionError("redis down")
 
-        monkeypatch.setattr("app.controllers.tasks.redis_conn", boom)
+        monkeypatch.setattr("app.database.redis_conn", boom)
         assert ratelimit.hit("api", "x", 1, 60) is None
     finally:
         for k in redis_conn().scan_iter("lms:rl:*"):

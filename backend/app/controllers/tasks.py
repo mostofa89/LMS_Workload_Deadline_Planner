@@ -13,7 +13,6 @@ from typing import Any
 
 from celery import Celery
 from celery.schedules import crontab
-from redis import Redis
 from sqlalchemy import delete, event, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -93,16 +92,6 @@ celery_app.conf.beat_schedule = {
 # duplicate submissions easy to spot; the JobRun ledger makes them harmless).
 # In LMS_ENV=test Celery runs tasks eagerly, so this executes inline.
 queue_log = logging.getLogger("app.jobs")
-
-
-_conn: Redis | None = None
-
-
-def redis_conn() -> Redis:
-    global _conn
-    if _conn is None:
-        _conn = Redis.from_url(get_settings().redis_url, socket_timeout=5, socket_connect_timeout=3)
-    return _conn
 
 
 @event.listens_for(Session, "after_commit")
@@ -245,7 +234,8 @@ def digests(now_iso: str | None = None) -> dict[str, Any]:
 def advisor_risk_review(now_iso: str | None = None) -> dict[str, Any]:
     """Weekly nudge to each advisor with the count of assigned students whose
     latest risk score is high. Names stay in the dashboard, not the message."""
-    from app.controllers.controllers import latest_scores, notify
+    from app.controllers.controllers import notify
+    from app.controllers.queries import latest_scores
     from app.models.models import AdvisorAssignment, User
 
     now = datetime.fromisoformat(now_iso) if now_iso else utcnow()
