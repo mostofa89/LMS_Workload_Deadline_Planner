@@ -77,9 +77,7 @@ def create_app() -> FastAPI:
             logging.getLogger("app.ready").warning("db_unready", extra={"error_type": type(exc).__name__})
             checks["database"] = "unavailable"
         try:
-            from app.controllers.tasks import redis_conn
-
-            redis_conn().ping()
+            dbmod.redis_conn().ping()
             checks["redis"] = "ok"
         except Exception:  # noqa: BLE001
             checks["redis"] = "unavailable"

@@ -18,13 +18,13 @@ from sqlalchemy.orm import Session
 from app import middleware
 from app.config import get_settings
 from app.controllers import (
-    access,
     actions,
     constants,
     controllers,
     data_types,
     formatting,
     model_chat,
+    permissions,
     queries,
     services,
     tasks,
@@ -36,10 +36,6 @@ from app.controllers.permissions import (
     Principal,
     advisor_level,
     can_on_section,
-    client_ip,
-    get_principal,
-    require,
-    require_any,
     require_section,
     section_ctx,
 )
@@ -63,6 +59,7 @@ from app.models.models import (
     User,
     UserRole,
 )
+from app.security import client_ip, get_principal, require, require_any
 from app.utils import (
     NotAuthenticated,
     NotFound,
@@ -1323,7 +1320,7 @@ def check(
 ) -> schemas.WarningsOut:
     """Preview clash/overload warnings and alternative dates before publishing."""
     a = _visible(db, p, assessment_id)
-    access.require_staff(db, p, a, "assessment.update")
+    permissions.require_staff(db, p, a, "assessment.update")
     if due_at is not None and due_at.tzinfo is None:
         raise ValidationFailed("Include a time zone offset in due_at.")
     return schemas.WarningsOut(
@@ -1424,7 +1421,7 @@ def ui_calendar(p: Principal = P, db: Session = DB) -> L:
 def extensions_create(
     body: schemas.ExtensionRequestIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.ExtensionOut:
-    from app.controllers.access import can_view
+    from app.controllers.permissions import can_view
     from app.models.models import StoredFile
 
     a = db.get(Assessment, body.assessment_id)
@@ -1679,7 +1676,7 @@ def integrations_download(
     file_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> Response:
     f = db.get(StoredFile, file_id)
-    if f is None or not access.can_download(db, p, f):
+    if f is None or not permissions.can_download(db, p, f):
         raise NotFound()
     safe = "".join(c for c in f.original_name if c.isalnum() or c in "._- ")[:100] or "file"
     return Response(
@@ -3522,7 +3519,7 @@ def student_detail(
 def list_interventions(
     student_id: uuid.UUID, p: Principal = Depends(require("student.read_assigned")), db: Session = Depends(get_db)
 ) -> list[schemas.InterventionOut]:
-    access.require_assigned(db, p, student_id)
+    permissions.require_assigned(db, p, student_id)
     return [
         schemas.InterventionOut(**controllers.intervention_out(db, iv))
         for iv in queries.interventions_for(db, student_id)

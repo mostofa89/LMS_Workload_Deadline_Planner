@@ -12,8 +12,7 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.controllers.access import can_view
-from app.controllers.permissions import Principal
+from app.controllers.permissions import Principal, can_view
 from app.controllers.queries import get_board
 from app.models.models import (
     Assessment,

@@ -13,6 +13,8 @@ from typing import Any
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
+from app import database
+
 # Real-time events over WebSockets, fanned out with Redis pub/sub.
 #
 # Producers call `queue_event(db, user_id, event)` inside a transaction. The
@@ -26,10 +28,8 @@ log = logging.getLogger("app.realtime")
 
 
 def publish_now(user_id: uuid.UUID | str, payload: dict[str, Any]) -> bool:
-    from app.controllers.tasks import redis_conn
-
     try:
-        redis_conn().publish(channel(user_id), json.dumps(payload, default=str))
+        database.redis_conn().publish(channel(user_id), json.dumps(payload, default=str))
         return True
     except Exception as exc:  # noqa: BLE001 - best effort; the notification is already stored
         log.warning("realtime_publish_failed", extra={"error_type": type(exc).__name__})

@@ -16,6 +16,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from app import database
 from app.config import get_settings
 from app.utils import TooManyRequests, request_id_ctx
 
@@ -181,9 +182,7 @@ def hit(bucket: str, subject: str, limit: int, window_s: int) -> int | None:
     now = time.time()
     key = f"lms:rl:{bucket}:{_digest(subject)}:{int(now // window_s)}"
     try:
-        from app.controllers.tasks import redis_conn
-
-        pipe = redis_conn().pipeline()
+        pipe = database.redis_conn().pipeline()
         pipe.incr(key)
         pipe.expire(key, window_s + 1)
         count = int(pipe.execute()[0])

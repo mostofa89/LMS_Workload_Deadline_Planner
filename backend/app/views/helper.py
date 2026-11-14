@@ -17,13 +17,8 @@ from sqlalchemy.orm import Session
 
 from app import database
 from app.config import get_settings
-from app.controllers import access, constants, controllers, data_types, queries
-from app.controllers.permissions import (
-    Principal,
-    can_on_section,
-    get_principal,
-    section_ctx,
-)
+from app.controllers import constants, controllers, data_types, permissions, queries
+from app.controllers.permissions import Principal, can_on_section, section_ctx
 from app.database import get_db
 from app.models.models import (
     Announcement,
@@ -54,6 +49,7 @@ from app.models.models import (
     User,
     UserRole,
 )
+from app.security import get_principal
 from app.utils import (
     AppError,
     NotAuthenticated,
@@ -70,7 +66,7 @@ from app.views import schemas
 
 def _visible(db: Session, p: Principal, assessment_id: uuid.UUID) -> Assessment:
     a = db.get(Assessment, assessment_id)
-    if a is None or not access.can_view(db, p, a):
+    if a is None or not permissions.can_view(db, p, a):
         raise NotFound()  # don't reveal existence across scopes
     return a
 
@@ -522,7 +518,7 @@ def _board(db: Session, p: Principal, b: Board) -> schemas.BoardOut:
             )
             for c in b.columns
         ],
-        can_manage=access.can_manage(db, p, b),
+        can_manage=permissions.can_manage(db, p, b),
     )
 
 
