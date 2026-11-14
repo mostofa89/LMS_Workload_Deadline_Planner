@@ -23,7 +23,7 @@ def _check_zone(v: str) -> str:
 
 
 # ==================================================================================================
-# SHARED — used by several features (routers, helpers, settings and base classes)
+# SHARED — used by several features
 # ==================================================================================================
 
 
@@ -1589,11 +1589,6 @@ class UITemplateIn(UIModel):
     title: str | None = Field(None, max_length=200)
     body: str | None = Field(None, max_length=2000)
     why: str | None = Field(None, max_length=300)
-
-
-# ==================================================================================================
-# EXTRA FEATURES — implemented in the code but outside the agreed F1–F25 list
-# ==================================================================================================
 
 
 # ==================================================================================================

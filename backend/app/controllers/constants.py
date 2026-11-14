@@ -1,8 +1,5 @@
-"""Constant tables used by the controllers: limits, labels, UI status/category maps, metric and setting
-registries, ML scoring constants and similar fixed values.
-
-Split out of app/controllers/controllers.py so the controllers keep only the main business logic.
-"""
+"""Constant tables used by the controllers: limits, labels, UI status/category maps, and the metric and
+setting registries."""
 
 from __future__ import annotations
 

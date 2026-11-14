@@ -31,7 +31,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base, Timestamps, UUIDPk
 
 # ==================================================================================================
-# SHARED — used by several features (routers, helpers, settings and base classes)
+# SHARED — used by several features
 # ==================================================================================================
 
 
@@ -1389,11 +1389,6 @@ class AuditEvent(UUIDPk, Base):
     summary: Mapped[str] = mapped_column(String(300), default="")
     meta: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-
-
-# ==================================================================================================
-# EXTRA FEATURES — implemented in the code but outside the agreed F1–F25 list
-# ==================================================================================================
 
 
 # ==================================================================================================

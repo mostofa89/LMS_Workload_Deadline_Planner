@@ -29,7 +29,7 @@ from app.controllers.domains.analytics import due_items, summarize
 from app.controllers.domains.assessments import _weekly_estimated_hours
 from app.controllers.domains.audit_config import _template_out
 from app.controllers.domains.clashes import _last_six_months
-from app.controllers.domains.discussions import _announcement_out, visible_announcements
+from app.controllers.domains.discussions import _announcement_ui, visible_announcements
 from app.controllers.domains.exams import exams_overview
 from app.controllers.domains.ml_models import monitoring
 from app.controllers.domains.workload import dashboard
@@ -1242,7 +1242,7 @@ def ui_recent_activity(db: Session, p: Principal) -> list[dict[str, Any]]:
             )
     now = utcnow()
     for x in visible_announcements(db, p)[:5]:
-        o = _announcement_out(db, x, now)
+        o = _announcement_ui(db, x, now)
         items.append(
             {
                 "id": f"n-{x.id}",

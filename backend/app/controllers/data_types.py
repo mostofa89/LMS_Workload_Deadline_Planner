@@ -1,7 +1,5 @@
 """Data classes and settings models used by the controllers (token pairs, login outcomes, late-policy
 values, analytics filters, metric and setting definitions, rule settings).
-
-Split out of app/controllers/controllers.py so the controllers keep only the main business logic.
 """
 
 from __future__ import annotations

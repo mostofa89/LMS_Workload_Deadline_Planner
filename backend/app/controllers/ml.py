@@ -63,7 +63,7 @@ from app.models.models import (
 from app.utils import utcnow, zone
 
 # ==================================================================================================
-# SHARED — used by several features (routers, helpers, settings and base classes)
+# SHARED — used by several features
 # ==================================================================================================
 
 
@@ -383,11 +383,6 @@ def train_extension_demand(df: pd.DataFrame, *, seed: int = 0, fast: bool = Fals
         baseline_fn=_kind_median,
         poisson=True,
     )
-
-
-# ==================================================================================================
-# EXTRA FEATURES — implemented in the code but outside the agreed F1–F25 list
-# ==================================================================================================
 
 
 # ==================================================================================================

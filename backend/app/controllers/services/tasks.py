@@ -1,4 +1,4 @@
-"""Background-job infrastructure: the Celery app and Beat schedule, post-commit enqueue, the enqueue helper and
+"""Background-job infrastructure: the Celery app and Beat schedule, post-commit enqueue, `enqueue()` and
 the JobRun ledger (`run_once`). Task bodies live in app/worker.py."""
 
 from __future__ import annotations
