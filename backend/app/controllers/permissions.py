@@ -215,9 +215,6 @@ ROLE_PRECEDENCE = [
 ]
 
 
-SCOPE_TYPES = ("institution", "department", "program", "section", "self")
-
-
 def guardian_fields(db: Session, p: Principal, student_id: uuid.UUID) -> set[str] | None:
     """Fields a guardian may see for this student, or None (no access).
     Requires an active, verified link (and consent when policy requires)."""

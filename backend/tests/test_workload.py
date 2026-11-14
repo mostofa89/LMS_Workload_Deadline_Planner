@@ -12,8 +12,8 @@ import time_machine
 
 from app.controllers import services as calc
 from app.controllers import services as planner
-from app.controllers.controllers import term_pass
 from app.controllers import workload_math
+from app.controllers.controllers import term_pass
 from app.controllers.formatting import clashes
 from app.utils import utcnow
 from tests.factories import make_assessment

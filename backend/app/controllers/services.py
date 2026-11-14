@@ -23,17 +23,6 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.controllers.queries import join_section_course
-from app.controllers.workload_math import (
-    STUDY_SCHEDULER_UTC,
-    TICK,
-    WORKLOAD_CALC_UTC,
-    PlanItem,
-    PlanPrefs,
-    PlanResult,
-    WorkItem,
-    local_day_bounds,
-)
 from app.controllers.providers.ai import (
     FIELDS_SENT,
     LABEL,
@@ -60,6 +49,17 @@ from app.controllers.providers.sso import (
     google_configured,
 )
 from app.controllers.providers.storage import ALLOWED, MAGIC, _root
+from app.controllers.queries import join_section_course
+from app.controllers.workload_math import (
+    STUDY_SCHEDULER_UTC,
+    TICK,
+    WORKLOAD_CALC_UTC,
+    PlanItem,
+    PlanPrefs,
+    PlanResult,
+    WorkItem,
+    local_day_bounds,
+)
 from app.models.models import (
     AIUsageLog,
     Assessment,

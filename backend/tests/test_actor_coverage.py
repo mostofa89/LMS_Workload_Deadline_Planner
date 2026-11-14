@@ -12,8 +12,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.controllers import controllers
-from app.controllers import data_types
+from app.controllers import controllers, data_types
 from app.models.models import (
     AuditEvent,
     EscalationAlert,

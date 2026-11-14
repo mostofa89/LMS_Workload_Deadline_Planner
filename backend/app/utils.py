@@ -31,13 +31,6 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def ensure_aware(dt: datetime) -> datetime:
-    """Reject naive datetimes at the edges; everything internal is UTC-aware."""
-    if dt.tzinfo is None:
-        raise ValueError("Datetime must include a time zone offset")
-    return dt.astimezone(UTC)
-
-
 def zone(name: str | None) -> ZoneInfo:
     try:
         return ZoneInfo(name or "UTC")

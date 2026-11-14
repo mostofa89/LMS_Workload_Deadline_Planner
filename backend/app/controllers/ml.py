@@ -65,9 +65,6 @@ from app.utils import utcnow, zone
 # ==================================================================================================
 
 
-SUBMISSION_TYPES = ["file", "text", "in_person", "none"]
-
-
 # Synthetic training data (DEVELOPMENT ONLY - labelled `synthetic`).
 #
 # No real student data exists in this build, so models are trained on data

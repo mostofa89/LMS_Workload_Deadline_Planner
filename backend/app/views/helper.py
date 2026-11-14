@@ -17,8 +17,7 @@ from sqlalchemy.orm import Session
 
 from app import database
 from app.config import get_settings
-from app.controllers import controllers
-from app.controllers import access, constants, data_types, queries
+from app.controllers import access, constants, controllers, data_types, queries
 from app.controllers.permissions import (
     Principal,
     can_on_section,
