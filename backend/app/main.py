@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import text
 
 from app import database as dbmod
+from app import worker  # noqa: F401  (registers the background tasks that enqueue() looks up by name)
 from app.config import get_settings
 from app.middleware import (
     BodySizeLimitMiddleware,

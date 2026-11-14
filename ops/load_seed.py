@@ -15,11 +15,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.models import models  # noqa: E402,F401
-from app.utils import utcnow  # noqa: E402
+from app.controllers.domains.access_control import ensure_system_roles
 from app.database import session_factory  # noqa: E402
-from app.security import hash_password  # noqa: E402
-from app.controllers.controllers import ensure_system_roles  # noqa: E402
+from app.models import models  # noqa: E402,F401
 from app.models.models import (  # noqa: E402
     Assessment,
     Course,
@@ -32,6 +30,8 @@ from app.models.models import (  # noqa: E402
     UserPreferences,
     UserRole,
 )
+from app.security import hash_password  # noqa: E402
+from app.utils import utcnow  # noqa: E402
 
 N_STUDENTS, N_SECTIONS, PER_STUDENT, PER_SECTION = 2000, 60, 6, 10
 

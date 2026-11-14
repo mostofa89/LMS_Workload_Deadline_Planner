@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from app.controllers import controllers as ml
+from app.controllers.domains import ml_models as ml
 from app.models.models import EffortLog, GuardianLink, MLPrediction, PersonalModel, SupportTicket
 from tests.factories import ROLE_USERS, make_assessment
 from tests.test_fullstack import _activate, _train
@@ -166,7 +166,7 @@ def test_personal_models_job_and_retrain(client, world, db, monkeypatch):
     assert counts["student_effort"] >= 12 and counts["instructor_estimate"] >= 2
     n = len(db.scalars(select(PersonalModel)).all())
     assert n >= 14
-    from app.controllers.tasks import celery_app
+    from app.controllers.services.tasks import celery_app
 
     assert "lms.train_personal_models" in {e["task"] for e in celery_app.conf.beat_schedule.values()}
     r = client.post(f"{API}/ml/personal/me/retrain", headers=world.h(world.student))

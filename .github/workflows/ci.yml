@@ -155,6 +155,6 @@ jobs:
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/v1/app/courses)" = 401
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"role":"admin"}' http://localhost:8080/api/v1/auth/demo-token)" = 404
-      - run: docker compose exec -T worker celery -A app.controllers.tasks inspect ping --timeout 10
+      - run: docker compose exec -T worker celery -A app.worker inspect ping --timeout 10
       - if: always()
         run: docker compose logs --no-color --tail 200

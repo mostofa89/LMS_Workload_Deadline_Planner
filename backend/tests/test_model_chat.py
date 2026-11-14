@@ -3,17 +3,18 @@ user's own prediction data, and a missing local model falls back to rule-based a
 
 import pytest
 
-from app.controllers import model_chat
+from app.controllers.providers import chatbot as chatbot_provider
+from app.controllers.services import chatbot
 
 
 @pytest.fixture(autouse=True)
 def no_local_model(monkeypatch):  # type: ignore[no-untyped-def]
     # Never reach a real Ollama from tests: the engine is "unavailable" unless a test installs one.
     def unavailable(system, history):  # type: ignore[no-untyped-def]
-        raise model_chat.EngineUnavailable("ollama_not_running")
+        raise chatbot_provider.EngineUnavailable("ollama_not_running")
 
-    monkeypatch.setattr(model_chat, "_ollama_chat", unavailable)
-    monkeypatch.setattr(model_chat, "engine_override", None)
+    monkeypatch.setattr(chatbot_provider, "chat", unavailable)
+    monkeypatch.setattr(chatbot_provider, "engine_override", None)
 
 
 def ask(client, world, user, role, text, history=()):  # type: ignore[no-untyped-def]
@@ -51,7 +52,7 @@ def test_open_source_model_answers_from_the_users_own_data(client, world, monkey
         seen["system"], seen["history"] = system, history
         return "Start with the earliest deadline."
 
-    monkeypatch.setattr(model_chat, "engine_override", fake)
+    monkeypatch.setattr(chatbot_provider, "engine_override", fake)
     earlier = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello!"}]
     r = ask(client, world, world.student, "student", "What first?", earlier)
     assert r.status_code == 200, r.text
@@ -99,9 +100,9 @@ def test_chat_info_lists_suggestions_and_engine_status(client, world):
     assert len(body["suggestions"]) == 3 and "available" in body["engine"]
 
 
-@pytest.mark.parametrize("role", list(model_chat.SPECS))
+@pytest.mark.parametrize("role", list(chatbot.SPECS))
 def test_rule_answers_cover_every_role_payload(role):  # type: ignore[no-untyped-def]
     # Each role's fallback copes with an empty forecast and a typical question.
     data = {"model": {"name": "M", "method": "rule_fallback", "features": []}, "predictions": {"summary": "S"}}
     for q in ("Which first?", "How does it work?", "Show all", "How many are there?"):
-        assert model_chat.rule_answer(role, data, q)
+        assert chatbot.rule_answer(role, data, q)

@@ -15,22 +15,36 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.controllers.formatting import apply_role_overrides, normalize_email
+from app.controllers.constants import ADMIN_ROLES
+from app.controllers.controllers import get_setting
+from app.controllers.data_types import Filters
+from app.controllers.formatting import (
+    _iso,
+    initials_of,
+    is_major,
+    normalize_email,
+)
 from app.controllers.permissions import (
     ROLE_LABELS,
+    ROLE_PRECEDENCE,
     SYSTEM_ROLES,
     Principal,
+    apply_overrides,
     can_manage,
+    can_on_department,
     can_on_section,
     can_read,
+    can_read_section,
     can_view,
     guardian_fields,
     is_agent,
+    primary_role,
     readable_section_ids_stmt,
     require_staff,
     section_ctx,
     section_ids_stmt,
 )
+from app.controllers.workload_math import WorkItem
 from app.models.models import (
     AdvisorAssignment,
     AdvisorIntervention,
@@ -40,8 +54,10 @@ from app.models.models import (
     AuthSession,
     Board,
     BoardMember,
+    CalendarConnection,
     Card,
     CardActivity,
+    CardComment,
     Cohort,
     ConversationMember,
     Course,
@@ -70,6 +86,7 @@ from app.models.models import (
     RefreshToken,
     RegistrationKey,
     ReportExport,
+    ReportSchedule,
     Role,
     Section,
     StudentEstimate,
@@ -84,8 +101,16 @@ from app.models.models import (
     UserPreferences,
     UserRole,
 )
-from app.security import token_digest
-from app.utils import NotFound, PermissionDenied, escape_like, utcnow, zone
+from app.security import (
+    token_digest,
+)
+from app.utils import (
+    NotFound,
+    PermissionDenied,
+    escape_like,
+    utcnow,
+    zone,
+)
 
 # ==================================================================================================
 # SHARED — used by several features (routers, helpers, settings and base classes)
@@ -119,8 +144,6 @@ def get(db: Session, assessment_id: uuid.UUID) -> Assessment:
 
 
 def _min_n(db: Session, p: Principal) -> int:
-    from app.controllers.controllers import get_setting
-
     return int(get_setting(db, p.institution_id, "analytics.min_cohort_size"))
 
 
@@ -165,7 +188,6 @@ def active_sessions(db: Session, p: Principal) -> list[AuthSession]:
 # Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 def mfa_status(db: Session, p: Principal) -> dict[str, Any]:
     """Which second factors the caller has, whether their role requires one, and what is available."""
-    from app.controllers.controllers import mfa_required_for
 
     s = get_settings()
     kinds = {f.kind for f in confirmed_factors(db, p.id)}
@@ -205,7 +227,7 @@ def _role_caps(db: Session, institution_id: uuid.UUID, role_key: str) -> tuple[s
     base = set(SYSTEM_ROLES[role_key]["caps"])
     row = db.get(PermissionOverride, (institution_id, role_key))
     ov = dict(row.overrides) if row else {}
-    return apply_role_overrides(base, ov), ov
+    return apply_overrides(base, ov), ov
 
 
 def users_stmt(p: Principal, q: str | None) -> Any:
@@ -233,8 +255,6 @@ def visible_roles(db: Session, p: Principal) -> list[Role]:
 
 
 def _privileged_grants(db: Session, institution_id: uuid.UUID) -> list[tuple[UserRole, User, Role]]:
-    from app.controllers.constants import ADMIN_ROLES
-
     return [
         (ur, u, r)
         for ur, u, r in db.execute(
@@ -365,7 +385,6 @@ def _coordinator_sections(db: Session, p: Principal) -> list[uuid.UUID]:
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 def readable_sections(db: Session, p: Principal, include_archived: bool = False) -> list[Section]:
     """Sections the caller can read: enrolled (student) or in staff scope."""
-    from app.controllers.permissions import readable_section_ids_stmt
 
     stmt = select(Section).join(Course).where(Section.id.in_(readable_section_ids_stmt(p, "course.read")))
     if not include_archived:
@@ -396,7 +415,6 @@ def section_roster(db: Session, p: Principal, section_id: uuid.UUID) -> list[tup
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 def section_staff(db: Session, p: Principal, section_id: uuid.UUID) -> list[tuple[UserRole, User, Role]]:
     """Instructors and TAs of a section, for anyone who can read the section as staff."""
-    from app.controllers.permissions import can_read_section
 
     if not can_read_section(db, p, section_ctx(db, section_id), "course.read"):
         raise PermissionDenied()
@@ -432,7 +450,6 @@ def cohort_heatmap_sections(db: Session, p: Principal, cohort_id: uuid.UUID) -> 
 # Feature F12 / FR-12 — Weekly Workload Heatmap (Owner: Member 3)
 def department_heatmap_sections(db: Session, p: Principal, department_id: uuid.UUID) -> list[uuid.UUID]:
     """Active sections of a department, for callers with workload.read on that department."""
-    from app.controllers.permissions import can_on_department
 
     dept = db.get(Department, department_id)
     if dept is None or dept.institution_id != p.institution_id or not can_on_department(p, "workload.read", dept.id):
@@ -501,7 +518,6 @@ def assessments_list_stmt(
 ) -> Any:
     """Assessments the caller may list. Students only ever see published items in their own sections;
     staff see every state in their sections and published items elsewhere in scope."""
-    from app.controllers.permissions import readable_section_ids_stmt
 
     stmt = (
         select(Assessment)
@@ -761,10 +777,6 @@ def recent_time_entries(db: Session, p: Principal, days: int) -> list[TimeEntry]
 # ==================================================================================================
 
 
-def _notifications_prefs(db: Session, user_id: uuid.UUID) -> UserPreferences | None:
-    return db.get(UserPreferences, user_id)
-
-
 def _own_notification(db: Session, p: Principal, nid: uuid.UUID) -> Notification:
     n = db.get(Notification, nid)
     if n is None or n.user_id != p.id:
@@ -877,8 +889,6 @@ def visible_boards(db: Session, p: Principal, limit: int = 100) -> list[Board]:
 
 # Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 def card_comments(db: Session, p: Principal, card_id: uuid.UUID) -> list[Any]:
-    from app.models.models import CardComment
-
     _card_and_board(db, p, card_id, write=False)
     return list(db.scalars(select(CardComment).where(CardComment.card_id == card_id).order_by(CardComment.created_at)))
 
@@ -918,7 +928,6 @@ def _member(db: Session, p: Principal, conversation_id: uuid.UUID) -> Conversati
 
 def _role_label(db: Session, u: User) -> str:
     keys = set(db.scalars(select(Role.key).join(UserRole, UserRole.role_id == Role.id).where(UserRole.user_id == u.id)))
-    from app.controllers.permissions import ROLE_PRECEDENCE
 
     k = next((k for k in ROLE_PRECEDENCE if k in keys), "student")
     return ROLE_LABELS.get(k, k)
@@ -995,8 +1004,6 @@ def my_report_exports(db: Session, p: Principal, limit: int = 50) -> list[Report
 
 # Feature F23 / FR-23 — Report Export (Owner: Member 4)
 def my_report_schedules(db: Session, p: Principal) -> list[Any]:
-    from app.models.models import ReportSchedule
-
     return list(db.scalars(select(ReportSchedule).where(ReportSchedule.owner_id == p.id)))
 
 
@@ -1007,23 +1014,12 @@ def my_report_schedules(db: Session, p: Principal) -> list[Any]:
 
 # Feature F24 / FR-24 — Calendar Synchronization [extra feature, no owner in the team table]
 def my_calendar_connections(db: Session, p: Principal) -> list[Any]:
-    from app.models.models import CalendarConnection
-
     return list(db.scalars(select(CalendarConnection).where(CalendarConnection.user_id == p.id)))
 
 
 # ==================================================================================================
 # F25 / FR-25 — Audit Logs and System Configuration
 # ==================================================================================================
-
-
-# Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
-def template_overrides(db: Session, institution_id: uuid.UUID | None) -> dict[str, dict[str, str]]:
-    from app.controllers.controllers import get_setting
-
-    if institution_id is None:
-        return {}
-    return dict(get_setting(db, institution_id, "notifications.templates") or {})
 
 
 def audit_events_stmt(
@@ -1193,7 +1189,6 @@ def visible_guardian_links(db: Session, p: Principal) -> list[GuardianLink]:
 # Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 def signup_options(db: Session) -> list[dict[str, Any]]:
     """Public: institutions that accept self sign-up (names and switches only)."""
-    from app.controllers.controllers import get_setting
 
     return [
         {
@@ -1257,8 +1252,6 @@ def history(db: Session, task: str | None, subject_id: uuid.UUID | None, limit: 
 
 
 def _inst_zone(db: Session, institution_id: uuid.UUID) -> ZoneInfo:
-    from app.models.models import Institution
-
     inst = db.get(Institution, institution_id)
     return zone(inst.timezone if inst else "UTC")
 
@@ -1356,4 +1349,234 @@ def users_per_role(institution_id: uuid.UUID) -> Select[Any]:
         .join(User, User.id == UserRole.user_id)
         .where(User.institution_id == institution_id)
         .group_by(Role.key)
+    )
+
+
+def ui_user_public(db: Session, u: User, p: Principal | None = None) -> dict[str, Any]:
+    """The `User` shape of the web UI (mirrors models.User.public_dict in the brief)."""
+    keys = sorted({ur.role.key for ur in u.roles}) if p is None else sorted(p.role_keys)
+    if p is not None:
+        role = primary_role(p)
+    else:
+        role = next((k for k in ROLE_PRECEDENCE if k in keys), keys[0] if keys else "student")
+    out: dict[str, Any] = {
+        "id": str(u.id),
+        "name": u.full_name,
+        "email": u.email,
+        "role": role,
+        "roleName": ROLE_LABELS.get(role, role.replace("_", " ").title()),
+        "roles": keys,
+        "department": u.department or None,
+        "avatarInitials": u.avatar_initials or initials_of(u.full_name),
+        "title": u.title or ROLE_LABELS.get(role, ""),
+        "status": u.status,
+        "lastActive": _iso(u.last_active_at or u.last_login_at),
+        "created_at": _iso(u.created_at),
+        "timezone": u.timezone,
+    }
+    if "student" in keys:
+        out["studentId"] = u.external_id
+        term = current_term(db, u.institution_id)
+        if term is not None:
+            out["semester"] = term.name
+    elif u.external_id:
+        out["employeeId"] = u.external_id
+    if role == "parent":
+        s = ui_linked_student(db, u)
+        out["linkedStudentId"] = (s.external_id or str(s.id)) if s else None
+    return out
+
+
+def _score_pct(
+    db: Session,
+    section_id: uuid.UUID,
+    student_id: uuid.UUID | None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+) -> float | None:
+    stmt = _avg_score_pct().where(Assessment.section_id == section_id)
+    if student_id is not None:
+        stmt = stmt.where(Submission.student_id == student_id)
+    if since is not None:
+        stmt = stmt.where(Grade.graded_at >= since)
+    if until is not None:
+        stmt = stmt.where(Grade.graded_at < until)
+    v = db.scalar(stmt)
+    return round(float(v), 1) if v is not None else None
+
+
+def _workload_students(db: Session, p: Principal) -> list[User]:
+    if p.has_self("self.read") and "student" in p.role_keys:
+        return [p.user]
+    secs = list(db.scalars(section_ids_stmt(p, "workload.read")))
+    if not secs:
+        raise PermissionDenied()
+    ids = list(
+        db.scalars(
+            select(Enrollment.student_id)
+            .where(Enrollment.section_id.in_(secs), Enrollment.status == "active")
+            .distinct()
+            .limit(200)
+        )
+    )
+    return [u for u in (db.get(User, i) for i in ids) if u is not None]
+
+
+def _deadlines_in(
+    db: Session, secs: list[uuid.UUID], start: datetime, end: datetime
+) -> list[tuple[Assessment, Course]]:
+    return list(
+        db.execute(
+            join_section_course(select(Assessment, Course)).where(
+                Assessment.section_id.in_(secs),
+                Assessment.state == "published",
+                Assessment.canceled_at.is_(None),
+                Assessment.due_at >= start,
+                Assessment.due_at < end,
+            )
+        ).all()
+    )
+
+
+# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
+def mfa_required_for(db: Session, user: User) -> bool:
+    keys = set(db.scalars(select(UserRole.role_id).where(UserRole.user_id == user.id)).all())
+    if not keys:
+        return False
+
+    role_keys = set(db.scalars(select(Role.key).where(Role.id.in_(keys))).all())
+    return bool(role_keys & set(get_settings().mfa_required_roles))
+
+
+# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
+# Feature F21 / FR-21 — Submission and Progress Analytics (Owner: Member 4)
+def scoped_sections(db: Session, p: Principal, f: Filters, cap: str = "analytics.read") -> list[uuid.UUID]:
+    stmt = (
+        select(Section.id)
+        .join(Course, Course.id == Section.course_id)
+        .outerjoin(Cohort, Cohort.id == Section.cohort_id)
+        .where(Section.id.in_(section_ids_stmt(p, cap)), Course.institution_id == p.institution_id)
+    )
+    if f.term_id:
+        stmt = stmt.where(Course.term_id == f.term_id)
+    if f.department_id:
+        stmt = stmt.where(Course.department_id == f.department_id)
+    if f.course_id:
+        stmt = stmt.where(Course.id == f.course_id)
+    if f.section_id:
+        stmt = stmt.where(Section.id == f.section_id)
+    if f.cohort_id:
+        stmt = stmt.where(Section.cohort_id == f.cohort_id)
+    return list(db.scalars(stmt))
+
+
+# Feature F6 / FR-06 — Unified Deadline Calendar (Owner: Member 2)
+def effective_due(db: Session, a: Assessment, student_id: uuid.UUID) -> datetime:
+    ov = db.scalar(
+        select(DueDateOverride.due_at).where(
+            DueDateOverride.assessment_id == a.id, DueDateOverride.student_id == student_id
+        )
+    )
+    return max(a.due_at, ov) if ov is not None else a.due_at
+
+
+# Feature F6 / FR-06 — Unified Deadline Calendar (Owner: Member 2)
+def student_items(
+    db: Session,
+    student: User,
+    start: datetime,
+    end: datetime,
+    *,
+    include_submitted: bool = True,
+    extra: list[WorkItem] | None = None,
+    exclude_ids: set[uuid.UUID] | None = None,
+) -> list[WorkItem]:
+    """Published, non-canceled assessments in the student's active sections
+    with effective due date in [start, end), plus assigned Kanban cards."""
+    inst = student.institution_id
+    w_min = float(get_setting(db, inst, "clash.major_weight_min"))
+    types = list(get_setting(db, inst, "clash.major_types"))
+    spread = int(get_setting(db, inst, "workload.spread_days"))
+    # Widen the window: an item due after `end` can still load days inside it.
+    q_end = end + timedelta(days=spread)
+    rows = db.execute(
+        join_section_course(select(Assessment, Course.code))
+        .join(
+            Enrollment,
+            (Enrollment.section_id == Section.id)
+            & (Enrollment.student_id == student.id)
+            & (Enrollment.status == "active"),
+        )
+        .where(
+            Assessment.state == "published",
+            Assessment.canceled_at.is_(None),
+            Assessment.due_at < q_end + timedelta(days=60),
+        )
+    ).all()
+    ids = [a.id for a, _ in rows]
+    overrides = overrides_for_student(db, student.id, ids)
+    submitted = (
+        set(
+            db.scalars(
+                select(Submission.assessment_id).where(
+                    Submission.student_id == student.id, Submission.assessment_id.in_(ids)
+                )
+            )
+        )
+        if ids
+        else set()
+    )
+    items: list[WorkItem] = []
+    for a, code in rows:
+        due = max(a.due_at, overrides[a.id]) if a.id in overrides else a.due_at
+        if not (start <= due < q_end):
+            continue
+        sub = a.id in submitted
+        if exclude_ids and a.id in exclude_ids:
+            continue
+        if sub and not include_submitted:
+            continue
+        items.append(
+            WorkItem(
+                "assessment",
+                a.id,
+                a.title,
+                code,
+                a.kind,
+                float(a.weight),
+                due,
+                a.release_at,
+                a.estimated_effort_hours,
+                sub,
+                is_major(a.kind, float(a.weight), w_min, types),
+            )
+        )
+    # Kanban card deadlines feed members' workload (assigned cards only).
+    cards = db.execute(
+        select(Card, Course.code)
+        .join(Board, Board.id == Card.board_id)
+        .join(BoardMember, (BoardMember.board_id == Board.id) & (BoardMember.user_id == student.id))
+        .join(Section, Section.id == Board.section_id)
+        .join(Course, Course.id == Section.course_id)
+        .where(Card.due_at.is_not(None), Card.due_at >= start, Card.due_at < q_end)
+    ).all()
+    for card, code in cards:
+        if str(student.id) in (card.assignee_ids or []):
+            assert card.due_at is not None
+            items.append(
+                WorkItem("card", card.id, card.title, code, "task", 0.0, card.due_at, None, card.effort_hours, False)
+            )
+    if extra:
+        items.extend(extra)
+    return items
+
+
+def _avg_score_pct() -> Select[Any]:
+    """Average grade as a percentage of the assessment's maximum marks (assessments with marks only)."""
+    return (
+        select(func.avg(Grade.adjusted_score * 100.0 / Assessment.max_marks))
+        .select_from(Grade)
+        .join(Submission, Submission.id == Grade.submission_id)
+        .join(Assessment, Assessment.id == Submission.assessment_id)
+        .where(Assessment.max_marks > 0)
     )

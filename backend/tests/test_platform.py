@@ -80,7 +80,7 @@ def test_stored_text_is_returned_verbatim_not_rendered(client, world, db):
 
 
 def test_internal_errors_do_not_leak_details(client, world, monkeypatch):
-    from app.controllers import controllers as service
+    from app.controllers.domains import workload as service
 
     monkeypatch.setattr(service, "dashboard", lambda *a, **k: 1 / 0)
     from fastapi.testclient import TestClient

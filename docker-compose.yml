@@ -67,25 +67,25 @@ services:
 
   worker:
     <<: *backend
-    command: ["celery", "-A", "app.controllers.tasks", "worker", "-Q", "default", "--concurrency", "2", "--loglevel", "INFO", "-n", "default@%h"]
+    command: ["celery", "-A", "app.worker", "worker", "-Q", "default", "--concurrency", "2", "--loglevel", "INFO", "-n", "default@%h"]
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.controllers.tasks inspect ping -d default@$$HOSTNAME --timeout 5 >/dev/null"]
+      test: ["CMD-SHELL", "celery -A app.worker inspect ping -d default@$$HOSTNAME --timeout 5 >/dev/null"]
       interval: 30s
       timeout: 10s
       retries: 3
 
   worker-ml:
     <<: *backend
-    command: ["celery", "-A", "app.controllers.tasks", "worker", "-Q", "ml", "--concurrency", "1", "--loglevel", "INFO", "-n", "ml@%h"]
+    command: ["celery", "-A", "app.worker", "worker", "-Q", "ml", "--concurrency", "1", "--loglevel", "INFO", "-n", "ml@%h"]
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.controllers.tasks inspect ping -d ml@$$HOSTNAME --timeout 5 >/dev/null"]
+      test: ["CMD-SHELL", "celery -A app.worker inspect ping -d ml@$$HOSTNAME --timeout 5 >/dev/null"]
       interval: 30s
       timeout: 10s
       retries: 3
 
   beat:
     <<: *backend
-    command: ["celery", "-A", "app.controllers.tasks", "beat", "--loglevel", "INFO", "-s", "/tmp/celerybeat-schedule"]
+    command: ["celery", "-A", "app.worker", "beat", "--loglevel", "INFO", "-s", "/tmp/celerybeat-schedule"]
     healthcheck: { disable: true }
 
   web:

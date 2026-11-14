@@ -47,7 +47,7 @@ alembic upgrade head && python -m app.seed roles && python -m app.seed demo
 uvicorn app.main:app --port 8000
 
 # worker (another terminal; required for report exports and background jobs)
-celery -A app.controllers.tasks worker -Q default,ml --loglevel INFO --pool=solo
+celery -A app.worker worker -Q default,ml --loglevel INFO --pool=solo
 
 # frontend (another terminal)
 cd frontend

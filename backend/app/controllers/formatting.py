@@ -19,8 +19,15 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.models.models import LatePolicy
-from app.utils import zone
+from app.controllers.constants import METRICS
+from app.controllers.data_types import Filters
+from app.models.models import (
+    LatePolicy,
+)
+from app.utils import (
+    utcnow,
+    zone,
+)
 
 # ==================================================================================================
 # SHARED — used by several features (routers, helpers, settings and base classes)
@@ -55,12 +62,6 @@ def normalize_code(code: str) -> str:
 # ==================================================================================================
 # F2 / FR-02 — Role-Based Access Control
 # ==================================================================================================
-
-
-def apply_role_overrides(base: set[str], ov: dict[str, bool]) -> set[str]:
-    from app.controllers.permissions import apply_overrides
-
-    return apply_overrides(base, ov)
 
 
 # ==================================================================================================
@@ -232,8 +233,6 @@ def _column_key(name: str) -> str:
 
 # Feature F23 / FR-23 — Report Export (Owner: Member 4)
 def to_xlsx(title: str, columns: list[str], rows: list[list[Any]], meta: dict[str, Any]) -> bytes:
-    from app.controllers.constants import METRICS
-
     wb = Workbook()
     ws = wb.active
     assert ws is not None
@@ -403,3 +402,8 @@ def _anomaly_reasons(f: dict[str, Any]) -> str:
 
 def _band3(p: float) -> str:
     return "high" if p >= 0.5 else "medium" if p >= 0.25 else "low"
+
+
+def _analytics_filters(days_back: int = 56) -> Filters:
+    today = utcnow().date()
+    return Filters(date_from=today - timedelta(days=days_back), date_to=today + timedelta(days=1))

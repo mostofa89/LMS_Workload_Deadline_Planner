@@ -73,8 +73,8 @@ python -m app.seed demo            # NON-PRODUCTION demo data; trains all 10 mod
 uvicorn app.main:app --reload --port 8000
 
 # 3. Workers (two more terminals, same environment)
-celery -A app.controllers.tasks worker -Q default,ml --loglevel INFO
-celery -A app.controllers.tasks beat --loglevel INFO
+celery -A app.worker worker -Q default,ml --loglevel INFO
+celery -A app.worker beat --loglevel INFO
 
 # 4. Frontend
 cd frontend && npm ci && npm run dev            # http://localhost:3000 (proxies /api/* to :8000)

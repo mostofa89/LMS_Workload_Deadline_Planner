@@ -19,7 +19,11 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.controllers.actions import sync_assignment
 from app.controllers.constants import STAFF_SIGNUP_ROLES
-from app.controllers.controllers import ensure_system_roles, issue_registration_key
+from app.controllers.domains.access_control import ensure_system_roles
+from app.controllers.domains.courses import score_institution
+from app.controllers.domains.ml_models import train
+from app.controllers.domains.self_signup import issue_registration_key
+from app.controllers.ml import TRAINERS
 from app.database import session_factory
 from app.models import models  # noqa: F401  (side-effect import)
 from app.models.models import (
@@ -28,6 +32,7 @@ from app.models.models import (
     Announcement,
     Assessment,
     AttendanceRecord,
+    AuditEvent,
     Board,
     BoardColumn,
     BoardMember,
@@ -43,6 +48,7 @@ from app.models.models import (
     DiscussionLike,
     DiscussionPost,
     DiscussionThread,
+    DueDateOverride,
     EffortLog,
     Enrollment,
     ExamSession,
@@ -610,8 +616,6 @@ def demo_main() -> None:
     db.commit()
     # Rule-based risk scores now; ML versions are trained as *candidates* only.
     # An administrator reviews their metrics and activates them (Admin > ML models).
-    from app.controllers.controllers import score_institution, train
-    from app.controllers.ml import TRAINERS
 
     ml_tasks = list(TRAINERS)  # all ten models
 
@@ -646,7 +650,6 @@ def add_demo_signin_activity(db: Session, institution_id: uuid.UUID, students: l
     """DEMO ONLY: ordinary sign-ins for everyone, plus one simulated credential-stuffing night for the last
     demo student, so the administrator's unusual-activity card has something to show. Uses the
     documentation-reserved address ranges 198.51.100.0/24 and 203.0.113.0/24 (RFC 5737)."""
-    from app.models.models import AuditEvent
 
     now = utcnow()
     for i, st in enumerate(students):
@@ -724,9 +727,6 @@ def _ensure_demo_superadmin(db: Session, inst: Institution, roles: dict[str, Any
 
 def more_main() -> None:
     from datetime import date
-
-    from app.controllers.controllers import score_institution
-    from app.models.models import DiscussionPost, DueDateOverride
 
     if get_settings().env == "production":
         sys.exit("Refusing to load demo data in production.")
