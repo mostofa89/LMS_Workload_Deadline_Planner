@@ -1,7 +1,4 @@
-"""Read-only database helpers: list/lookup queries, SQL statement builders and fetch-or-404 getters.
-
-Split out of app/controllers/controllers.py so the controllers keep only the main business logic.
-"""
+"""Shared read-only database access: list/lookup queries, SQL statement builders and fetch-or-404 getters."""
 
 from __future__ import annotations
 
@@ -113,7 +110,7 @@ from app.utils import (
 )
 
 # ==================================================================================================
-# SHARED — used by several features (routers, helpers, settings and base classes)
+# SHARED — used by several features
 # ==================================================================================================
 
 
@@ -674,11 +671,6 @@ def linked_student_ids(db: Session, p: Principal) -> list[uuid.UUID]:
 
 
 # ==================================================================================================
-# F13 / FR-13 — Deadline Clash and Overload Detection
-# ==================================================================================================
-
-
-# ==================================================================================================
 # F14 / FR-14 — Smart Study Planner
 # ==================================================================================================
 
@@ -948,11 +940,6 @@ def visible_threads(db: Session, p: Principal, assessment_id: uuid.UUID) -> list
 
 
 # ==================================================================================================
-# F21 / FR-21 — Submission and Progress Analytics
-# ==================================================================================================
-
-
-# ==================================================================================================
 # F22 / FR-22 — At-Risk Student Early Warning
 # ==================================================================================================
 
@@ -1052,11 +1039,6 @@ def audit_events_stmt(
 
 def recent_job_runs(db: Session, limit: int = 100) -> list[JobRun]:
     return list(db.scalars(select(JobRun).order_by(JobRun.started_at.desc()).limit(limit)))
-
-
-# ==================================================================================================
-# EXTRA FEATURES — implemented in the code but outside the agreed F1–F25 list
-# ==================================================================================================
 
 
 # ==================================================================================================

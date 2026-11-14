@@ -40,7 +40,7 @@ from app.models.models import (
 from app.utils import Conflict, NotFound, PermissionDenied, ValidationFailed
 
 # ==================================================================================================
-# SHARED — used by several features (routers, helpers, settings and base classes)
+# SHARED — used by several features
 # ==================================================================================================
 
 
@@ -798,11 +798,6 @@ def enrolled_section_ids_stmt(student_id: uuid.UUID) -> Select[tuple[uuid.UUID]]
 def can_on_department(p: Principal, cap: str, department_id: uuid.UUID) -> bool:
     s = p.scopes(cap)
     return p.institution_id in s.get("institution", set()) or department_id in s.get("department", set())
-
-
-# ==================================================================================================
-# EXTRA FEATURES — implemented in the code but outside the agreed F1–F25 list
-# ==================================================================================================
 
 
 # ==================================================================================================

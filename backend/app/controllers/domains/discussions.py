@@ -426,7 +426,7 @@ def ui_accept_reply(db: Session, p: Principal, thread_id: uuid.UUID, post_id: uu
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
-def _announcement_out(db: Session, x: Announcement, now: datetime) -> dict[str, Any]:
+def _announcement_ui(db: Session, x: Announcement, now: datetime) -> dict[str, Any]:
     author = db.get(User, x.author_id)
     code = None
     if x.scope_type == "section":
@@ -452,7 +452,7 @@ def _announcement_out(db: Session, x: Announcement, now: datetime) -> dict[str, 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 def ui_announcements(db: Session, p: Principal) -> list[dict[str, Any]]:
     now = utcnow()
-    return [_announcement_out(db, x, now) for x in visible_announcements(db, p)]
+    return [_announcement_ui(db, x, now) for x in visible_announcements(db, p)]
 
 
 # Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
@@ -461,7 +461,7 @@ def ui_create_announcement(
 ) -> dict[str, Any]:
     x = create_announcement(db, p, "section", section_id, title, body, pinned, publish_at)
     db.commit()
-    return _announcement_out(db, x, utcnow())
+    return _announcement_ui(db, x, utcnow())
 
 
 def ui_directory(db: Session, p: Principal, q: str = "") -> list[dict[str, Any]]:

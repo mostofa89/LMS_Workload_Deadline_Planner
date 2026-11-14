@@ -1,7 +1,4 @@
-"""Small one-step actions (usually a single write plus its audit record) called straight from the views.
-
-Split out of app/controllers/controllers.py so the controllers keep only the main business logic.
-"""
+"""Small one-step actions (usually a single write plus its audit record) called straight from the views."""
 
 from __future__ import annotations
 
@@ -250,11 +247,6 @@ def change_setting(db: Session, p: Principal, key: str, value: Any) -> Any:
         meta={"before": old, "after": new},
     )
     return new
-
-
-# ==================================================================================================
-# EXTRA FEATURES — implemented in the code but outside the agreed F1–F25 list
-# ==================================================================================================
 
 
 # ==================================================================================================

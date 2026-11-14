@@ -1,7 +1,4 @@
-"""Pure formatting and small calculation helpers (no database access).
-
-Split out of app/controllers/controllers.py so the controllers keep only the main business logic.
-"""
+"""Pure formatting and small calculations (no database access)."""
 
 from __future__ import annotations
 
@@ -30,7 +27,7 @@ from app.utils import (
 )
 
 # ==================================================================================================
-# SHARED — used by several features (routers, helpers, settings and base classes)
+# SHARED — used by several features
 # ==================================================================================================
 
 
@@ -57,11 +54,6 @@ def normalize_email(email: str) -> str:
 def normalize_code(code: str) -> str:
     """Paste-friendly: ignore spaces and hyphens, case-insensitive."""
     return "".join(ch for ch in code if ch.isalnum()).upper()
-
-
-# ==================================================================================================
-# F2 / FR-02 — Role-Based Access Control
-# ==================================================================================================
 
 
 # ==================================================================================================
@@ -303,11 +295,6 @@ def template_placeholders(text: str) -> set[str]:
             raise ValueError(f"'{{{field}}}' isn't a valid placeholder. Use a plain name like {{title}}.")
         names.add(field)
     return names
-
-
-# ==================================================================================================
-# EXTRA FEATURES — implemented in the code but outside the agreed F1–F25 list
-# ==================================================================================================
 
 
 # ==================================================================================================

@@ -456,7 +456,7 @@ def _sections_for(db: Session, p: Principal, cap: str = "course.read") -> list[S
 
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
-def _course_out(db: Session, p: Principal, sec: Section, now: datetime) -> dict[str, Any]:
+def _course_ui(db: Session, p: Principal, sec: Section, now: datetime) -> dict[str, Any]:
     c = sec.course
     me_student = is_enrolled(db, p.id, sec.id)
     student_ids = [p.id] if me_student else list(section_students(db, sec.id))
@@ -525,7 +525,7 @@ def _course_out(db: Session, p: Principal, sec: Section, now: datetime) -> dict[
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 def ui_courses(db: Session, p: Principal) -> list[dict[str, Any]]:
     now = utcnow()
-    return [_course_out(db, p, s, now) for s in _sections_for(db, p)]
+    return [_course_ui(db, p, s, now) for s in _sections_for(db, p)]
 
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
@@ -545,7 +545,7 @@ def ui_course_catalog(db: Session, p: Principal) -> list[dict[str, Any]]:
     ).all()
     return [
         {
-            **_course_out(db, p, section, utcnow()),
+            **_course_ui(db, p, section, utcnow()),
             "enrolled": is_enrolled(db, p.id, section.id),
         }
         for section in rows
@@ -566,7 +566,7 @@ def ui_enroll_in_course(db: Session, p: Principal, section_id: uuid.UUID) -> dic
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 def ui_course(db: Session, p: Principal, section_id: uuid.UUID) -> dict[str, Any]:
-    return _course_out(db, p, _section_or_404(db, p, section_id), utcnow())
+    return _course_ui(db, p, _section_or_404(db, p, section_id), utcnow())
 
 
 # Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)

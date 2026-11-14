@@ -1,7 +1,4 @@
-"""Error factories shared by the auth and signup controllers.
-
-Split out of app/controllers/controllers.py so the controllers keep only the main business logic.
-"""
+"""Error factories shared by the auth and signup controllers."""
 
 from __future__ import annotations
 

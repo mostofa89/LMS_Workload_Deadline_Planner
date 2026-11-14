@@ -19,7 +19,7 @@ from app.controllers.constants import (
     WEEKDAYS,
 )
 from app.controllers.controllers import get_setting, record
-from app.controllers.domains.discussions import _announcement_out, visible_announcements
+from app.controllers.domains.discussions import _announcement_ui, visible_announcements
 from app.controllers.formatting import (
     _gpa,
     _iso,
@@ -375,7 +375,7 @@ def ui_parent_summary(db: Session, p: Principal) -> dict[str, Any]:
         ]
         now = utcnow()
         sp = load_principal(db, s, None)
-        out["announcements"] = [_announcement_out(db, x, now) for x in visible_announcements(db, sp)[:5]]
+        out["announcements"] = [_announcement_ui(db, x, now) for x in visible_announcements(db, sp)[:5]]
     return out
 
 

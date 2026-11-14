@@ -1,7 +1,5 @@
 """Localized notification and email message templates (title, body, why) and the rules for which
 kinds institutions may not override.
-
-Split out of app/controllers/controllers.py so the controllers keep only the main business logic.
 """
 
 from __future__ import annotations
