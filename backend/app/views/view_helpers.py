@@ -6,7 +6,7 @@ from __future__ import annotations
 import secrets
 from typing import Any
 
-from fastapi import Depends, Request, Response
+from fastapi import Depends, Request, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -14,7 +14,7 @@ from app.constants import CSRF_COOKIE, OAUTH_STATE_MINUTES, REFRESH_COOKIE
 from app.controllers.controller_helpers import LoginOutcome, TokenPair
 from app.controllers.permissions import Principal, load_principal
 from app.database import get_db
-from app.exceptions import AppError, NotAuthenticated
+from app.exceptions import AppError, NotAuthenticated, ValidationFailed
 from app.security import AuthContext, authenticate
 from app.views import schemas
 
@@ -102,3 +102,16 @@ def login_out(response: Response, outcome: LoginOutcome) -> schemas.LoginOut:
     if outcome.enrollment_required:
         return schemas.LoginOut(status="mfa_enrollment_required", mfa_token=outcome.mfa_token)
     return schemas.LoginOut(status="mfa_required", mfa_token=outcome.mfa_token, methods=outcome.mfa_methods)
+
+
+# ============================================================
+# FEATURE 04 / 08: UPLOADS - API HELPERS
+# ============================================================
+
+
+async def read_upload_limited(file: UploadFile, limit: int, message: str) -> bytes:
+    """Read at most `limit` bytes of an upload; larger files are refused without reading the rest."""
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise ValidationFailed(message, code="FILE_TOO_LARGE")
+    return data

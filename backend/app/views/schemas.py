@@ -9,10 +9,10 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 from app.utils import is_valid_zone
@@ -38,6 +38,25 @@ def _check_zone(value: str) -> str:
     if not is_valid_zone(value):
         raise ValueError("Choose a valid time zone, for example Asia/Dhaka.")
     return value
+
+
+class AwareModel(BaseModel):
+    """Rejects naive datetimes: every deadline must carry a time-zone offset."""
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _aware(cls, value: object) -> object:
+        if isinstance(value, datetime) and value.tzinfo is None:
+            raise ValueError("Include a time zone offset, for example 2026-11-20T23:59:00+06:00.")
+        return value
+
+
+class UIAwareModel(UIModel, AwareModel):
+    pass
+
+
+class ReasonIn(BaseModel):
+    reason: str = Field(min_length=5, max_length=500)
 
 
 # ============================================================
@@ -293,3 +312,317 @@ class FamilyInviteIn(UIModel):
     relation: str = Field("", max_length=40)
     permitted_fields: list[str] | None = None
 
+
+
+# ============================================================
+# FEATURE 04: COURSE AND SECTION MANAGEMENT SCHEMAS
+# ============================================================
+
+
+class TermIn(BaseModel):
+    code: str = Field(min_length=1, max_length=20)
+    name: str = Field(min_length=1, max_length=100)
+    start_date: date
+    end_date: date
+
+    @model_validator(mode="after")
+    def _order(self) -> TermIn:
+        if self.end_date <= self.start_date:
+            raise ValueError("The term must end after it starts.")
+        return self
+
+
+class TermPatch(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=100)
+    start_date: date | None = None
+    end_date: date | None = None
+
+
+class TermOut(TermIn):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    status: str
+    timetable_published_at: datetime | None = None
+
+
+class HolidayIn(BaseModel):
+    day: date
+    name: str = Field(min_length=1, max_length=100)
+
+
+class HolidayOut(HolidayIn):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+
+
+class DepartmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    code: str
+    name: str
+
+
+class CohortOut(DepartmentOut):
+    program_id: uuid.UUID
+
+
+class Meeting(BaseModel):
+    weekday: int = Field(ge=0, le=6)
+    start: str = Field(pattern=HHMM.pattern)
+    end: str = Field(pattern=HHMM.pattern)
+    room: str = Field("", max_length=60)
+
+
+class CourseIn(BaseModel):
+    department_id: uuid.UUID
+    term_id: uuid.UUID
+    code: str = Field(min_length=1, max_length=20)
+    title: str = Field(min_length=1, max_length=200)
+    credits: float = Field(3, ge=0, le=30)
+
+
+class SectionIn(BaseModel):
+    code: str = Field(min_length=1, max_length=20)
+    cohort_id: uuid.UUID | None = None
+    schedule: list[Meeting] = []
+
+
+class SectionOut(BaseModel):
+    id: uuid.UUID
+    course_id: uuid.UUID
+    course_code: str
+    course_title: str
+    code: str
+    cohort_id: uuid.UUID | None
+    schedule: list[Meeting]
+    term_status: str
+    my_role: str | None = None
+
+
+class CourseOut(BaseModel):
+    id: uuid.UUID
+    code: str
+    title: str
+    credits: float
+    department_id: uuid.UUID
+    term_id: uuid.UUID
+    status: str
+    sections: list[SectionOut]
+
+
+class RosterRow(BaseModel):
+    student_id: uuid.UUID
+    full_name: str
+    email: str
+    status: str
+
+
+class EnrollIn(BaseModel):
+    email: EmailStr
+
+
+class StaffIn(BaseModel):
+    email: EmailStr
+    role_key: Literal["instructor", "teaching_assistant"]
+    granted_capabilities: list[str] | None = None
+
+
+class StaffRow(BaseModel):
+    user_id: uuid.UUID
+    full_name: str
+    role_key: str
+    granted_capabilities: list[str] | None
+
+
+class ImportRowError(BaseModel):
+    row: int
+    value: str
+    error: str
+
+
+class ImportReport(BaseModel):
+    applied: bool
+    total_rows: int
+    enrolled: int
+    already_enrolled: int
+    errors: list[ImportRowError]
+
+
+class LessonIn(UIModel):
+    done: bool = True
+
+
+# ============================================================
+# FEATURE 05: ASSESSMENT AND DEADLINE CREATION SCHEMAS
+# ============================================================
+
+
+class LatePolicyIn(BaseModel):
+    mode: Literal["no_late", "grace_only", "per_day"] = "per_day"
+    grace_minutes: int = Field(0, ge=0, le=1440)
+    percent_per_day: float = Field(10, ge=0, le=100)
+    max_deduction_percent: float = Field(50, ge=0, le=100)
+    hard_cutoff_hours: int | None = Field(None, ge=0, le=24 * 60)
+
+
+class AssessmentOut(BaseModel):
+    id: uuid.UUID
+    section_id: uuid.UUID
+    course_code: str
+    course_title: str
+    kind: str
+    title: str
+    description: str
+    release_at: datetime | None
+    due_at: datetime
+    weight: float
+    max_marks: float
+    estimated_effort_hours: float
+    difficulty: int | None
+    state: str
+    publish_at: datetime | None
+    version: int
+    late_policy: LatePolicyIn | None
+
+
+class AssessmentPatch(AwareModel):
+    expected_version: int
+    title: str | None = Field(None, min_length=1, max_length=200)
+    description: str | None = Field(None, max_length=20000)
+    release_at: datetime | None = None
+    due_at: datetime | None = None
+    weight: float | None = Field(None, ge=0, le=100)
+    max_marks: float | None = Field(None, gt=0, le=10000)
+    estimated_effort_hours: float | None = Field(None, ge=0, le=500)
+    difficulty: int | None = Field(None, ge=1, le=5)
+    late_policy: LatePolicyIn | None = None
+    confirm_reschedule: bool = False
+    confirm_warnings: bool = False
+
+
+class PublishIn(AwareModel):
+    publish_at: datetime | None = None
+    confirm_warnings: bool = False
+
+
+class UIAssessmentIn(UIAwareModel):
+    course_id: uuid.UUID
+    title: str = Field(min_length=1, max_length=200)
+    type: Literal["assignment", "quiz", "exam", "project_milestone", "presentation"] = "assignment"
+    description: str = Field("", max_length=20000)
+    due_at: datetime
+    estimated_hours: float = Field(0, ge=0, le=500)
+    max_marks: float = Field(100, gt=0, le=10000)
+    weightage: float = Field(0, ge=0, le=100)
+    late_policy: str = Field("default", max_length=40)
+    publish: bool = True
+
+
+# ============================================================
+# FEATURE 07: DEADLINE EXTENSION WORKFLOW SCHEMAS
+# ============================================================
+
+
+class ExtensionIn(UIAwareModel):
+    assignment_id: uuid.UUID
+    requested_deadline: datetime
+    reason: str = Field(min_length=1, max_length=5000)
+    file_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5)
+
+
+class ExtensionReviewIn(UIAwareModel):
+    decision: Literal["approved", "rejected", "counter_offered"]
+    comment: str = Field("", max_length=2000)
+    approved_deadline: datetime | None = None
+
+
+class ExtensionAdviseIn(BaseModel):
+    recommendation: Literal["support", "oppose", "info"]
+    comment: str = Field(min_length=1, max_length=2000)
+
+
+# ============================================================
+# FEATURE 08: LATE SUBMISSION POLICIES SCHEMAS
+# ============================================================
+
+
+class FileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    original_name: str
+    size_bytes: int
+
+
+class SubmitIn(UIModel):
+    note: str = Field("", max_length=20000)
+    file_id: uuid.UUID | None = None
+
+
+class GradeIn(UIModel):
+    marks: float = Field(ge=0)
+    feedback: str = Field("", max_length=20000)
+
+
+# ============================================================
+# FEATURE 09: PROJECT MILESTONES SCHEMAS
+# ============================================================
+
+
+class MilestoneIn(AwareModel):
+    title: str = Field(min_length=1, max_length=200)
+    deliverable: str = Field("", max_length=300)
+    due_at: datetime
+    weight: float = Field(0, ge=0, le=100)
+    progress: int = Field(0, ge=0, le=100)
+    depends_on: list[uuid.UUID] = []
+
+
+class MilestoneOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    deliverable: str
+    due_at: datetime
+    weight: float
+    progress: int
+    position: int
+    depends_on: list[uuid.UUID]
+    warnings: list[str]
+
+
+# ============================================================
+# FEATURE 10: TASK EFFORT ESTIMATION SCHEMAS
+# ============================================================
+
+
+class EstimateIn(BaseModel):
+    hours: float = Field(gt=0, le=500)
+    note: str = Field("", max_length=300)
+
+
+class EstimateRow(BaseModel):
+    hours: float
+    note: str
+    at: datetime
+
+
+class MyEstimateOut(BaseModel):
+    assessment_id: uuid.UUID
+    current: EstimateRow | None
+    history: list[EstimateRow]
+    instructor_hours: float
+    reported_actual_hours: float | None
+    timer_hours: float
+
+
+class EstimateSummaryOut(BaseModel):
+    assessment_id: uuid.UUID
+    instructor_hours: float
+    students: int
+    suppressed: bool
+    min_cohort: int
+    median_hours: float | None = None
+    mean_hours: float | None = None

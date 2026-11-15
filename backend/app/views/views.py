@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Form, Query, Request, Response
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -27,9 +28,11 @@ from app.security import client_ip
 from app.views import schemas
 from app.views.view_helpers import (
     Json,
+    attachment,
     clear_session_cookies,
     get_principal,
     login_out,
+    read_upload_limited,
     refresh_token_from,
     set_oauth_cookie,
     set_session_cookies,
@@ -421,3 +424,409 @@ def revoke_family_invite(invite_id: uuid.UUID, p: Principal = P, db: Session = D
     out = c.revoke_family_invite(db, p, invite_id)
     db.commit()
     return out
+
+
+# ============================================================
+# FEATURE 04: COURSE AND SECTION MANAGEMENT - API
+# ============================================================
+
+
+@router.get("/departments", response_model=list[schemas.DepartmentOut], tags=["F04 courses"])
+def departments(p: Principal = P, db: Session = DB) -> Any:
+    return c.departments(db, p)
+
+
+@router.get("/cohorts", response_model=list[schemas.CohortOut], tags=["F04 courses"])
+def cohorts(p: Principal = P, db: Session = DB) -> Any:
+    return c.cohorts(db, p)
+
+
+@router.get("/terms", response_model=list[schemas.TermOut], tags=["F04 courses"])
+def terms(p: Principal = P, db: Session = DB) -> Any:
+    return c.terms(db, p)
+
+
+@router.post("/terms", response_model=schemas.TermOut, status_code=201, tags=["F04 courses"])
+def create_term(body: schemas.TermIn, p: Principal = P, db: Session = DB) -> Any:
+    term = c.create_term(db, p, body.model_dump())
+    db.commit()
+    return term
+
+
+@router.patch("/terms/{term_id}", response_model=schemas.TermOut, tags=["F04 courses"])
+def update_term(term_id: uuid.UUID, body: schemas.TermPatch, p: Principal = P, db: Session = DB) -> Any:
+    term = c.update_term(db, p, term_id, body.model_dump(exclude_unset=True, exclude_none=True))
+    db.commit()
+    return term
+
+
+@router.post("/terms/{term_id}/archive", response_model=schemas.TermOut, tags=["F04 courses"])
+def archive_term(term_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Any:
+    term = c.archive_term(db, p, term_id)
+    db.commit()
+    return term
+
+
+@router.post("/holidays", response_model=schemas.HolidayOut, status_code=201, tags=["F04 courses"])
+def create_holiday(body: schemas.HolidayIn, p: Principal = P, db: Session = DB) -> Any:
+    holiday = c.create_holiday(db, p, body.day, body.name)
+    db.commit()
+    return holiday
+
+
+@router.delete("/holidays/{holiday_id}", status_code=204, tags=["F04 courses"])
+def delete_holiday(holiday_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Response:
+    c.delete_holiday(db, p, holiday_id)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/app/terms", tags=["F04 courses"])
+def terms_overview(p: Principal = P, db: Session = DB) -> Json:
+    return c.terms_overview(db, p)
+
+
+@router.get("/app/semester", tags=["F04 courses"])
+def semester(p: Principal = P, db: Session = DB) -> Json:
+    return c.semester(db, p)
+
+
+@router.get("/courses", response_model=list[schemas.CourseOut], tags=["F04 courses"])
+def courses(p: Principal = P, db: Session = DB) -> Any:
+    return c.managed_courses(db, p)
+
+
+@router.post("/courses", response_model=schemas.CourseOut, status_code=201, tags=["F04 courses"])
+def create_course(body: schemas.CourseIn, p: Principal = P, db: Session = DB) -> Any:
+    out = c.create_course(db, p, body.model_dump())
+    db.commit()
+    return out
+
+
+@router.post("/courses/{course_id}/sections", response_model=schemas.SectionOut, status_code=201, tags=["F04 courses"])
+def create_section(course_id: uuid.UUID, body: schemas.SectionIn, p: Principal = P, db: Session = DB) -> Any:
+    out = c.create_section(db, p, course_id, body.code, body.cohort_id, [m.model_dump() for m in body.schedule])
+    db.commit()
+    return out
+
+
+@router.get("/sections/{section_id}/roster", response_model=list[schemas.RosterRow], tags=["F04 courses"])
+def roster(section_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Any:
+    return c.section_roster(db, p, section_id)
+
+
+@router.post("/sections/{section_id}/enrollments", status_code=201, tags=["F04 courses"])
+def enroll(section_id: uuid.UUID, body: schemas.EnrollIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.enroll_by_email(db, p, section_id, str(body.email))
+    db.commit()
+    return out
+
+
+@router.delete("/sections/{section_id}/enrollments/{student_id}", status_code=204, tags=["F04 courses"])
+def drop(section_id: uuid.UUID, student_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Response:
+    c.drop_student(db, p, section_id, student_id)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/sections/{section_id}/enrollments/import", response_model=schemas.ImportReport, tags=["F04 courses"])
+async def import_roster(
+    section_id: uuid.UUID, file: UploadFile = File(...), dry_run: bool = Query(False), p: Principal = P, db: Session = DB
+) -> Any:
+    content = await read_upload_limited(file, 1024 * 1024, "Keep roster files under 1 MB.")
+    report = await run_in_threadpool(c.import_roster, db, p, section_id, content, dry_run)
+    if report["applied"]:  # validation errors mean nothing was written
+        await run_in_threadpool(db.commit)
+    return report
+
+
+@router.get("/sections/{section_id}/staff", response_model=list[schemas.StaffRow], tags=["F04 courses"])
+def staff(section_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Any:
+    return c.section_staff(db, p, section_id)
+
+
+@router.put("/sections/{section_id}/staff", response_model=schemas.StaffRow, tags=["F04 courses"])
+def set_staff(section_id: uuid.UUID, body: schemas.StaffIn, p: Principal = P, db: Session = DB) -> Any:
+    out = c.set_section_staff(db, p, section_id, str(body.email), body.role_key, body.granted_capabilities)
+    db.commit()
+    return out
+
+
+@router.delete("/sections/{section_id}/staff/{user_id}", status_code=204, tags=["F04 courses"])
+def remove_staff(
+    section_id: uuid.UUID, user_id: uuid.UUID, role_key: Literal["instructor", "teaching_assistant"] = Query(...),
+    p: Principal = P, db: Session = DB,
+) -> Response:
+    c.remove_section_staff(db, p, section_id, user_id, role_key)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/app/courses", tags=["F04 courses"])
+def my_courses(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.my_courses(db, p)
+
+
+@router.get("/app/course-catalog", tags=["F04 courses"])
+def course_catalog(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.course_catalog(db, p)
+
+
+@router.get("/app/courses/{section_id}", tags=["F04 courses"])
+def course_detail(section_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    return c.course_detail(db, p, section_id)
+
+
+@router.post("/app/courses/{section_id}/enroll", tags=["F04 courses"])
+def self_enroll(section_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.self_enroll(db, p, section_id)
+    db.commit()
+    return out
+
+
+@router.get("/app/courses/{section_id}/modules", tags=["F04 courses"])
+def course_modules(section_id: uuid.UUID, p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.course_modules(db, p, section_id)
+
+
+@router.post("/app/lessons/{lesson_id}/complete", tags=["F04 courses"])
+def complete_lesson(lesson_id: uuid.UUID, body: schemas.LessonIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.complete_lesson(db, p, lesson_id, body.done)
+    db.commit()
+    return out
+
+
+# ============================================================
+# FEATURE 05: ASSESSMENT AND DEADLINE CREATION - API
+# ============================================================
+
+
+@router.get("/assessments/{assessment_id}", response_model=schemas.AssessmentOut, tags=["F05 assessments"])
+def get_assessment(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    return c.get_assessment(db, p, assessment_id)
+
+
+@router.patch("/assessments/{assessment_id}", response_model=schemas.AssessmentOut, tags=["F05 assessments"])
+def update_assessment(assessment_id: uuid.UUID, body: schemas.AssessmentPatch, p: Principal = P, db: Session = DB) -> Json:
+    changes = body.model_dump(exclude_unset=True, exclude={"expected_version", "confirm_reschedule", "confirm_warnings", "late_policy"})
+    out = c.update_assessment(
+        db, p, assessment_id, body.expected_version, changes, body.late_policy.model_dump() if body.late_policy else None,
+        body.confirm_reschedule, body.confirm_warnings,
+    )
+    db.commit()
+    return out
+
+
+@router.post("/assessments/{assessment_id}/publish", response_model=schemas.AssessmentOut, tags=["F05 assessments"])
+def publish_assessment(assessment_id: uuid.UUID, body: schemas.PublishIn, p: Principal = P, db: Session = DB) -> Json:
+    a, _ = c.publish_assessment(db, p, assessment_id, body.publish_at, body.confirm_warnings)
+    db.commit()
+    return c.assessment_detail(db, a)
+
+
+@router.post("/assessments/{assessment_id}/cancel", response_model=schemas.AssessmentOut, tags=["F05 assessments"])
+def cancel_assessment(assessment_id: uuid.UUID, body: schemas.ReasonIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.cancel_assessment(db, p, assessment_id, body.reason)
+    db.commit()
+    return out
+
+
+@router.get("/app/assessments", tags=["F05 assessments"])
+def staff_assessments(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.staff_assessments(db, p)
+
+
+@router.post("/app/assessments", status_code=201, tags=["F05 assessments"])
+def create_assessment(body: schemas.UIAssessmentIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.create_assessment_from_ui(db, p, body.model_dump())
+    db.commit()
+    return out
+
+
+@router.get("/app/assignments", tags=["F05 assessments"])
+def my_assignments(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.my_assignments(db, p)
+
+
+@router.get("/app/assignments/{assessment_id}", tags=["F05 assessments"])
+def my_assignment(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    return c.my_assignment(db, p, assessment_id)
+
+
+# ============================================================
+# FEATURE 06: UNIFIED DEADLINE CALENDAR - API
+# ============================================================
+
+
+@router.get("/app/calendar-events", tags=["F06 calendar"])
+def calendar_events(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.calendar_events(db, p)
+
+
+@router.get("/calendar/export.ics", tags=["F06 calendar"])
+def calendar_ics(p: Principal = P, db: Session = DB) -> Response:
+    return attachment(c.calendar_ics(db, p).encode(), "deadlines.ics", "text/calendar; charset=utf-8")
+
+
+# ============================================================
+# FEATURE 07: DEADLINE EXTENSION WORKFLOW - API
+# ============================================================
+
+
+@router.get("/app/extensions", tags=["F07 extensions"])
+def extensions(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.list_extensions(db, p)
+
+
+@router.post("/app/extensions", status_code=201, tags=["F07 extensions"])
+def request_extension(body: schemas.ExtensionIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.request_extension(db, p, body.assignment_id, body.reason, body.requested_deadline, body.file_ids)
+    db.commit()
+    return out
+
+
+@router.post("/app/extensions/{request_id}/review", tags=["F07 extensions"])
+def review_extension(request_id: uuid.UUID, body: schemas.ExtensionReviewIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.review_extension(db, p, request_id, body.decision, body.comment, body.approved_deadline)
+    db.commit()
+    return out
+
+
+@router.post("/app/extensions/{request_id}/withdraw", tags=["F07 extensions"])
+def withdraw_extension(request_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.withdraw_extension(db, p, request_id)
+    db.commit()
+    return out
+
+
+@router.post("/app/extensions/{request_id}/advise", tags=["F07 extensions"])
+def advise_extension(request_id: uuid.UUID, body: schemas.ExtensionAdviseIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.advise_extension(db, p, request_id, body.recommendation, body.comment)
+    db.commit()
+    return out
+
+
+@router.get("/app/advisees/extensions", tags=["F07 extensions"])
+def advisee_extensions(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.advisee_extensions(db, p)
+
+
+@router.get("/app/support/disputes", tags=["F07 extensions"])
+def support_disputes(p: Principal = P, db: Session = DB) -> list[Json]:
+    out = c.support_disputes(db, p)
+    db.commit()  # the view is audited
+    return out
+
+
+# ============================================================
+# FEATURE 08: LATE SUBMISSION POLICIES - API
+# ============================================================
+
+
+@router.post("/files", response_model=schemas.FileOut, status_code=201, tags=["F08 submissions"])
+async def upload_file(
+    purpose: Literal["submission", "extension", "card", "post", "assessment"] = Form(...),
+    file: UploadFile = File(...), p: Principal = P, db: Session = DB,
+) -> Any:
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    data = await read_upload_limited(file, limit, f"Files must be under {get_settings().max_upload_mb} MB.")
+    stored = await run_in_threadpool(c.upload_file, db, p, purpose, file.filename or "upload", data)
+    await run_in_threadpool(db.commit)
+    return stored
+
+
+@router.get("/files/{file_id}", tags=["F08 submissions"])
+def download_file(file_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Response:
+    stored, data = c.download_file(db, p, file_id)
+    return attachment(data, stored.original_name, stored.content_type)
+
+
+@router.post("/app/assignments/{assessment_id}/submit", status_code=201, tags=["F08 submissions"])
+def submit(assessment_id: uuid.UUID, body: schemas.SubmitIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.submit_assignment(db, p, assessment_id, body.note, body.file_id)
+    db.commit()
+    return out
+
+
+@router.get("/app/submissions", tags=["F08 submissions"])
+def submissions(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.list_submissions(db, p)
+
+
+@router.get("/app/grading-queue", tags=["F08 submissions"])
+def grading_queue(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.grading_queue(db, p)
+
+
+@router.post("/app/grading-queue/{submission_id}/grade", tags=["F08 submissions"])
+def grade(submission_id: uuid.UUID, body: schemas.GradeIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.grade_submission(db, p, submission_id, body.marks, body.feedback)
+    db.commit()
+    return out
+
+
+@router.post("/submissions/{submission_id}/waive", tags=["F08 submissions"])
+def waive_penalty(submission_id: uuid.UUID, body: schemas.ReasonIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.waive_penalty(db, p, submission_id, body.reason)
+    db.commit()
+    return out
+
+
+@router.put("/assessments/{assessment_id}/late-policy", response_model=schemas.AssessmentOut, tags=["F08 submissions"])
+def set_late_policy(assessment_id: uuid.UUID, body: schemas.LatePolicyIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.set_late_policy(db, p, assessment_id, body.model_dump())
+    db.commit()
+    return out
+
+
+@router.get("/app/assessments/{assessment_id}/late-submissions", tags=["F08 submissions"])
+def late_submissions(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.late_submissions(db, p, assessment_id)
+
+
+# ============================================================
+# FEATURE 09: PROJECT MILESTONES - API
+# ============================================================
+
+
+@router.get("/assessments/{assessment_id}/milestones", response_model=list[schemas.MilestoneOut], tags=["F09 milestones"])
+def milestones(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.milestones(db, p, assessment_id)
+
+
+@router.post("/assessments/{assessment_id}/milestones", response_model=list[schemas.MilestoneOut], status_code=201,
+             tags=["F09 milestones"])
+def add_milestone(assessment_id: uuid.UUID, body: schemas.MilestoneIn, p: Principal = P, db: Session = DB) -> list[Json]:
+    out = c.save_milestone(db, p, body.model_dump(), assessment_id=assessment_id)
+    db.commit()
+    return out
+
+
+@router.put("/milestones/{milestone_id}", response_model=list[schemas.MilestoneOut], tags=["F09 milestones"])
+def edit_milestone(milestone_id: uuid.UUID, body: schemas.MilestoneIn, p: Principal = P, db: Session = DB) -> list[Json]:
+    out = c.save_milestone(db, p, body.model_dump(), milestone_id=milestone_id)
+    db.commit()
+    return out
+
+
+# ============================================================
+# FEATURE 10: TASK EFFORT ESTIMATION - API
+# ============================================================
+
+
+@router.get("/assessments/{assessment_id}/my-estimate", response_model=schemas.MyEstimateOut, tags=["F10 estimation"])
+def my_estimate(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    return c.my_estimate(db, p, assessment_id)
+
+
+@router.put("/assessments/{assessment_id}/my-estimate", response_model=schemas.MyEstimateOut, tags=["F10 estimation"])
+def set_my_estimate(assessment_id: uuid.UUID, body: schemas.EstimateIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.set_my_estimate(db, p, assessment_id, body.hours, body.note)
+    db.commit()
+    return out
+
+
+@router.get("/assessments/{assessment_id}/estimates/summary", response_model=schemas.EstimateSummaryOut,
+            tags=["F10 estimation"])
+def estimate_summary(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    return c.estimate_summary(db, p, assessment_id)

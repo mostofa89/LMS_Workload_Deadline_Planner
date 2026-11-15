@@ -7,12 +7,17 @@ per successful request. Supporting logic lives in controller_helpers.py with mat
 
 from __future__ import annotations
 
+import csv
+import io
+import statistics
 import uuid
-from datetime import timedelta
+from collections import defaultdict
+from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from email_validator import EmailNotValidError, validate_email
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import get_settings
 from app.constants import (
@@ -20,38 +25,80 @@ from app.constants import (
     DEMO_INSTITUTION_SLUG,
     DEMO_PERSONA_FALLBACKS,
     DEMO_PERSONAS,
+    EXTENSION_STATUS_LABEL,
     GUARDIAN_INVITE_DAYS,
+    MAX_IMPORT_ROWS,
+    MAX_OPEN_EXTENSIONS_PER_USER,
     MAX_OPEN_GUARDIAN_INVITES,
+    OPEN_EXTENSION_STATES,
     OTP_EXPIRY_MINUTES,
     PROTECTED_CAPS,
     SIGNUP_KEY_ROLES,
     SSO_SIGNUP_MINUTES,
     STAFF_SIGNUP_ROLES,
+    UI_EXTENSION_STATUS,
+    UI_KIND,
+    UI_KIND_IN,
     VERIFY_CODE_MAX_ATTEMPTS,
 )
 from app.controllers import controller_helpers as h
 from app.controllers import providers
 from app.controllers.formatting import (
     ROLE_KEY_PREFIX,
+    build_ics,
+    difficulty_of,
+    event_status,
+    file_size,
+    format_when,
     human_code,
     iso,
     normalize_code,
     normalize_code_text,
     normalize_email,
+    priority_of,
 )
 from app.controllers.permissions import (
     ROLE_LABELS,
     SYSTEM_ROLES,
     UI_PERMISSIONS,
     Principal,
+    advisor_level,
     apply_overrides,
+    can_download,
+    can_manage_late_policy,
+    can_on_department,
+    can_on_section,
+    can_read_section,
+    can_review_extension,
+    enrolled_section_ids_stmt,
     ensure_no_escalation,
+    ensure_writable,
+    guardian_fields,
+    is_enrolled,
     nav_for,
+    readable_section_ids_stmt,
+    require_section,
     role_overrides,
+    section_ctx,
+    section_ids_stmt,
     ui_flags,
     ui_flags_for_caps,
 )
-from app.controllers.queries import confirmed_factors, get_setting, mfa_required_for, user_by_email
+from app.controllers.queries import (
+    confirmed_factors,
+    current_term,
+    effective_due,
+    get_setting,
+    join_section_course,
+    load_users,
+    mfa_required_for,
+    overrides_for,
+    role_keys_by_user,
+    student_work_items,
+    submissions_for,
+    user_by_email,
+    user_names,
+)
 from app.exceptions import (
     AppError,
     Conflict,
@@ -62,12 +109,31 @@ from app.exceptions import (
     ValidationFailed,
 )
 from app.models.models import (
+    AdvisorAssignment,
+    Assessment,
     AuditEvent,
     AuthSession,
+    Cohort,
+    Course,
+    CourseLesson,
+    CourseModule,
+    Department,
+    DueDateOverride,
+    EffortLog,
     EmailVerificationToken,
+    Enrollment,
+    ExamSession,
+    ExtensionEvent,
+    ExtensionRequest,
+    Grade,
     GuardianInvite,
+    GuardianLink,
+    Holiday,
     Institution,
+    LessonProgress,
     MfaFactor,
+    Milestone,
+    MilestoneDependency,
     OtpChallenge,
     PasswordResetToken,
     PermissionOverride,
@@ -75,9 +141,17 @@ from app.models.models import (
     RefreshToken,
     RegistrationKey,
     Role,
+    Section,
     SsoIdentity,
+    StoredFile,
+    StudentEstimate,
+    StudyBlock,
+    Submission,
+    Term,
+    TimeEntry,
     User,
     UserRole,
+    WorkloadEstimate,
 )
 from app.security import (
     constant_time_equals,
@@ -1026,3 +1100,1389 @@ def revoke_family_invite(db: Session, p: Principal, invite_id: uuid.UUID) -> dic
     if invite.used_at is None and invite.revoked_at is None:
         invite.revoked_at = utcnow()
     return _invite_out(invite, p.user)
+
+
+# ============================================================
+# FEATURE 04: COURSE AND SECTION MANAGEMENT
+# ============================================================
+
+
+def departments(db: Session, p: Principal) -> list[Department]:
+    return list(db.scalars(select(Department).where(Department.institution_id == p.institution_id).order_by(Department.code)))
+
+
+def cohorts(db: Session, p: Principal) -> list[Cohort]:
+    return list(db.scalars(select(Cohort).where(Cohort.institution_id == p.institution_id).order_by(Cohort.code)))
+
+
+def terms(db: Session, p: Principal) -> list[Term]:
+    return list(db.scalars(select(Term).where(Term.institution_id == p.institution_id).order_by(Term.start_date.desc())))
+
+
+def _own_term(db: Session, p: Principal, term_id: uuid.UUID) -> Term:
+    term = db.get(Term, term_id)
+    if term is None or term.institution_id != p.institution_id:
+        raise NotFound()
+    return term
+
+
+def create_term(db: Session, p: Principal, fields: dict[str, Any]) -> Term:
+    p.require("term.manage")
+    if db.scalar(select(Term.id).where(Term.institution_id == p.institution_id, Term.code == fields["code"])):
+        raise Conflict("A term with this code already exists.", code="TERM_EXISTS")
+    term = Term(institution_id=p.institution_id, **fields)
+    db.add(term)
+    db.flush()
+    h.audit(db, p, "academic.term_created", "academic", f"Term {term.code} created", target_type="term", target_id=term.id)
+    return term
+
+
+def update_term(db: Session, p: Principal, term_id: uuid.UUID, changes: dict[str, Any]) -> Term:
+    p.require("term.manage")
+    term = _own_term(db, p, term_id)
+    if term.status == "archived":
+        raise Conflict("This term is archived and read-only.", code="TERM_ARCHIVED")
+    if changes.get("end_date", term.end_date) <= changes.get("start_date", term.start_date):
+        raise ValidationFailed("The end date must be after the start date.")
+    before = {k: str(getattr(term, k)) for k in changes}
+    for key, value in changes.items():
+        setattr(term, key, value)
+    h.audit(db, p, "academic.term_updated", "academic", f"Term {term.code} updated", target_type="term",
+            target_id=term.id, meta={"before": before, "after": {k: str(v) for k, v in changes.items()}})
+    return term
+
+
+def archive_term(db: Session, p: Principal, term_id: uuid.UUID) -> Term:
+    """Archiving makes the term and its courses read-only."""
+    p.require("term.archive")
+    term = _own_term(db, p, term_id)
+    if term.status == "archived":
+        raise Conflict("This term is already archived.")
+    term.status = "archived"
+    count = db.execute(update(Course).where(Course.term_id == term.id).values(status="archived")).rowcount  # type: ignore[attr-defined]
+    h.audit(db, p, "academic.term_archived", "academic", f"Term {term.code} archived ({count} courses)",
+            target_type="term", target_id=term.id)
+    return term
+
+
+def create_holiday(db: Session, p: Principal, day: date, name: str) -> Holiday:
+    p.require("term.manage")
+    if db.scalar(select(Holiday.id).where(Holiday.institution_id == p.institution_id, Holiday.day == day)):
+        raise Conflict("There's already a holiday on that day.", code="HOLIDAY_EXISTS")
+    holiday = Holiday(institution_id=p.institution_id, day=day, name=name)
+    db.add(holiday)
+    db.flush()
+    h.audit(db, p, "config.holiday_added", "config", f"Holiday {day.isoformat()} ({name}) added",
+            target_type="holiday", target_id=holiday.id)
+    return holiday
+
+
+def delete_holiday(db: Session, p: Principal, holiday_id: uuid.UUID) -> None:
+    p.require("term.manage")
+    holiday = db.get(Holiday, holiday_id)
+    if holiday is None or holiday.institution_id != p.institution_id:
+        raise NotFound()
+    h.audit(db, p, "config.holiday_removed", "config", f"Holiday {holiday.day.isoformat()} ({holiday.name}) removed",
+            target_type="holiday", target_id=holiday.id)
+    db.delete(holiday)
+
+
+def terms_overview(db: Session, p: Principal) -> dict[str, Any]:
+    """Terms and holidays screen (registrar, administrators)."""
+    if not (p.has("term.manage") or p.has("exam.read")):
+        raise PermissionDenied()
+    current = current_term(db, p.institution_id)
+    today = utcnow().date()
+
+    def status(t: Term) -> str:
+        if t.status == "archived":
+            return "archived"
+        return "current" if t.start_date <= today <= t.end_date else "upcoming" if t.start_date > today else "past"
+
+    holidays = db.scalars(select(Holiday).where(Holiday.institution_id == p.institution_id).order_by(Holiday.day))
+    return {
+        "currentTerm": current.name if current else "",
+        "terms": [
+            {"id": str(t.id), "code": t.code, "name": t.name, "start": t.start_date.isoformat(),
+             "end": t.end_date.isoformat(), "weeks": round((t.end_date - t.start_date).days / 7), "status": status(t)}
+            for t in terms(db, p)
+        ],
+        "holidays": [
+            {"id": str(x.id), "name": x.name, "start": x.day.isoformat(), "end": x.day.isoformat(), "days": 1}
+            for x in holidays
+        ],
+    }
+
+
+def semester(db: Session, p: Principal) -> dict[str, Any]:
+    term = current_term(db, p.institution_id)
+    if term is None:
+        return {"current": "No current term", "academicYear": "", "weeksElapsed": 0, "weeksTotal": 0}
+    total = max(1, round((term.end_date - term.start_date).days / 7))
+    elapsed = (utcnow().date() - term.start_date).days // 7 + 1
+    return {
+        "current": term.name, "academicYear": f"{term.start_date.year} / {term.start_date.year + 1}",
+        "weeksElapsed": max(0, min(total, elapsed)), "weeksTotal": total,
+        "startDate": term.start_date.isoformat(), "endDate": term.end_date.isoformat(),
+    }
+
+
+def managed_courses(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Courses the caller manages (every section) or reads as staff (those sections only)."""
+    readable = set(db.scalars(section_ids_stmt(p, "course.read")))
+    courses = db.scalars(
+        select(Course)
+        .where(Course.institution_id == p.institution_id, Course.status == "active")
+        .options(selectinload(Course.sections), selectinload(Course.term))
+        .order_by(Course.code)
+        .limit(1000)
+    )
+    out = []
+    for course in courses:
+        manages = can_on_department(p, "course.manage", course.department_id)
+        sections = sorted((s for s in course.sections if manages or s.id in readable), key=lambda s: s.code)
+        if manages or sections:
+            out.append(_course_record(course, [h.section_record(s, p) for s in sections]))
+    return out
+
+
+def _course_record(course: Course, sections: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "id": course.id, "code": course.code, "title": course.title, "credits": float(course.credits),
+        "department_id": course.department_id, "term_id": course.term_id, "status": course.status, "sections": sections,
+    }
+
+
+def create_course(db: Session, p: Principal, fields: dict[str, Any]) -> dict[str, Any]:
+    department = db.get(Department, fields["department_id"])
+    term = db.get(Term, fields["term_id"])
+    if department is None or term is None or department.institution_id != p.institution_id:
+        raise NotFound()
+    if not can_on_department(p, "course.manage", department.id):
+        raise PermissionDenied()
+    if term.status == "archived":
+        raise ValidationFailed("You can't add courses to an archived term.")
+    if db.scalar(select(Course.id).where(Course.term_id == term.id, Course.code == fields["code"])):
+        raise Conflict("This term already has a course with that code.", code="COURSE_EXISTS")
+    course = Course(institution_id=p.institution_id, **fields)
+    db.add(course)
+    db.flush()
+    h.audit(db, p, "academic.course_created", "academic", f"Course {course.code} created", target_type="course",
+            target_id=course.id)
+    return _course_record(course, [])
+
+
+def create_section(db: Session, p: Principal, course_id: uuid.UUID, code: str, cohort_id: uuid.UUID | None,
+                   schedule: list[dict[str, Any]]) -> dict[str, Any]:
+    course = db.get(Course, course_id)
+    if course is None or course.institution_id != p.institution_id:
+        raise NotFound()
+    if not can_on_department(p, "course.manage", course.department_id):
+        raise PermissionDenied()
+    if db.scalar(select(Section.id).where(Section.course_id == course.id, Section.code == code)):
+        raise Conflict("This course already has a section with that code.", code="SECTION_EXISTS")
+    section = Section(course_id=course.id, code=code, cohort_id=cohort_id, schedule=schedule)
+    db.add(section)
+    db.flush()
+    h.audit(db, p, "academic.section_created", "academic", f"Section {course.code}-{code} created",
+            target_type="section", target_id=section.id)
+    return h.section_record(section, p)
+
+
+def section_roster(db: Session, p: Principal, section_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Student-level roster: teaching staff (submission.read) or enrollment managers only."""
+    ctx = section_ctx(db, section_id)
+    if ctx.institution_id != p.institution_id or not (
+        can_on_section(p, "submission.read", ctx) or can_on_section(p, "enrollment.manage", ctx)
+    ):
+        raise PermissionDenied()
+    rows = db.execute(
+        select(Enrollment, User).join(User, User.id == Enrollment.student_id)
+        .where(Enrollment.section_id == section_id).order_by(User.full_name)
+    )
+    return [{"student_id": u.id, "full_name": u.full_name, "email": u.email, "status": e.status} for e, u in rows]
+
+
+def _managed_section(db: Session, p: Principal, section_id: uuid.UUID, cap: str = "enrollment.manage") -> Section:
+    require_section(db, p, cap, section_id)
+    section = db.get(Section, section_id)
+    assert section is not None
+    ensure_writable(db, section)
+    return section
+
+
+def _student_by_email(db: Session, p: Principal, email: str) -> User:
+    user = user_by_email(db, email)
+    if user is None or user.institution_id != p.institution_id:
+        raise NotFound("No account in your institution uses that email.")
+    if not h.is_student(db, user.id):
+        raise ValidationFailed("Only accounts with the Student role can be enrolled.", code="NOT_A_STUDENT")
+    return user
+
+
+def _enroll(db: Session, p: Principal, section: Section, student: User, source: str) -> Enrollment:
+    enrollment = db.scalar(select(Enrollment).where(Enrollment.section_id == section.id, Enrollment.student_id == student.id))
+    if enrollment is None:
+        enrollment = Enrollment(section_id=section.id, student_id=student.id, source=source)
+        db.add(enrollment)
+    elif enrollment.status == "active":
+        raise Conflict("This student is already enrolled.", code="ALREADY_ENROLLED")
+    enrollment.status = "active"
+    db.flush()
+    h.audit(db, p, "academic.enrolled", "academic", "Student enrolled", target_type="section", target_id=section.id,
+            meta={"student_id": str(student.id), "source": source})
+    return enrollment
+
+
+def enroll_by_email(db: Session, p: Principal, section_id: uuid.UUID, email: str) -> dict[str, Any]:
+    section = _managed_section(db, p, section_id)
+    enrollment = _enroll(db, p, section, _student_by_email(db, p, email), "staff")
+    return {"id": str(enrollment.id), "status": enrollment.status}
+
+
+def drop_student(db: Session, p: Principal, section_id: uuid.UUID, student_id: uuid.UUID) -> None:
+    section = _managed_section(db, p, section_id)
+    enrollment = db.scalar(select(Enrollment).where(
+        Enrollment.section_id == section.id, Enrollment.student_id == student_id, Enrollment.status == "active"))
+    if enrollment is None:
+        raise NotFound("This student isn't enrolled in the section.")
+    enrollment.status = "dropped"
+    h.audit(db, p, "academic.dropped", "academic", "Student dropped", target_type="section", target_id=section.id,
+            meta={"student_id": str(student_id)})
+
+
+def import_roster(db: Session, p: Principal, section_id: uuid.UUID, content: bytes, dry_run: bool) -> dict[str, Any]:
+    """All-or-nothing CSV import (an `email` column): every row is validated first; if any row fails nothing is
+    written and the row-level report is returned."""
+    section = _managed_section(db, p, section_id)
+    try:
+        reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
+    except UnicodeDecodeError as exc:
+        raise ValidationFailed("Save the file as UTF-8 CSV and upload it again.", code="CSV_ENCODING") from exc
+    if "email" not in [(f or "").strip().lower() for f in (reader.fieldnames or [])]:
+        raise ValidationFailed("The file needs an 'email' column header.", code="CSV_MISSING_COLUMN")
+    rows = list(reader)
+    if len(rows) > MAX_IMPORT_ROWS:
+        raise ValidationFailed(f"Import at most {MAX_IMPORT_ROWS} rows per file.", code="CSV_TOO_LARGE")
+    emails: list[tuple[int, str]] = []
+    errors: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for line, raw in enumerate(rows, start=2):  # row 1 is the header
+        value = next((v or "" for k, v in raw.items() if (k or "").strip().lower() == "email"), "").strip()
+        try:
+            email = validate_email(value, check_deliverability=False).normalized.lower()
+        except EmailNotValidError:
+            errors.append({"row": line, "value": value[:100], "error": "Email is empty." if not value else "Not a valid email address."})
+            continue
+        if email in seen:
+            errors.append({"row": line, "value": email, "error": "Duplicate of an earlier row."})
+            continue
+        seen.add(email)
+        emails.append((line, email))
+    users = {u.email: u for u in db.scalars(select(User).where(User.email.in_(list(seen)), User.institution_id == p.institution_id))}
+    students = {uid for uid, keys in role_keys_by_user(db, [u.id for u in users.values()]).items() if "student" in keys}
+    current = {e.student_id: e for e in db.scalars(select(Enrollment).where(Enrollment.section_id == section.id))}
+    to_enroll, already = [], 0
+    for line, email in emails:
+        user = users.get(email)
+        if user is None:
+            errors.append({"row": line, "value": email, "error": "No account with this email."})
+        elif user.id not in students:
+            errors.append({"row": line, "value": email, "error": "This account isn't a student."})
+        elif user.id in current and current[user.id].status == "active":
+            already += 1
+        else:
+            to_enroll.append(user.id)
+    applied = not errors and not dry_run
+    if applied:
+        for student_id in to_enroll:
+            if student_id in current:
+                current[student_id].status, current[student_id].source = "active", "csv"
+            else:
+                db.add(Enrollment(section_id=section.id, student_id=student_id, source="csv"))
+        h.audit(db, p, "academic.roster_imported", "academic", f"CSV import: {len(to_enroll)} enrolled",
+                target_type="section", target_id=section.id, meta={"rows": len(rows), "enrolled": len(to_enroll)})
+    return {"applied": applied, "total_rows": len(rows), "enrolled": len(to_enroll) if applied else 0,
+            "already_enrolled": already, "errors": errors}
+
+
+def _staff_section(db: Session, p: Principal, section_id: uuid.UUID) -> tuple[Section, bool]:
+    """The section whose teaching staff `p` may change, and whether `p` manages the course (may set instructors)."""
+    ctx = section_ctx(db, section_id)
+    if ctx.institution_id != p.institution_id:
+        raise NotFound()
+    manages = can_on_section(p, "course.manage", ctx)
+    if not (manages or can_on_section(p, "enrollment.manage", ctx)):
+        raise PermissionDenied()
+    section = db.get(Section, section_id)
+    assert section is not None
+    return section, manages
+
+
+def section_staff(db: Session, p: Principal, section_id: uuid.UUID) -> list[dict[str, Any]]:
+    if not can_read_section(db, p, section_ctx(db, section_id), "course.read"):
+        raise PermissionDenied()
+    rows = db.execute(
+        select(UserRole, User, Role).join(User, User.id == UserRole.user_id).join(Role, Role.id == UserRole.role_id)
+        .where(UserRole.scope_type == "section", UserRole.scope_id == section_id)
+    )
+    return [{"user_id": u.id, "full_name": u.full_name, "role_key": r.key, "granted_capabilities": g.granted_capabilities}
+            for g, u, r in rows]
+
+
+def set_section_staff(db: Session, p: Principal, section_id: uuid.UUID, email: str, role_key: str,
+                      granted: list[str] | None) -> dict[str, Any]:
+    """Assign an instructor (course managers only) or a TA (optionally narrowed capabilities)."""
+    section, manages = _staff_section(db, p, section_id)
+    if role_key == "instructor" and not manages:
+        raise PermissionDenied("Only administrators can assign instructors.")
+    if role_key == "teaching_assistant" and granted is not None and not set(granted) <= set(SYSTEM_ROLES["teaching_assistant"][2]):
+        raise ValidationFailed("Teaching assistants can only receive TA capabilities.")
+    user = user_by_email(db, email)
+    if user is None or user.institution_id != p.institution_id:
+        raise NotFound("No account in your institution uses that email.")
+    if user.id == p.id:
+        raise PermissionDenied("You can't change your own access.")
+    role = h.get_role(db, p.institution_id, role_key)
+    grant = db.scalar(select(UserRole).where(
+        UserRole.user_id == user.id, UserRole.role_id == role.id, UserRole.scope_type == "section", UserRole.scope_id == section.id))
+    before = grant.granted_capabilities if grant else None
+    if grant is None:
+        grant = UserRole(user_id=user.id, role_id=role.id, scope_type="section", scope_id=section.id, created_by=p.id)
+        db.add(grant)
+    grant.granted_capabilities = granted if role_key == "teaching_assistant" else None
+    db.flush()
+    h.sync_teaching_assignment(db, grant, role_key, p.id)
+    h.audit(db, p, "access.section_staff_set", "access", f"{role_key} assigned to section", target_type="user",
+            target_id=user.id, meta={"section_id": str(section.id), "before": before, "after": grant.granted_capabilities})
+    return {"user_id": user.id, "full_name": user.full_name, "role_key": role_key,
+            "granted_capabilities": grant.granted_capabilities}
+
+
+def remove_section_staff(db: Session, p: Principal, section_id: uuid.UUID, user_id: uuid.UUID, role_key: str) -> None:
+    section, manages = _staff_section(db, p, section_id)
+    if role_key == "instructor" and not manages:
+        raise PermissionDenied("Only administrators can remove instructors.")
+    if user_id == p.id:
+        raise PermissionDenied("You can't change your own access.")
+    role = h.get_role(db, p.institution_id, role_key)
+    grant = db.scalar(select(UserRole).where(
+        UserRole.user_id == user_id, UserRole.role_id == role.id, UserRole.scope_type == "section", UserRole.scope_id == section.id))
+    if grant is None:
+        raise NotFound()
+    db.delete(grant)
+    h.drop_teaching_assignment(db, user_id, role_key, section.id)
+    h.audit(db, p, "access.section_staff_removed", "access", f"{role_key} removed from section", target_type="user",
+            target_id=user_id, meta={"section_id": str(section.id)})
+
+
+def my_courses(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Course cards for every section the caller studies in or reads as staff."""
+    return h.course_cards(db, p, h.readable_sections(db, p), utcnow())
+
+
+def course_detail(db: Session, p: Principal, section_id: uuid.UUID) -> dict[str, Any]:
+    return h.course_cards(db, p, [h.section_or_404(db, p, section_id)], utcnow())[0]
+
+
+def course_catalog(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Every open section of the current terms, for students choosing courses."""
+    if not h.is_student(db, p.id):
+        raise PermissionDenied("Only students can browse the enrollment catalog.")
+    sections = list(db.scalars(
+        select(Section).join(Course, Course.id == Section.course_id).join(Term, Term.id == Course.term_id)
+        .where(Course.institution_id == p.institution_id, Course.status == "active", Term.status == "active")
+        .options(selectinload(Section.course).selectinload(Course.term), selectinload(Section.course).selectinload(Course.department))
+        .order_by(Course.code, Section.code)
+    ))
+    mine = set(db.scalars(enrolled_section_ids_stmt(p.id)))
+    return [{**card, "enrolled": uuid.UUID(card["id"]) in mine} for card in h.course_cards(db, p, sections, utcnow())]
+
+
+def self_enroll(db: Session, p: Principal, section_id: uuid.UUID) -> dict[str, Any]:
+    if not h.is_student(db, p.id):
+        raise PermissionDenied("Only students can enroll in courses.")
+    section = db.get(Section, section_id)
+    if section is None or section.course.institution_id != p.institution_id:
+        raise NotFound("We couldn't find that course.")
+    ensure_writable(db, section)
+    enrollment = _enroll(db, p, section, p.user, "self")
+    return {"id": str(enrollment.id), "sectionId": str(section.id), "status": enrollment.status}
+
+
+def course_modules(db: Session, p: Principal, section_id: uuid.UUID) -> list[dict[str, Any]]:
+    section = h.section_or_404(db, p, section_id)
+    done = set(db.scalars(select(LessonProgress.lesson_id).where(LessonProgress.student_id == p.id)))
+    modules = db.scalars(
+        select(CourseModule).where(CourseModule.course_id == section.course_id)
+        .options(selectinload(CourseModule.lessons)).order_by(CourseModule.position)
+    )
+    out = []
+    for module in modules:
+        lessons = [
+            {"id": str(x.id), "title": x.title, "duration": _lesson_duration(x.duration_minutes), "type": x.kind,
+             "completed": x.id in done}
+            for x in module.lessons
+        ]
+        out.append({"id": str(module.id), "title": module.title, "lessons": lessons,
+                    "completed": bool(lessons) and all(x["completed"] for x in lessons)})
+    return out
+
+
+def _lesson_duration(minutes: int) -> str:
+    return f"{minutes // 60}:{minutes % 60:02d}:00" if minutes >= 60 else f"{minutes}:00"
+
+
+def complete_lesson(db: Session, p: Principal, lesson_id: uuid.UUID, done: bool) -> dict[str, Any]:
+    lesson = db.get(CourseLesson, lesson_id)
+    if lesson is None:
+        raise NotFound()
+    enrolled = db.scalar(
+        select(Enrollment.id).join(Section, Section.id == Enrollment.section_id)
+        .where(Section.course_id == lesson.module.course_id, Enrollment.student_id == p.id, Enrollment.status == "active")
+    )
+    if not (p.has_self("self.read") and enrolled):
+        raise PermissionDenied()
+    row = db.get(LessonProgress, (lesson_id, p.id))
+    if done and row is None:
+        db.add(LessonProgress(lesson_id=lesson_id, student_id=p.id))
+    elif not done and row is not None:
+        db.delete(row)
+    return {"id": str(lesson_id), "completed": done}
+
+
+# ============================================================
+# FEATURE 05: ASSESSMENT AND DEADLINE CREATION
+# ============================================================
+
+
+def assessment_detail(db: Session, a: Assessment) -> dict[str, Any]:
+    course = h.assessment_course(db, a)
+    return {
+        "id": a.id, "section_id": a.section_id, "course_code": course.code, "course_title": course.title,
+        "kind": a.kind, "title": a.title, "description": a.description, "release_at": a.release_at, "due_at": a.due_at,
+        "weight": float(a.weight), "max_marks": float(a.max_marks), "estimated_effort_hours": float(a.estimated_effort_hours),
+        "difficulty": a.difficulty, "state": a.state, "publish_at": a.publish_at, "version": a.version,
+        "late_policy": h.late_policy_dict(a),
+    }
+
+
+def get_assessment(db: Session, p: Principal, assessment_id: uuid.UUID) -> dict[str, Any]:
+    return assessment_detail(db, h.assessment_or_404(db, p, assessment_id))
+
+
+def create_assessment(db: Session, p: Principal, fields: dict[str, Any], late_policy: dict[str, Any] | None) -> Assessment:
+    """A draft assessment in a section the caller may create assessments in."""
+    require_section(db, p, "assessment.create", fields["section_id"])
+    section = db.get(Section, fields["section_id"])
+    assert section is not None
+    ensure_writable(db, section)
+    if fields.get("release_at") and fields["release_at"] >= fields["due_at"]:
+        raise ValidationFailed("The release date must be before the due date.")
+    a = Assessment(institution_id=p.institution_id, created_by=p.id, state="draft", **fields)
+    db.add(a)
+    h.apply_late_policy(a, late_policy)
+    db.flush()
+    db.add(WorkloadEstimate(assessment_id=a.id, source="instructor", hours=a.estimated_effort_hours, created_by=p.id))
+    h.audit(db, p, "academic.assessment_created", "academic", f"Assessment '{a.title}' created",
+            target_type="assessment", target_id=a.id)
+    return a
+
+
+def update_assessment(
+    db: Session, p: Principal, assessment_id: uuid.UUID, expected_version: int, changes: dict[str, Any],
+    late_policy: dict[str, Any] | None, confirm_reschedule: bool, confirm_warnings: bool,
+) -> dict[str, Any]:
+    """Edit with optimistic concurrency (`expected_version`). Moving a published due date needs confirmation,
+    re-checks clashes/overload and notifies every enrolled student."""
+    a = h.assessment_or_404(db, p, assessment_id)
+    require_section(db, p, "assessment.update", a.section_id)
+    db.refresh(a, with_for_update={"of": Assessment})
+    ensure_writable(db, db.get(Section, a.section_id))  # type: ignore[arg-type]
+    if expected_version != a.version:
+        raise Conflict("Someone else changed this assessment. Reload it and apply your edits again.", code="VERSION_CONFLICT")
+    new_due = changes.get("due_at")
+    rescheduling = new_due is not None and new_due != a.due_at and a.state in ("published", "scheduled")
+    release = changes.get("release_at", a.release_at)
+    if release and release >= changes.get("due_at", a.due_at):
+        raise ValidationFailed("The release date must be before the due date.")
+    if rescheduling:
+        if not confirm_reschedule:
+            raise AppError("Students will be notified of the new due date. Confirm to reschedule.",
+                           code="RESCHEDULE_CONFIRMATION_REQUIRED", status_code=409,
+                           details={"old_due_at": a.due_at.isoformat(), "new_due_at": new_due.isoformat()})
+        warnings = h.prepublish_warnings(db, a, new_due)
+        if warnings and not confirm_warnings:
+            raise AppError("The new date clashes or overloads students. Review the warnings.", code="PUBLISH_WARNINGS",
+                           status_code=409, details={"warnings": warnings, "suggestions": h.suggest_dates(db, a)})
+    if "estimated_effort_hours" in changes and changes["estimated_effort_hours"] != a.estimated_effort_hours:
+        db.add(WorkloadEstimate(assessment_id=a.id, source="instructor", hours=changes["estimated_effort_hours"], created_by=p.id))
+    old_due = a.due_at
+    for key, value in changes.items():
+        setattr(a, key, value)
+    h.apply_late_policy(a, late_policy)
+    a.version += 1
+    if rescheduling:
+        course = h.assessment_course(db, a)
+        for student in h.active_students(db, a.section_id):
+            h.notify(db, student, "assessment_rescheduled",
+                     {"title": a.title, "course": course.code, "old_when": format_when(old_due, student.timezone),
+                      "when": format_when(a.due_at, student.timezone)},
+                     data={"assessment_id": str(a.id)}, idempotency_key=f"resched:{a.id}:{a.version}:{student.id}")
+        h.audit(db, p, "academic.assessment_rescheduled", "academic", f"Due date changed for '{a.title}'",
+                target_type="assessment", target_id=a.id,
+                meta={"old_due_at": old_due.isoformat(), "new_due_at": a.due_at.isoformat()})
+    else:
+        h.audit(db, p, "academic.assessment_updated", "academic", f"Assessment '{a.title}' edited",
+                target_type="assessment", target_id=a.id, meta={"fields": sorted(changes)})
+    db.flush()
+    return assessment_detail(db, a)
+
+
+def publish_assessment(db: Session, p: Principal, assessment_id: uuid.UUID, publish_at: datetime | None, confirm: bool) -> tuple[Assessment, list[dict[str, Any]]]:
+    """Publish now or schedule. Clash/overload warnings must be acknowledged (`confirm`)."""
+    a = h.assessment_or_404(db, p, assessment_id)
+    require_section(db, p, "assessment.publish", a.section_id)
+    db.refresh(a, with_for_update={"of": Assessment})
+    ensure_writable(db, db.get(Section, a.section_id))  # type: ignore[arg-type]
+    if a.state in ("published", "canceled"):
+        raise Conflict(f"This assessment is already {a.state}.", code="INVALID_STATE")
+    warnings = h.prepublish_warnings(db, a)
+    if warnings and not confirm:
+        raise AppError("Publishing this date clashes or overloads students. Review the warnings, pick another date, "
+                       "or publish anyway.", code="PUBLISH_WARNINGS", status_code=409,
+                       details={"warnings": warnings, "suggestions": h.suggest_dates(db, a)})
+    now = utcnow()
+    if publish_at and publish_at > now:
+        a.state, a.publish_at = "scheduled", publish_at
+    else:
+        _publish_now(db, a, now)
+    action = "academic.assessment_published" if a.state == "published" else "academic.assessment_scheduled"
+    h.audit(db, p, action, "academic", f"'{a.title}' {a.state}", target_type="assessment", target_id=a.id,
+            meta={"warnings_acknowledged": [w["code"] for w in warnings]})
+    return a, warnings
+
+
+def _publish_now(db: Session, a: Assessment, now: datetime) -> None:
+    a.state, a.published_at = "published", now
+    course = h.assessment_course(db, a)
+    for student in h.active_students(db, a.section_id):
+        h.notify(db, student, "assessment_published",
+                 {"title": a.title, "kind": a.kind, "course": course.code, "when": format_when(a.due_at, student.timezone)},
+                 data={"assessment_id": str(a.id)}, idempotency_key=f"published:{a.id}:{student.id}")
+
+
+def publish_scheduled(db: Session, now: datetime | None = None) -> int:
+    """Worker job: publish assessments whose publish_at has passed (rows locked, so two workers can't both)."""
+    now = now or utcnow()
+    due = db.scalars(
+        select(Assessment).where(Assessment.state == "scheduled", Assessment.publish_at <= now)
+        .with_for_update(skip_locked=True, of=Assessment)
+    ).all()
+    for a in due:
+        _publish_now(db, a, now)
+    return len(due)
+
+
+def cancel_assessment(db: Session, p: Principal, assessment_id: uuid.UUID, reason: str) -> dict[str, Any]:
+    a = h.assessment_or_404(db, p, assessment_id)
+    require_section(db, p, "assessment.update", a.section_id)
+    if a.state != "canceled":
+        a.state, a.canceled_at = "canceled", utcnow()
+        a.version += 1
+        h.audit(db, p, "academic.assessment_canceled", "academic", f"'{a.title}' canceled", target_type="assessment",
+                target_id=a.id, meta={"reason": reason})
+    return assessment_detail(db, a)
+
+
+def _assessment_card(a: Assessment, section: Section, submissions: int, students: int, now: datetime) -> dict[str, Any]:
+    if a.state == "published":
+        status = "closed" if a.due_at < now else "published"
+    else:
+        status = "scheduled" if a.state == "scheduled" else "draft"
+    return {
+        "id": str(a.id), "courseId": str(section.id), "courseCode": section.course.code, "title": a.title,
+        "type": UI_KIND.get(a.kind, a.kind), "dueAt": iso(a.due_at), "estimatedHours": float(a.estimated_effort_hours),
+        "maxMarks": float(a.max_marks), "weightage": float(a.weight), "submissionsCount": submissions,
+        "totalStudents": students, "status": status, "latePolicy": h.late_policy_label(a),
+    }
+
+
+def staff_assessments(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Teaching staff's assessment table (drafts and scheduled included)."""
+    sections = list(db.scalars(section_ids_stmt(p, "assessment.read")))
+    if not sections:
+        return []
+    rows = db.execute(
+        select(Assessment, Section).join(Section, Section.id == Assessment.section_id)
+        .where(Assessment.section_id.in_(sections), Assessment.canceled_at.is_(None))
+        .options(selectinload(Section.course)).order_by(Assessment.due_at)
+    ).all()
+    ids = [a.id for a, _ in rows]
+    submissions = dict(db.execute(select(Submission.assessment_id, func.count()).where(Submission.assessment_id.in_(ids))
+                                  .group_by(Submission.assessment_id)).tuples().all()) if ids else {}
+    students = dict(db.execute(select(Enrollment.section_id, func.count()).where(
+        Enrollment.section_id.in_(sections), Enrollment.status == "active").group_by(Enrollment.section_id)).tuples().all())
+    now = utcnow()
+    return [_assessment_card(a, s, submissions.get(a.id, 0), students.get(s.id, 0), now) for a, s in rows]
+
+
+def create_assessment_from_ui(db: Session, p: Principal, body: dict[str, Any]) -> dict[str, Any]:
+    """The create-assessment dialog: create, attach the named late policy, publish (warnings acknowledged)."""
+    if body["late_policy"] not in h.UI_LATE_POLICIES:
+        raise ValidationFailed("Choose one of the listed late policies.", code="UNKNOWN_LATE_POLICY")
+    fields = {
+        "section_id": body["course_id"], "kind": UI_KIND_IN.get(body["type"], body["type"]), "title": body["title"],
+        "description": body["description"], "due_at": body["due_at"], "weight": body["weightage"],
+        "max_marks": body["max_marks"], "estimated_effort_hours": body["estimated_hours"],
+    }
+    a = create_assessment(db, p, fields, h.UI_LATE_POLICIES[body["late_policy"]])
+    warnings: list[dict[str, Any]] = []
+    if body["publish"]:
+        a, warnings = publish_assessment(db, p, a.id, None, confirm=True)
+    section = db.get(Section, a.section_id)
+    assert section is not None
+    students = len(h.section_students(db, section.id))
+    return {**_assessment_card(a, section, 0, students, utcnow()), "warnings": warnings}
+
+
+def _visible_assessment_rows(db: Session, p: Principal) -> list[tuple[Assessment, Section]]:
+    """Students see published work in their sections; staff also see drafts and scheduled items."""
+    readable = list(db.scalars(readable_section_ids_stmt(p, "assessment.read")))
+    if not readable:
+        return []
+    staff = set(db.scalars(section_ids_stmt(p, "assessment.read")))
+    rows = db.execute(
+        select(Assessment, Section).join(Section, Section.id == Assessment.section_id)
+        .where(Assessment.section_id.in_(readable), Assessment.canceled_at.is_(None))
+        .options(selectinload(Section.course)).order_by(Assessment.due_at)
+    ).all()
+    return [(a, s) for a, s in rows if a.state == "published" or s.id in staff]
+
+
+def _assignment_cards(db: Session, p: Principal, rows: list[tuple[Assessment, Section]]) -> list[dict[str, Any]]:
+    """The web UI's `Assignment` shape for the caller: their effective due date, submission, grade, extension."""
+    if not rows:
+        return []
+    ids = [a.id for a, _ in rows]
+    overrides = {aid: due for (_, aid), due in overrides_for(db, [p.id], ids).items()}
+    subs = {aid: s for (_, aid), s in submissions_for(db, [p.id], ids).items()}
+    extended = dict(db.execute(select(ExtensionRequest.assessment_id, ExtensionRequest.approved_due_at).where(
+        ExtensionRequest.student_id == p.id, ExtensionRequest.assessment_id.in_(ids),
+        ExtensionRequest.status == "approved")).tuples().all())
+    now, out = utcnow(), []
+    for a, section in rows:
+        course, sub = section.course, subs.get(a.id)
+        due = max(a.due_at, overrides[a.id]) if a.id in overrides else a.due_at
+        lines = [ln.strip(" -•*\t") for ln in (a.description or "").splitlines() if ln.strip()]
+        status = ("graded" if sub.grade is not None else "submitted") if sub else ("overdue" if due < now else "pending")
+        card: dict[str, Any] = {
+            "id": str(a.id), "courseId": str(section.id), "courseCode": course.code, "courseName": course.title,
+            "courseColor": course.color, "title": a.title, "type": UI_KIND.get(a.kind, a.kind), "kind": a.kind,
+            "state": a.state, "description": lines[0] if lines else "", "instructions": lines[1:], "attachments": [],
+            "maxMarks": float(a.max_marks), "weightage": float(a.weight), "estimatedHours": float(a.estimated_effort_hours),
+            "publishedAt": iso(a.published_at or a.release_at or a.created_at), "dueAt": iso(due), "status": status,
+            "priority": priority_of(float(a.weight), due, sub is not None, now),
+            "difficulty": difficulty_of(a.difficulty, float(a.estimated_effort_hours)),
+            "latePolicy": h.late_policy_label(a), "submissionType": a.submission_type,
+        }
+        if a.id in extended:
+            card["extendedDeadline"] = iso(extended[a.id])
+        if sub is not None:
+            late_hours = (sub.submitted_at - sub.effective_due_at).total_seconds() / 3600
+            card.update(submissionId=str(sub.id), submittedAt=iso(sub.submitted_at),
+                        lateByHours=max(0, round(late_hours, 1)) if sub.is_late else 0,
+                        penaltyApplied=0 if sub.waived else float(sub.penalty_percent))
+            if sub.grade is not None:
+                card.update(grade=float(sub.grade.raw_score), adjustedMarks=float(sub.grade.adjusted_score),
+                            feedback=sub.grade.feedback)
+        out.append(card)
+    return out
+
+
+def my_assignments(db: Session, p: Principal) -> list[dict[str, Any]]:
+    return _assignment_cards(db, p, _visible_assessment_rows(db, p))
+
+
+def my_assignment(db: Session, p: Principal, assessment_id: uuid.UUID) -> dict[str, Any]:
+    a = h.assessment_or_404(db, p, assessment_id)
+    section = db.get(Section, a.section_id)
+    assert section is not None
+    return _assignment_cards(db, p, [(a, section)])[0]
+
+
+# ============================================================
+# FEATURE 06: UNIFIED DEADLINE CALENDAR
+# ============================================================
+
+
+def calendar_events(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Every dated item the caller should see: deadlines (at their effective date), exam sittings, own study
+    blocks, and - for guardians - a linked student's deadlines when the student shares them."""
+    now = utcnow()
+    events = [
+        {"id": f"a-{x['id']}", "title": x["title"], "type": x["type"] if x["type"] != "study_session" else "assignment",
+         "courseId": x["courseId"], "courseCode": x["courseCode"], "courseColor": x["courseColor"], "start": x["dueAt"],
+         "allDay": False, "status": event_status(datetime.fromisoformat(x["dueAt"]), x["status"] in ("submitted", "graded"), now),
+         "description": x["description"]}
+        for x in my_assignments(db, p) if x["state"] == "published"
+    ]
+    events += _exam_events(db, p, now) + _study_block_events(db, p, now) + _guardian_events(db, p, now)
+    return sorted(events, key=lambda e: e["start"] or "")
+
+
+def _exam_events(db: Session, p: Principal, now: datetime) -> list[dict[str, Any]]:
+    stmt = (
+        select(ExamSession, Assessment, Section).join(Assessment, Assessment.id == ExamSession.assessment_id)
+        .join(Section, Section.id == Assessment.section_id).where(Assessment.institution_id == p.institution_id)
+        .options(selectinload(Section.course))
+    )
+    if not p.has("exam.read"):
+        stmt = stmt.where(Assessment.section_id.in_(readable_section_ids_stmt(p, "assessment.read")))
+    return [
+        {"id": f"x-{es.id}", "title": f"{sec.course.code} {a.title}", "type": "exam", "courseId": str(sec.id),
+         "courseCode": sec.course.code, "courseColor": sec.course.color, "start": iso(es.starts_at),
+         "end": iso(es.starts_at + timedelta(minutes=es.duration_minutes)), "allDay": False,
+         "status": "upcoming" if es.starts_at > now else "submitted", "location": es.room}
+        for es, a, sec in db.execute(stmt)
+    ]
+
+
+def _study_block_events(db: Session, p: Principal, now: datetime) -> list[dict[str, Any]]:
+    if not p.has("studyplan.manage"):
+        return []
+    rows = db.execute(
+        select(StudyBlock, Assessment, Section).outerjoin(Assessment, Assessment.id == StudyBlock.assessment_id)
+        .outerjoin(Section, Section.id == Assessment.section_id)
+        .where(StudyBlock.student_id == p.id, StudyBlock.end_at >= now - timedelta(days=14))
+        .options(selectinload(Section.course))
+    )
+    return [
+        {"id": f"s-{b.id}", "title": f"Study: {a.title}" if a else "Study block", "type": "study_session",
+         "courseId": str(sec.id) if sec else "", "courseCode": sec.course.code if sec else "",
+         "courseColor": sec.course.color if sec else "#64748b", "start": iso(b.start_at), "end": iso(b.end_at),
+         "allDay": False, "status": "upcoming"}
+        for b, a, sec in rows
+    ]
+
+
+def _guardian_events(db: Session, p: Principal, now: datetime) -> list[dict[str, Any]]:
+    if not p.has("guardian.read_linked"):
+        return []
+    student_ids = list(db.scalars(select(GuardianLink.student_id).where(
+        GuardianLink.guardian_id == p.id, GuardianLink.status == "active")))
+    out = []
+    for student in load_users(db, student_ids).values():
+        fields = guardian_fields(db, p, student.id)
+        if not fields or "deadlines" not in fields:
+            continue
+        items = student_work_items(db, [student], now - timedelta(days=30), now + timedelta(days=120))[student.id]
+        colors = dict(db.execute(select(Course.code, Course.color).where(
+            Course.code.in_({i.course_code for i in items}), Course.institution_id == student.institution_id)).tuples().all())
+        for it in items:
+            if it.source != "assessment":
+                continue
+            # Submission status is a separate guardian field; without it the event stays neutral.
+            status = event_status(it.due_at, it.submitted, now) if "submission_status" in fields else (
+                "upcoming" if it.due_at > now else "submitted")
+            out.append({
+                "id": f"g-{student.id.hex[:8]}-{it.id}", "title": f"{student.full_name.split(' ')[0]}: {it.title}",
+                "type": UI_KIND.get(it.kind, it.kind), "courseId": str(it.course_id), "courseCode": it.course_code,
+                "courseColor": colors.get(it.course_code, "#64748b"), "start": iso(it.due_at), "allDay": False,
+                "status": status, "description": f"Deadline for {student.full_name}",
+            })
+    return out
+
+
+def calendar_ics(db: Session, p: Principal) -> str:
+    """The caller's upcoming deadlines and exam sittings as an iCalendar file."""
+    now = utcnow()
+    events = []
+    for e in calendar_events(db, p):
+        start = datetime.fromisoformat(e["start"])
+        if start < now - timedelta(days=7) or e["type"] == "study_session":
+            continue
+        end = datetime.fromisoformat(e["end"]) if e.get("end") else start + timedelta(minutes=30)
+        events.append({"uid": f"{e['id']}@workloadhub", "title": f"{e['courseCode']} {e['title']}".strip(),
+                       "description": e.get("description") or "", "start": start, "end": end})
+    return build_ics(events)
+
+
+# ============================================================
+# FEATURE 07: DEADLINE EXTENSION WORKFLOW
+# ============================================================
+
+
+def _extension_event(req: ExtensionRequest, actor: Principal | None, role: str, action: str, comment: str = "",
+                     due: datetime | None = None) -> None:
+    req.events.append(ExtensionEvent(actor_id=actor.id if actor else None, actor_role=role, action=action,
+                                     comment=comment, due_at=due, at=utcnow()))
+
+
+def extension_cards(db: Session, rows: list[ExtensionRequest]) -> list[dict[str, Any]]:
+    """The web UI's `ExtensionRequest` shape, batched (events are loaded with each request)."""
+    if not rows:
+        return []
+    assessments = {a.id: a for a in db.scalars(select(Assessment).where(Assessment.id.in_({r.assessment_id for r in rows})))}
+    sections = {s.id: s for s in db.scalars(select(Section).where(Section.id.in_({a.section_id for a in assessments.values()}))
+                                            .options(selectinload(Section.course)))}
+    actor_ids = {e.actor_id for r in rows for e in r.events} | {r.student_id for r in rows}
+    names = user_names(db, actor_ids)
+    file_ids = [uuid.UUID(f) for r in rows for f in (r.file_ids or [])]
+    files = {f.id: f for f in db.scalars(select(StoredFile).where(StoredFile.id.in_(file_ids)))} if file_ids else {}
+    out = []
+    for r in rows:
+        a = assessments.get(r.assessment_id)
+        section = sections.get(a.section_id) if a else None
+        doc = next((files[uuid.UUID(f)] for f in (r.file_ids or []) if uuid.UUID(f) in files), None)
+        decision = next((e for e in reversed(r.events) if e.action in ("approved", "rejected", "countered")), None)
+        out.append({
+            "id": str(r.id), "assignmentId": str(r.assessment_id), "assignmentTitle": a.title if a else "",
+            "courseId": str(section.id) if section else "", "courseCode": section.course.code if section else "",
+            "studentId": str(r.student_id), "studentName": names.get(r.student_id, ""),
+            "originalDeadline": iso(r.original_due_at), "requestedDeadline": iso(r.requested_due_at),
+            "approvedDeadline": iso(r.approved_due_at or r.counter_due_at), "reason": r.reason,
+            "supportingDocument": {"name": doc.original_name, "size": file_size(doc.size_bytes)} if doc else None,
+            "status": UI_EXTENSION_STATUS.get(r.status, r.status), "stage": r.status, "submittedAt": iso(r.created_at),
+            "reviewedBy": names.get(decision.actor_id) if decision and decision.actor_id else None,
+            "reviewedAt": iso(r.decided_at),
+            "comments": [{"author": names.get(e.actor_id, "System") if e.actor_id else "System", "role": e.actor_role,
+                          "text": e.comment, "at": iso(e.at)} for e in r.events if e.comment],
+            "penaltyWaived": r.status == "approved",
+            "history": [{"event": e.action.replace("_", " "), "at": iso(e.at),
+                         "actor": names.get(e.actor_id, "System") if e.actor_id else "System"} for e in r.events],
+        })
+    return out
+
+
+def list_extensions(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Own requests (students) plus requests in sections the caller reviews (staff)."""
+    staff = list(db.scalars(section_ids_stmt(p, "extension.read")))
+    if not staff and not p.has_self("extension.request"):
+        raise PermissionDenied()
+    condition = ExtensionRequest.student_id == p.id
+    if staff:
+        condition = or_(condition, Assessment.section_id.in_(staff))
+    rows = list(db.scalars(
+        select(ExtensionRequest).join(Assessment, Assessment.id == ExtensionRequest.assessment_id)
+        .where(condition, Assessment.institution_id == p.institution_id)
+        .order_by(ExtensionRequest.created_at.desc()).limit(500)
+    ))
+    return extension_cards(db, rows)
+
+
+def request_extension(db: Session, p: Principal, assessment_id: uuid.UUID, reason: str, requested_due: datetime,
+                      file_ids: list[uuid.UUID]) -> dict[str, Any]:
+    """A student asks for a later date. Long requests also need the course coordinator."""
+    a = h.assessment_or_404(db, p, assessment_id)
+    if not (p.has_self("extension.request") and is_enrolled(db, p.id, a.section_id)):
+        raise PermissionDenied()
+    if a.state != "published" or a.canceled_at is not None:
+        raise Conflict("You can only request extensions for published assessments.")
+    open_count = db.scalar(select(func.count()).select_from(ExtensionRequest).where(
+        ExtensionRequest.student_id == p.id, ExtensionRequest.status.in_(OPEN_EXTENSION_STATES))) or 0
+    if open_count >= MAX_OPEN_EXTENSIONS_PER_USER:
+        raise Conflict("You have too many open extension requests. Wait for decisions first.", code="TOO_MANY_OPEN")
+    if db.scalar(select(ExtensionRequest.id).where(ExtensionRequest.assessment_id == a.id,
+                 ExtensionRequest.student_id == p.id, ExtensionRequest.status.in_(OPEN_EXTENSION_STATES))):
+        raise Conflict("You already have an open extension request for this assessment.", code="EXTENSION_ALREADY_OPEN")
+    for file_id in file_ids:
+        stored = db.get(StoredFile, file_id)
+        if stored is None or stored.owner_id != p.id:
+            raise ValidationFailed("Upload the document again, then send the request.", code="FILE_NOT_FOUND")
+    current = effective_due(db, a, p.id)
+    if requested_due <= current:
+        raise ValidationFailed("Choose a date after the current due date.", code="DATE_NOT_LATER")
+    if requested_due - a.due_at > timedelta(days=60):
+        raise ValidationFailed("Extensions can be at most 60 days.", code="DATE_TOO_FAR")
+    threshold = int(get_setting(db, p.institution_id, "extensions.coordinator_threshold_days"))
+    req = ExtensionRequest(
+        assessment_id=a.id, student_id=p.id, reason=reason.strip(), original_due_at=current,
+        requested_due_at=requested_due, status="requested",
+        requires_coordinator=(requested_due - a.due_at) > timedelta(days=threshold),
+        notify_advisor=bool(get_setting(db, p.institution_id, "extensions.notify_advisor")),
+        file_ids=[str(f) for f in file_ids],
+    )
+    db.add(req)
+    _extension_event(req, p, "student", "requested", "", requested_due)
+    db.flush()
+    course = h.assessment_course(db, a)
+    recipients = h.section_instructors(db, a.section_id)
+    if req.notify_advisor:
+        recipients += list(db.scalars(select(User).join(AdvisorAssignment, AdvisorAssignment.advisor_id == User.id)
+                                      .where(AdvisorAssignment.student_id == p.id, AdvisorAssignment.active.is_(True))))
+    for r in recipients:
+        h.notify(db, r, "extension_requested",
+                 {"student": p.user.full_name, "title": a.title, "course": course.code,
+                  "when": format_when(requested_due, r.timezone)},
+                 data={"extension_id": str(req.id)}, idempotency_key=f"extreq:{req.id}:{r.id}")
+    h.audit(db, p, "academic.extension_requested", "academic", "Extension requested", target_type="extension", target_id=req.id)
+    return extension_cards(db, [req])[0]
+
+
+def _finalize_extension(db: Session, actor: Principal, req: ExtensionRequest, due: datetime) -> None:
+    """Approval writes the student's due-date override, which also moves the late-penalty calculation."""
+    req.status, req.approved_due_at, req.decided_at = "approved", due, utcnow()
+    override = db.scalar(select(DueDateOverride).where(
+        DueDateOverride.assessment_id == req.assessment_id, DueDateOverride.student_id == req.student_id))
+    if override is None:
+        override = DueDateOverride(assessment_id=req.assessment_id, student_id=req.student_id)
+        db.add(override)
+    override.due_at, override.source, override.extension_id, override.created_by = due, "extension", req.id, actor.id
+
+
+def _locked_extension(db: Session, request_id: uuid.UUID) -> ExtensionRequest:
+    """Row lock: two reviewers deciding at once are serialised and the second sees the first decision."""
+    req = db.scalar(select(ExtensionRequest).where(ExtensionRequest.id == request_id).with_for_update(of=ExtensionRequest))
+    if req is None:
+        raise NotFound()
+    db.refresh(req)
+    return req
+
+
+def review_extension(db: Session, p: Principal, request_id: uuid.UUID, decision: str, comment: str,
+                     counter_due: datetime | None) -> dict[str, Any]:
+    """Instructor (then, for long requests, coordinator) approves, rejects or offers another date."""
+    req = _locked_extension(db, request_id)
+    a = db.get(Assessment, req.assessment_id)
+    assert a is not None
+    ctx = section_ctx(db, a.section_id)
+    if ctx.institution_id != p.institution_id:
+        raise NotFound()
+    if req.status == "requested":
+        if not can_on_section(p, "extension.approve", ctx):
+            raise PermissionDenied()
+        role = "instructor"
+    elif req.status == "pending_coordinator":
+        if not can_on_section(p, "extension.coordinate", ctx):
+            raise PermissionDenied("This request needs a course coordinator's decision.")
+        role = "coordinator"
+    else:
+        raise Conflict(f"This request is already {EXTENSION_STATUS_LABEL[req.status].lower()}.", code="INVALID_STATE")
+    if len(comment.strip()) < 5:
+        raise ValidationFailed("Add a comment of at least 5 characters.", code="COMMENT_REQUIRED")
+    if decision == "counter_offered":
+        if counter_due is None or counter_due <= req.original_due_at:
+            raise ValidationFailed("The offered date must be after the current due date.")
+        req.status, req.counter_due_at = "countered", counter_due
+        _extension_event(req, p, role, "countered", comment, counter_due)
+    elif decision == "rejected":
+        req.status, req.decided_at = "rejected", utcnow()
+        _extension_event(req, p, role, "rejected", comment)
+    elif role == "instructor" and req.requires_coordinator:
+        req.status = "pending_coordinator"
+        _extension_event(req, p, role, "approved_pending_coordinator", comment, req.requested_due_at)
+    else:
+        _finalize_extension(db, p, req, req.requested_due_at)
+        _extension_event(req, p, role, "approved", comment, req.requested_due_at)
+    if req.status in ("approved", "rejected", "countered"):
+        student = db.get(User, req.student_id)
+        label = {"approved": "approved", "rejected": "not approved", "countered": "answered with a new date"}[req.status]
+        if student is not None:
+            h.notify(db, student, "extension_decision", {"title": a.title, "decision_label": label, "comment": comment},
+                     data={"extension_id": str(req.id)}, idempotency_key=f"extdec:{req.id}:{len(req.events)}")
+    h.audit(db, p, f"academic.extension_{req.status}", "academic", f"Extension {req.status} by {role}",
+            target_type="extension", target_id=req.id, meta={"comment": comment[:300]})
+    db.flush()
+    return extension_cards(db, [req])[0]
+
+
+def withdraw_extension(db: Session, p: Principal, request_id: uuid.UUID) -> dict[str, Any]:
+    req = _locked_extension(db, request_id)
+    if req.student_id != p.id:
+        raise PermissionDenied()
+    if req.status not in OPEN_EXTENSION_STATES:
+        raise Conflict("Only open requests can be withdrawn.", code="INVALID_STATE")
+    req.status, req.decided_at = "withdrawn", utcnow()
+    _extension_event(req, p, "student", "withdrawn")
+    h.audit(db, p, "academic.extension_withdrawn", "academic", "Extension request withdrawn", target_type="extension",
+            target_id=req.id)
+    db.flush()
+    return extension_cards(db, [req])[0]
+
+
+def advise_extension(db: Session, p: Principal, request_id: uuid.UUID, recommendation: str, comment: str) -> dict[str, Any]:
+    """An advisor (assigned student) or the help desk (disputed request) records a review; they never decide.
+    The reviewing instructors and coordinators are notified."""
+    req = db.get(ExtensionRequest, request_id)
+    if req is None or not can_review_extension(db, p, req):
+        raise NotFound()
+    comment = comment.strip()
+    if len(comment) < 5:
+        raise ValidationFailed("Add a comment of at least 5 characters.", code="COMMENT_REQUIRED")
+    role = "advisor" if advisor_level(db, p, req.student_id) is not None else "support"
+    _extension_event(req, p, role, "reviewed", f"[{recommendation}] {comment[:2000]}")
+    h.audit(db, p, "academic.extension_reviewed", "academic", f"Extension request reviewed by {role}",
+            target_type="extension", target_id=req.id, meta={"recommendation": recommendation})
+    a = db.get(Assessment, req.assessment_id)
+    student = db.get(User, req.student_id)
+    if a is not None:
+        reviewers = h.section_instructors(db, a.section_id)
+        if req.requires_coordinator or req.status == "pending_coordinator":
+            reviewers += h.section_coordinators(db, a.section_id)
+        label = {"support": "supports the request", "oppose": "does not support the request", "info": "added context"}
+        ctx = {"title": a.title, "course": h.assessment_course(db, a).code,
+               "student": student.full_name if student else "A student", "reviewer": p.user.full_name,
+               "role": "Academic advisor" if role == "advisor" else "Help desk", "recommendation": label[recommendation]}
+        for r in {u.id: u for u in reviewers}.values():
+            h.notify(db, r, "extension_reviewed", ctx, data={"extension_id": str(req.id)},
+                     idempotency_key=f"ext-review:{req.id}:{p.id}:{len(req.events)}")
+    db.flush()
+    return extension_cards(db, [req])[0]
+
+
+def advisee_extensions(db: Session, p: Principal) -> list[dict[str, Any]]:
+    p.require("student.read_assigned")
+    ids = list(db.scalars(select(AdvisorAssignment.student_id).where(
+        AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))))
+    if not ids:
+        return []
+    rows = list(db.scalars(select(ExtensionRequest).where(
+        ExtensionRequest.student_id.in_(ids), ExtensionRequest.status.in_(OPEN_EXTENSION_STATES))
+        .order_by(ExtensionRequest.created_at.desc())))
+    return extension_cards(db, rows)
+
+
+def support_disputes(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Disputed extension decisions for the help desk. Viewing is audited."""
+    p.require("extension.review")
+    p.require("support.read")
+    rows = list(db.scalars(
+        select(ExtensionRequest).join(User, User.id == ExtensionRequest.student_id)
+        .where(User.institution_id == p.institution_id, ExtensionRequest.disputed.is_(True))
+        .order_by(ExtensionRequest.created_at.desc()).limit(100)
+    ))
+    h.audit(db, p, "read.extension_disputes", "read", "Help desk viewed disputed extensions", meta={"count": len(rows)})
+    return extension_cards(db, rows)
+
+
+# ============================================================
+# FEATURE 08: LATE SUBMISSION POLICIES
+# ============================================================
+
+
+def upload_file(db: Session, p: Principal, purpose: str, filename: str, data: bytes) -> StoredFile:
+    return h.save_upload(db, p.id, purpose, filename, data)
+
+
+def download_file(db: Session, p: Principal, file_id: uuid.UUID) -> tuple[StoredFile, bytes]:
+    stored = db.get(StoredFile, file_id)
+    if stored is None or not can_download(db, p, stored):
+        raise NotFound()
+    return stored, h.read_upload(stored)
+
+
+def submit_assignment(db: Session, p: Principal, assessment_id: uuid.UUID, note: str, file_id: uuid.UUID | None) -> dict[str, Any]:
+    """Submit (or resubmit before the due date). The late policy decides acceptance and penalty."""
+    a = h.assessment_or_404(db, p, assessment_id)
+    if not (p.has_self("submission.create") and is_enrolled(db, p.id, a.section_id)):
+        raise PermissionDenied()
+    if file_id is not None:
+        stored = db.get(StoredFile, file_id)
+        if stored is None or stored.owner_id != p.id:
+            raise ValidationFailed("Upload the file again, then submit.", code="FILE_NOT_FOUND")
+    if a.state != "published" or a.canceled_at is not None:
+        raise Conflict("This assessment isn't open for submissions.", code="NOT_OPEN")
+    now = utcnow()
+    if a.release_at and now < a.release_at:
+        raise Conflict("This assessment hasn't been released yet.", code="NOT_RELEASED")
+    if a.submission_type == "none":
+        raise Conflict("This assessment doesn't take submissions here.", code="NO_SUBMISSION")
+    due = effective_due(db, a, p.id)
+    result = h.evaluate_late(h.policy_for(db, a), due, now)
+    if not result.accepted:
+        raise AppError(f"{result.reason} If you have a reason, request an extension.", code="LATE_NOT_ACCEPTED", status_code=409)
+    sub = db.scalar(select(Submission).where(Submission.assessment_id == a.id, Submission.student_id == p.id)
+                    .with_for_update(of=Submission))
+    if sub is not None:
+        if sub.grade is not None or now > due:
+            raise Conflict("You've already submitted, and resubmission is closed.", code="RESUBMISSION_CLOSED")
+    else:
+        sub = Submission(assessment_id=a.id, student_id=p.id)
+        db.add(sub)
+    sub.submitted_at, sub.body, sub.file_id, sub.effective_due_at = now, note, file_id, due
+    sub.is_late, sub.late_days, sub.penalty_percent = result.is_late, result.late_days, result.penalty_percent
+    db.flush()
+    h.audit(db, p, "academic.submitted", "academic", "Late submission" if result.is_late else "Submission received",
+            target_type="assessment", target_id=a.id,
+            meta={"late_days": result.late_days, "penalty_percent": result.penalty_percent})
+    return _submission_cards(db, [sub])[0]
+
+
+def _submission_cards(db: Session, subs: list[Submission]) -> list[dict[str, Any]]:
+    names = user_names(db, {s.student_id for s in subs})
+    file_ids = [s.file_id for s in subs if s.file_id]
+    files = {f.id: f for f in db.scalars(select(StoredFile).where(StoredFile.id.in_(file_ids)))} if file_ids else {}
+    out = []
+    for s in subs:
+        f = files.get(s.file_id) if s.file_id else None
+        out.append({
+            "id": str(s.id), "assignmentId": str(s.assessment_id), "studentId": str(s.student_id),
+            "studentName": names.get(s.student_id, ""), "submittedAt": iso(s.submitted_at),
+            "fileName": f.original_name if f else "Text submission", "fileSize": file_size(f.size_bytes) if f else "",
+            "fileId": str(f.id) if f else None, "note": s.body or None,
+            "status": "graded" if s.grade is not None else "late" if s.is_late else "submitted",
+            "grade": float(s.grade.adjusted_score) if s.grade is not None else None,
+            "feedback": s.grade.feedback if s.grade is not None else None, "onTime": not s.is_late,
+        })
+    return out
+
+
+def list_submissions(db: Session, p: Principal) -> list[dict[str, Any]]:
+    staff = list(db.scalars(section_ids_stmt(p, "submission.read")))
+    condition = Submission.student_id == p.id
+    if staff:
+        condition = or_(condition, Assessment.section_id.in_(staff))
+    subs = list(db.scalars(
+        select(Submission).join(Assessment, Assessment.id == Submission.assessment_id)
+        .where(condition, Assessment.institution_id == p.institution_id)
+        .order_by(Submission.submitted_at.desc()).limit(1000)
+    ))
+    return _submission_cards(db, subs)
+
+
+def _queue_cards(db: Session, rows: list[tuple[Submission, Assessment, str]], gradable: set[uuid.UUID]) -> list[dict[str, Any]]:
+    names = user_names(db, {s.student_id for s, _, _ in rows})
+    file_ids = [s.file_id for s, _, _ in rows if s.file_id]
+    files = {f.id: f for f in db.scalars(select(StoredFile).where(StoredFile.id.in_(file_ids)))} if file_ids else {}
+    out = []
+    for s, a, code in rows:
+        f, g = files.get(s.file_id) if s.file_id else None, s.grade
+        late_hours = (s.submitted_at - s.effective_due_at).total_seconds() / 3600
+        out.append({
+            "submissionId": str(s.id), "assignmentId": str(a.id), "assignmentTitle": a.title, "courseCode": code,
+            "studentId": str(s.student_id), "studentName": names.get(s.student_id, ""), "submittedAt": iso(s.submitted_at),
+            "dueAt": iso(s.effective_due_at), "late": s.is_late, "lateByHours": max(0, round(late_hours, 1)) if s.is_late else 0,
+            "penalty": 0 if s.waived else float(s.penalty_percent), "waived": bool(s.waived),
+            "waiverReason": s.waiver_reason if s.waived else None, "maxMarks": float(a.max_marks),
+            "fileName": f.original_name if f else "Text submission", "fileId": str(f.id) if f else None,
+            "note": s.body or None, "status": "graded" if g is not None else "ungraded",
+            "marks": float(g.raw_score) if g else None, "adjustedMarks": float(g.adjusted_score) if g else None,
+            "feedback": g.feedback if g else None, "gradedAt": iso(g.graded_at) if g else None,
+            "canGrade": a.section_id in gradable,
+        })
+    return out
+
+
+def grading_queue(db: Session, p: Principal) -> list[dict[str, Any]]:
+    sections = list(db.scalars(section_ids_stmt(p, "submission.read")))
+    if not sections:
+        return []
+    gradable = set(db.scalars(section_ids_stmt(p, "submission.grade")))
+    rows = db.execute(
+        join_section_course(select(Submission, Assessment, Course.code).join(Assessment, Assessment.id == Submission.assessment_id))
+        .where(Assessment.section_id.in_(sections)).order_by(Submission.submitted_at).limit(1000)
+    ).all()
+    return _queue_cards(db, [tuple(r) for r in rows], gradable)  # type: ignore[misc]
+
+
+def grade_submission(db: Session, p: Principal, submission_id: uuid.UUID, raw: float, feedback: str) -> dict[str, Any]:
+    """Record or update a grade; the late penalty applies unless waived. The first grade notifies the student
+    (and guardians who may see grades)."""
+    sub = db.scalar(select(Submission).where(Submission.id == submission_id).with_for_update(of=Submission))
+    if sub is None:
+        raise NotFound()
+    a = db.get(Assessment, sub.assessment_id)
+    assert a is not None
+    require_section(db, p, "submission.grade", a.section_id)
+    if raw > a.max_marks:
+        raise ValidationFailed(f"The score can't be more than {a.max_marks:g}.")
+    now, first = utcnow(), sub.grade is None
+    adjusted = h.adjusted_score(raw, sub.penalty_percent, sub.waived)
+    if sub.grade is None:
+        sub.grade = Grade(submission_id=sub.id, raw_score=raw, adjusted_score=adjusted, feedback=feedback, graded_at=now)
+    else:
+        sub.grade.raw_score, sub.grade.adjusted_score, sub.grade.version = raw, adjusted, sub.grade.version + 1
+        sub.grade.feedback = feedback or sub.grade.feedback
+        sub.grade.graded_at = now
+    sub.grade.graded_by = p.id
+    course = h.assessment_course(db, a)
+    if first:
+        student = db.get(User, sub.student_id)
+        assert student is not None
+        ctx = {"title": a.title, "course": course.code}
+        h.notify(db, student, "grade_posted", ctx, data={"assessment_id": str(a.id)}, idempotency_key=f"grade:{sub.id}")
+        h.notify_guardians(db, student, "grade_posted", ctx, "grades", key=f"grade:{sub.id}")
+    h.audit(db, p, "academic.graded", "academic", "Grade recorded" if first else "Grade updated", target_type="submission",
+            target_id=sub.id, meta={"raw": raw, "adjusted": adjusted})
+    db.flush()
+    return _queue_cards(db, [(sub, a, course.code)], {a.section_id})[0]
+
+
+def waive_penalty(db: Session, p: Principal, submission_id: uuid.UUID, reason: str) -> dict[str, Any]:
+    sub = db.get(Submission, submission_id)
+    if sub is None:
+        raise NotFound()
+    a = db.get(Assessment, sub.assessment_id)
+    assert a is not None
+    require_section(db, p, "penalty.waive", a.section_id)
+    if not sub.is_late:
+        raise Conflict("This submission has no late penalty to waive.")
+    sub.waived, sub.waiver_reason, sub.waived_by = True, reason.strip(), p.id
+    if sub.grade is not None:
+        sub.grade.adjusted_score = sub.grade.raw_score
+    h.audit(db, p, "academic.penalty_waived", "academic", "Late penalty waived", target_type="submission",
+            target_id=sub.id, meta={"reason": reason, "penalty_percent": sub.penalty_percent})
+    return {"id": str(sub.id), "waived": True}
+
+
+def set_late_policy(db: Session, p: Principal, assessment_id: uuid.UUID, values: dict[str, Any]) -> dict[str, Any]:
+    """Assessment editors and course coordinators configure the policy; before/after are audited."""
+    a = h.assessment_or_404(db, p, assessment_id)
+    if not can_manage_late_policy(db, p, a):
+        raise PermissionDenied()
+    ensure_writable(db, db.get(Section, a.section_id))  # type: ignore[arg-type]
+    before = h.late_policy_dict(a)
+    h.apply_late_policy(a, values)
+    a.version += 1
+    h.audit(db, p, "academic.late_policy_changed", "academic", "Late policy changed", target_type="assessment",
+            target_id=a.id, meta={"before": before, "after": values})
+    db.flush()
+    return assessment_detail(db, a)
+
+
+def late_submissions(db: Session, p: Principal, assessment_id: uuid.UUID) -> list[dict[str, Any]]:
+    a = h.assessment_or_404(db, p, assessment_id)
+    require_section(db, p, "penalty.waive", a.section_id)
+    rows = db.execute(
+        select(Submission, User.full_name).join(User, User.id == Submission.student_id)
+        .where(Submission.assessment_id == a.id, Submission.is_late.is_(True)).order_by(Submission.submitted_at)
+    )
+    return [{"submissionId": str(s.id), "studentName": name, "submittedAt": iso(s.submitted_at),
+             "penaltyPercent": float(s.penalty_percent or 0), "waived": bool(s.waived), "waiverReason": s.waiver_reason or ""}
+            for s, name in rows]
+
+
+# ============================================================
+# FEATURE 09: PROJECT MILESTONES
+# ============================================================
+
+
+def milestones(db: Session, p: Principal, assessment_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Milestones ordered by date, each with its dependencies and ordering warnings."""
+    a = h.assessment_or_404(db, p, assessment_id)
+    ids = [m.id for m in a.milestones]
+    deps: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+    if ids:
+        for m, d in db.execute(select(MilestoneDependency.milestone_id, MilestoneDependency.depends_on_id)
+                               .where(MilestoneDependency.milestone_id.in_(ids))):
+            deps[m].append(d)
+    by_id = {m.id: m for m in a.milestones}
+    return [
+        {"id": m.id, "title": m.title, "deliverable": m.deliverable, "due_at": m.due_at, "weight": m.weight,
+         "progress": m.progress, "position": m.position, "depends_on": deps[m.id],
+         "warnings": [f"Due before its dependency '{by_id[d].title}'." for d in deps[m.id]
+                      if d in by_id and by_id[d].due_at > m.due_at]}
+        for m in sorted(a.milestones, key=lambda m: (m.due_at, m.position))
+    ]
+
+
+def _depends_cycle(db: Session, milestone_id: uuid.UUID, depends_on: list[uuid.UUID], siblings: list[uuid.UUID]) -> bool:
+    graph: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    for m, d in db.execute(select(MilestoneDependency.milestone_id, MilestoneDependency.depends_on_id)
+                           .where(MilestoneDependency.milestone_id.in_(siblings))):
+        graph[m].add(d)
+    graph[milestone_id] = set(depends_on)
+    seen: set[uuid.UUID] = set()
+    stack = list(depends_on)
+    while stack:
+        node = stack.pop()
+        if node == milestone_id:
+            return True
+        if node not in seen:
+            seen.add(node)
+            stack.extend(graph[node])
+    return False
+
+
+def save_milestone(db: Session, p: Principal, fields: dict[str, Any], *, assessment_id: uuid.UUID | None = None,
+                   milestone_id: uuid.UUID | None = None) -> list[dict[str, Any]]:
+    """Create (assessment_id) or edit (milestone_id) a project milestone; dependencies may not form a loop."""
+    milestone = db.get(Milestone, milestone_id) if milestone_id else None
+    if milestone_id and milestone is None:
+        raise NotFound()
+    a = h.assessment_or_404(db, p, milestone.assessment_id if milestone else assessment_id)  # type: ignore[arg-type]
+    require_section(db, p, "assessment.update", a.section_id)
+    if a.kind != "project":
+        raise ValidationFailed("Milestones are available for projects.")
+    if fields["due_at"] > a.due_at:
+        raise ValidationFailed("A milestone must be due on or before the project's due date.")
+    depends_on = fields.pop("depends_on")
+    siblings = [m.id for m in a.milestones]
+    if not set(depends_on) <= set(siblings) or (milestone and milestone.id in depends_on):
+        raise ValidationFailed("Dependencies must be other milestones of the same project.")
+    if milestone is None:
+        milestone = Milestone(assessment_id=a.id, position=len(a.milestones))
+        db.add(milestone)
+    for key, value in fields.items():
+        setattr(milestone, key, value)
+    db.flush()
+    if _depends_cycle(db, milestone.id, depends_on, siblings):
+        raise ValidationFailed("These dependencies would create a loop.", code="DEPENDENCY_CYCLE")
+    db.execute(delete(MilestoneDependency).where(MilestoneDependency.milestone_id == milestone.id))
+    db.add_all(MilestoneDependency(milestone_id=milestone.id, depends_on_id=d) for d in depends_on)
+    h.audit(db, p, "academic.milestone_saved", "academic", f"Milestone '{milestone.title}' saved",
+            target_type="assessment", target_id=a.id)
+    db.flush()
+    db.refresh(a)
+    return milestones(db, p, a.id)
+
+
+# ============================================================
+# FEATURE 10: TASK EFFORT ESTIMATION
+# ============================================================
+
+
+def _enrolled_assessment(db: Session, p: Principal, assessment_id: uuid.UUID) -> Assessment:
+    a = h.assessment_or_404(db, p, assessment_id)
+    if not (p.has_self("self.read") and is_enrolled(db, p.id, a.section_id)):
+        raise PermissionDenied("Only students enrolled in this course have their own estimate.")
+    return a
+
+
+def my_estimate(db: Session, p: Principal, assessment_id: uuid.UUID) -> dict[str, Any]:
+    """The student's own estimate (with history) beside the instructor's, their reported and timed hours."""
+    a = _enrolled_assessment(db, p, assessment_id)
+    rows = db.scalars(select(StudentEstimate).where(StudentEstimate.student_id == p.id, StudentEstimate.assessment_id == a.id)
+                      .order_by(StudentEstimate.created_at.desc()))
+    history = [{"hours": r.hours, "note": r.note, "at": r.created_at} for r in rows]
+    reported = db.scalar(select(EffortLog.hours).where(EffortLog.student_id == p.id, EffortLog.assessment_id == a.id))
+    timed = db.scalar(select(func.coalesce(func.sum(TimeEntry.accumulated_seconds), 0)).where(
+        TimeEntry.student_id == p.id, TimeEntry.assessment_id == a.id)) or 0
+    return {
+        "assessment_id": a.id, "current": history[0] if history else None, "history": history,
+        "instructor_hours": float(a.estimated_effort_hours or 0), "reported_actual_hours": reported,
+        "timer_hours": round(timed / 3600, 2),
+    }
+
+
+def set_my_estimate(db: Session, p: Principal, assessment_id: uuid.UUID, hours: float, note: str) -> dict[str, Any]:
+    """Every revision is kept; the instructor's estimate and the workload engine are unchanged."""
+    a = _enrolled_assessment(db, p, assessment_id)
+    if a.state != "published" or a.canceled_at is not None:
+        raise Conflict("You can estimate published assessments only.", code="NOT_PUBLISHED")
+    latest = db.scalar(select(StudentEstimate).where(StudentEstimate.student_id == p.id, StudentEstimate.assessment_id == a.id)
+                       .order_by(StudentEstimate.created_at.desc()).limit(1))
+    if latest is None or latest.hours != hours or latest.note != note.strip():
+        db.add(StudentEstimate(assessment_id=a.id, student_id=p.id, hours=hours, note=note.strip()[:300], created_at=utcnow()))
+        db.flush()
+    return my_estimate(db, p, assessment_id)
+
+
+def estimate_summary(db: Session, p: Principal, assessment_id: uuid.UUID) -> dict[str, Any]:
+    """Staff view of students' current estimates: aggregates only, suppressed for small groups."""
+    a = h.assessment_or_404(db, p, assessment_id)
+    require_section(db, p, "assessment.read", a.section_id)
+    latest = (
+        select(StudentEstimate.hours,
+               func.row_number().over(partition_by=StudentEstimate.student_id, order_by=StudentEstimate.created_at.desc()).label("rn"))
+        .where(StudentEstimate.assessment_id == a.id).subquery()
+    )
+    hours = [float(x) for x in db.scalars(select(latest.c.hours).where(latest.c.rn == 1))]
+    min_n = int(get_setting(db, a.institution_id, "analytics.min_cohort_size"))
+    out: dict[str, Any] = {"assessment_id": a.id, "instructor_hours": float(a.estimated_effort_hours or 0),
+                           "students": len(hours), "suppressed": len(hours) < min_n, "min_cohort": min_n}
+    if hours and not out["suppressed"]:
+        out["median_hours"] = round(statistics.median(hours), 1)
+        out["mean_hours"] = round(statistics.fmean(hours), 1)
+    return out
