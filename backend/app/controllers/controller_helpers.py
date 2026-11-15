@@ -10,12 +10,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import re
 import secrets
 import uuid
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, NoReturn
 
 from pydantic import BaseModel, ValidationError
@@ -37,6 +38,7 @@ from app.constants import (
     TEMPLATE_MAX_LEN,
     TEMPLATES,
     TERMINAL_DELIVERY_STATES,
+    WEEKDAYS,
 )
 from app.controllers import providers
 from app.controllers.formatting import (
@@ -47,6 +49,7 @@ from app.controllers.formatting import (
     late_policy_text,
     letter_grade,
     normalize_email,
+    priority_of,
     template_placeholders,
 )
 from app.controllers.permissions import (
@@ -59,6 +62,7 @@ from app.controllers.permissions import (
     ensure_no_escalation,
     readable_section_ids_stmt,
     section_ctx,
+    section_ids_stmt,
 )
 from app.controllers.queries import (
     confirmed_factors,
@@ -105,8 +109,10 @@ from app.models.models import (
     RoleCapability,
     Section,
     StoredFile,
+    StudyBlock,
     Submission,
     TAAssignment,
+    TimeEntry,
     User,
     UserPreferences,
     UserRole,
@@ -1451,3 +1457,187 @@ def suggest_dates(db: Session, a: Assessment, limit: int = 3) -> list[dict[str, 
         c["reason"] = (f"{c['clashing_students']} students with a clash, {c['overloaded_students']} overloaded that "
                        f"week, {abs(c['days_from_original'])} days {direction}")
     return candidates[:limit]
+
+
+# ============================================================
+# FEATURE 11: PERSONAL WORKLOAD DASHBOARD - HELPERS
+# ============================================================
+
+WORKLOAD_STAFF_SAMPLE = 200  # staff views average over at most this many students
+
+
+def workload_students(db: Session, p: Principal) -> list[User]:
+    """A student sees their own workload; staff see students of the sections they read workload for."""
+    if p.has_self("self.read") and "student" in p.role_keys:
+        return [p.user]
+    sections = list(db.scalars(section_ids_stmt(p, "workload.read")))
+    if not sections:
+        raise PermissionDenied()
+    ids = list(db.scalars(
+        select(Enrollment.student_id).where(Enrollment.section_id.in_(sections), Enrollment.status == "active")
+        .distinct().limit(WORKLOAD_STAFF_SAMPLE)
+    ))
+    return list(load_users(db, ids).values())
+
+
+def week_start_of(raw: str | None, today: date) -> date:
+    """Monday of the week holding `raw` (YYYY-MM-DD), or of this week when not given."""
+    if not raw:
+        return week_start(today)
+    try:
+        day = date.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValidationFailed("Choose a week like 2026-11-09.", code="BAD_WEEK") from exc
+    if abs((day - today).days) > 5 * 366:
+        raise ValidationFailed("Choose a week within five years of today.", code="BAD_WEEK")
+    return week_start(day)
+
+
+def month_range(raw: str | None, today: date) -> tuple[date, date]:
+    """First day of a "YYYY-MM" month (this month when not given) and of the month after it."""
+    if not raw:
+        first = today.replace(day=1)
+    else:
+        match = re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])", raw)
+        if match is None or abs(int(match.group(1)) - today.year) > 5:
+            raise ValidationFailed("Choose a month like 2026-11.", code="BAD_MONTH")
+        first = date(int(match.group(1)), int(match.group(2)), 1)
+    return first, (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
+def local_midnight(day: date, tz: Any) -> datetime:
+    return datetime.combine(day, datetime.min.time(), tzinfo=tz)
+
+
+def workload_day_rows(db: Session, p: Principal, students: list[User], days: list[date]) -> list[dict[str, Any]]:
+    """Per day: estimated study hours (mean over `students`), deadlines due, and the daily load level."""
+    tz = zone(p.user.timezone)
+    spread = int(get_setting(db, p.institution_id, "workload.spread_days"))
+    thresholds = get_setting(db, p.institution_id, "workload.daily_thresholds")
+    start, end = local_midnight(days[0], tz), local_midnight(days[-1] + timedelta(days=1), tz)
+    hours: dict[date, float] = defaultdict(float)
+    ratio: dict[date, float] = defaultdict(float)
+    due: dict[date, dict[Any, tuple[str, str]]] = defaultdict(dict)
+    items_by_student = student_work_items(db, students, start - timedelta(days=1), end, include_submitted=False)
+    for s in students:
+        items = items_by_student[s.id]
+        daily = daily_hours(items, spread, tz)
+        available = (s.preferences.daily_available_hours if s.preferences else 0) or 4.0
+        for d in days:
+            hours[d] += daily.get(d, 0.0)
+            ratio[d] += daily.get(d, 0.0) / available
+        for it in items:
+            due_day = it.due_at.astimezone(tz).date()
+            if days[0] <= due_day <= days[-1]:
+                due[due_day][it.id] = (it.title, it.course_code)
+    n = max(1, len(students))
+    return [
+        {"date": d.isoformat(), "day": WEEKDAYS[d.weekday()], "hours": round(hours[d] / n, 1), "assignments": len(due[d]),
+         "courses": sorted({code for _, code in due[d].values()}), "deadlines": [t for t, _ in due[d].values()],
+         "level": level_for(ratio[d] / n, thresholds)}
+        for d in days
+    ]
+
+
+def week_summary(db: Session, student: User, week_of: date, items: list[WorkItem]) -> dict[str, Any]:
+    """One student's week: hours, ratio to available hours, level, and whether major deadlines stack up."""
+    tz = zone(student.timezone)
+    start_day = week_start(week_of)
+    spread = int(get_setting(db, student.institution_id, "workload.spread_days"))
+    daily = daily_hours(items, spread, tz)
+    hours = sum(h for d, h in daily.items() if start_day <= d < start_day + timedelta(days=7))
+    available = (student.preferences.available_hours_per_week if student.preferences else 0) or 20.0
+    start = local_midnight(start_day, tz)
+    majors = [it for it in items if it.major and start <= it.due_at < start + timedelta(days=7)]
+    ratio = hours / available
+    return {"week_start": start_day, "hours": round(hours, 2), "ratio": round(ratio, 4),
+            "level": level_for(ratio, get_setting(db, student.institution_id, "workload.thresholds")),
+            "major_due_count": len(majors), "stacked": len(majors) >= 2}
+
+
+def deadlines_in(db: Session, sections: list[uuid.UUID], start: datetime, end: datetime) -> list[tuple[Assessment, Course]]:
+    return [tuple(r) for r in db.execute(  # type: ignore[misc]
+        join_section_course(select(Assessment, Course)).where(
+            Assessment.section_id.in_(sections), Assessment.state == "published", Assessment.canceled_at.is_(None),
+            Assessment.due_at >= start, Assessment.due_at < end)
+    )]
+
+
+def coordinated_sections(db: Session, p: Principal) -> list[uuid.UUID]:
+    sections = list(db.scalars(section_ids_stmt(p, "workload.read")))
+    if not sections:
+        raise PermissionDenied()
+    return sections
+
+
+# ============================================================
+# FEATURE 14: SMART STUDY PLANNER - HELPERS
+# ============================================================
+
+
+def class_meetings(db: Session, student: User, start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """Weekly section meetings (institution time zone) as busy intervals."""
+    tz = zone(institution_timezone(db, student.institution_id))
+    sections = db.scalars(select(Section).join(Enrollment, Enrollment.section_id == Section.id)
+                          .where(Enrollment.student_id == student.id, Enrollment.status == "active")).all()
+    meetings = [m for s in sections for m in (s.schedule or [])]
+    out = []
+    day, last = start.astimezone(tz).date(), end.astimezone(tz).date()
+    while day <= last:
+        for m in meetings:
+            begin, finish = parse_hhmm(str(m["start"])), parse_hhmm(str(m["end"]))
+            if int(m["weekday"]) == day.weekday() and begin and finish:
+                out.append((datetime.combine(day, begin, tzinfo=tz), datetime.combine(day, finish, tzinfo=tz)))
+        day += timedelta(days=1)
+    return out
+
+
+def block_cards(db: Session, blocks: list[StudyBlock], tz: Any, now: datetime) -> list[dict[str, Any]]:
+    """The web UI's `StudyBlock` shape, with assessments and courses loaded in two queries."""
+    ids = {b.assessment_id for b in blocks if b.assessment_id}
+    rows = {a.id: (a, s) for a, s in db.execute(
+        select(Assessment, Section).join(Section, Section.id == Assessment.section_id)
+        .where(Assessment.id.in_(ids)).options(selectinload(Section.course)))} if ids else {}
+    out = []
+    for b in blocks:
+        a, section = rows.get(b.assessment_id, (None, None)) if b.assessment_id else (None, None)
+        start, end = b.start_at.astimezone(tz), b.end_at.astimezone(tz)
+        out.append({
+            "id": str(b.id), "taskId": str(a.id) if a else "", "taskTitle": a.title if a else "Study block",
+            "courseId": str(section.id) if section else "", "courseCode": section.course.code if section else "",
+            "courseColor": section.course.color if section else "#64748b", "date": start.date().isoformat(),
+            "startTime": f"{start:%H:%M}", "endTime": f"{end:%H:%M}",
+            "type": "review" if a and a.kind in ("quiz", "exam") else "deep_work",
+            "priority": priority_of(float(a.weight), a.due_at, False, now) if a else "medium",
+            "aiGenerated": b.plan_id is not None, "accepted": b.status == "accepted",
+            "completed": b.status == "accepted" and b.end_at < now,
+        })
+    return out
+
+
+def own_block(db: Session, p: Principal, block_id: uuid.UUID) -> StudyBlock:
+    p.require("studyplan.manage")
+    block = db.get(StudyBlock, block_id)
+    if block is None or block.student_id != p.id:
+        raise NotFound()
+    return block
+
+
+# ============================================================
+# FEATURE 16: TIME TRACKING PER TASK - HELPERS
+# ============================================================
+
+
+def timer_cards(db: Session, entries: list[TimeEntry], tz: Any) -> list[dict[str, Any]]:
+    ids = {e.assessment_id for e in entries if e.assessment_id}
+    rows = {a.id: (a, code) for a, code in db.execute(
+        join_section_course(select(Assessment, Course.code)).where(Assessment.id.in_(ids)))} if ids else {}
+    out = []
+    for e in entries:
+        a, code = rows.get(e.assessment_id, (None, "")) if e.assessment_id else (None, "")
+        out.append({
+            "id": str(e.id), "taskId": str(a.id) if a else "", "taskTitle": a.title if a else (e.note or "General study"),
+            "courseCode": code, "date": e.started_at.astimezone(tz).date().isoformat(),
+            "minutes": round(e.accumulated_seconds / 60), "mode": "focus", "completed": e.state == "stopped",
+        })
+    return out

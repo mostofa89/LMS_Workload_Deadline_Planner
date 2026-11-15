@@ -626,3 +626,51 @@ class EstimateSummaryOut(BaseModel):
     min_cohort: int
     median_hours: float | None = None
     mean_hours: float | None = None
+
+
+# ============================================================
+# FEATURE 14: SMART STUDY PLANNER SCHEMAS
+# ============================================================
+
+
+class BlockMoveIn(UIModel):
+    date: str = Field(max_length=10)
+    start_time: str = Field(pattern=HHMM.pattern)
+    end_time: str = Field(pattern=HHMM.pattern)
+
+
+class UnscheduledRow(BaseModel):
+    assessment_id: str
+    title: str
+    hours: float
+
+
+class PlanRegenerateOut(BaseModel):
+    plan_id: str | None
+    created: int
+    kept: int
+    unscheduled: list[UnscheduledRow]
+    notes: list[str]
+
+
+# ============================================================
+# FEATURE 15: CROSS-COURSE WORKLOAD BALANCING SCHEMAS
+# ============================================================
+
+
+class SwapReviewIn(UIModel):
+    decision: Literal["approved", "rejected"]
+    comment: str = Field("", max_length=2000)
+
+
+# ============================================================
+# FEATURE 16: TIME TRACKING PER TASK SCHEMAS
+# ============================================================
+
+
+class TimerIn(UIAwareModel):
+    task_id: str = Field("", max_length=64)
+    task_title: str = Field("", max_length=200)
+    minutes: int = Field(ge=1, le=600)
+    mode: Literal["focus", "break"] = "focus"
+    date: datetime | None = None

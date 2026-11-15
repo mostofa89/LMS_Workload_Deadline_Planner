@@ -12,7 +12,7 @@ import io
 import statistics
 import uuid
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from email_validator import EmailNotValidError, validate_email
@@ -46,11 +46,13 @@ from app.controllers import providers
 from app.controllers.formatting import (
     ROLE_KEY_PREFIX,
     build_ics,
+    deadlines_clash,
     difficulty_of,
     event_status,
     file_size,
     format_when,
     human_code,
+    is_major,
     iso,
     normalize_code,
     normalize_code_text,
@@ -99,6 +101,7 @@ from app.controllers.queries import (
     user_by_email,
     user_names,
 )
+from app.controllers.workload_math import PlanItem, PlanPrefs, distribute, parse_hhmm, plan_study_blocks, week_start
 from app.exceptions import (
     AppError,
     Conflict,
@@ -113,10 +116,12 @@ from app.models.models import (
     Assessment,
     AuditEvent,
     AuthSession,
+    ClashRecord,
     Cohort,
     Course,
     CourseLesson,
     CourseModule,
+    DeadlineChangeRequest,
     Department,
     DueDateOverride,
     EffortLog,
@@ -130,6 +135,7 @@ from app.models.models import (
     GuardianLink,
     Holiday,
     Institution,
+    InstructorAssignment,
     LessonProgress,
     MfaFactor,
     Milestone,
@@ -146,6 +152,7 @@ from app.models.models import (
     StoredFile,
     StudentEstimate,
     StudyBlock,
+    StudyPlan,
     Submission,
     Term,
     TimeEntry,
@@ -168,7 +175,7 @@ from app.security import (
     totp_provisioning_uri,
     verify_password,
 )
-from app.utils import utcnow
+from app.utils import utcnow, zone
 
 # ============================================================
 # FEATURE 01: USER AUTHENTICATION
@@ -1617,26 +1624,34 @@ def update_assessment(
                            status_code=409, details={"warnings": warnings, "suggestions": h.suggest_dates(db, a)})
     if "estimated_effort_hours" in changes and changes["estimated_effort_hours"] != a.estimated_effort_hours:
         db.add(WorkloadEstimate(assessment_id=a.id, source="instructor", hours=changes["estimated_effort_hours"], created_by=p.id))
-    old_due = a.due_at
+    due = changes.pop("due_at", None)
     for key, value in changes.items():
         setattr(a, key, value)
     h.apply_late_policy(a, late_policy)
-    a.version += 1
-    if rescheduling:
-        course = h.assessment_course(db, a)
-        for student in h.active_students(db, a.section_id):
-            h.notify(db, student, "assessment_rescheduled",
-                     {"title": a.title, "course": course.code, "old_when": format_when(old_due, student.timezone),
-                      "when": format_when(a.due_at, student.timezone)},
-                     data={"assessment_id": str(a.id)}, idempotency_key=f"resched:{a.id}:{a.version}:{student.id}")
-        h.audit(db, p, "academic.assessment_rescheduled", "academic", f"Due date changed for '{a.title}'",
-                target_type="assessment", target_id=a.id,
-                meta={"old_due_at": old_due.isoformat(), "new_due_at": a.due_at.isoformat()})
+    if due is not None and rescheduling:
+        _reschedule(db, p, a, due)
     else:
+        if due is not None:
+            a.due_at = due
+        a.version += 1
         h.audit(db, p, "academic.assessment_updated", "academic", f"Assessment '{a.title}' edited",
-                target_type="assessment", target_id=a.id, meta={"fields": sorted(changes)})
+                target_type="assessment", target_id=a.id, meta={"fields": sorted([*changes, *(["due_at"] if due else [])])})
     db.flush()
     return assessment_detail(db, a)
+
+
+def _reschedule(db: Session, p: Principal, a: Assessment, new_due: datetime) -> None:
+    """Move a published due date: bump the version, notify every enrolled student, audit before/after."""
+    old_due, a.due_at = a.due_at, new_due
+    a.version += 1
+    course = h.assessment_course(db, a)
+    for student in h.active_students(db, a.section_id):
+        h.notify(db, student, "assessment_rescheduled",
+                 {"title": a.title, "course": course.code, "old_when": format_when(old_due, student.timezone),
+                  "when": format_when(new_due, student.timezone)},
+                 data={"assessment_id": str(a.id)}, idempotency_key=f"resched:{a.id}:{a.version}:{student.id}")
+    h.audit(db, p, "academic.assessment_rescheduled", "academic", f"Due date changed for '{a.title}'",
+            target_type="assessment", target_id=a.id, meta={"old_due_at": old_due.isoformat(), "new_due_at": new_due.isoformat()})
 
 
 def publish_assessment(db: Session, p: Principal, assessment_id: uuid.UUID, publish_at: datetime | None, confirm: bool) -> tuple[Assessment, list[dict[str, Any]]]:
@@ -2486,3 +2501,523 @@ def estimate_summary(db: Session, p: Principal, assessment_id: uuid.UUID) -> dic
         out["median_hours"] = round(statistics.median(hours), 1)
         out["mean_hours"] = round(statistics.fmean(hours), 1)
     return out
+
+
+# ============================================================
+# FEATURE 11: PERSONAL WORKLOAD DASHBOARD
+# ============================================================
+
+
+def workload_by_course(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Estimated hours of work due within four weeks either side of today, per course, against hours actually
+    logged (timer entries plus reported effort). Staff see the mean per student in their sections."""
+    students = h.workload_students(db, p)
+    own = len(students) == 1 and students[0].id == p.id
+    sections = (list(db.scalars(enrolled_section_ids_stmt(p.id))) if own
+                else list(db.scalars(section_ids_stmt(p, "workload.read"))))
+    if not sections:
+        return []
+    now, ids = utcnow(), [s.id for s in students]
+    window = (Assessment.due_at >= now - timedelta(days=28)) & (Assessment.due_at < now + timedelta(days=28))
+    estimated = dict(db.execute(
+        select(Assessment.section_id, func.sum(Assessment.estimated_effort_hours))
+        .where(Assessment.section_id.in_(sections), Assessment.state == "published", Assessment.canceled_at.is_(None), window)
+        .group_by(Assessment.section_id)).tuples().all())
+    timed = dict(db.execute(
+        select(Assessment.section_id, func.sum(TimeEntry.accumulated_seconds))
+        .join(Assessment, Assessment.id == TimeEntry.assessment_id)
+        .where(Assessment.section_id.in_(sections), TimeEntry.student_id.in_(ids)).group_by(Assessment.section_id)).tuples().all())
+    reported = dict(db.execute(
+        select(Assessment.section_id, func.sum(EffortLog.hours)).join(Assessment, Assessment.id == EffortLog.assessment_id)
+        .where(Assessment.section_id.in_(sections), EffortLog.student_id.in_(ids)).group_by(Assessment.section_id)).tuples().all())
+    rows = []
+    for section in db.scalars(select(Section).where(Section.id.in_(sections)).options(selectinload(Section.course))):
+        actual = (timed.get(section.id) or 0) / 3600 + float(reported.get(section.id) or 0)
+        rows.append({"courseId": str(section.id), "courseCode": section.course.code, "courseName": section.course.title,
+                     "courseColor": section.course.color, "estimatedHours": round(float(estimated.get(section.id) or 0), 1),
+                     "actualHours": round(actual / max(1, len(ids)), 1), "percentage": 0.0})
+    total = sum(r["estimatedHours"] for r in rows) or 1.0
+    for r in rows:
+        r["percentage"] = round(100 * r["estimatedHours"] / total, 1)
+    return sorted(rows, key=lambda r: -r["estimatedHours"])
+
+
+# ============================================================
+# FEATURE 12: WEEKLY WORKLOAD HEATMAP
+# ============================================================
+
+
+def workload_cells(db: Session, p: Principal, weeks: int = 4) -> list[dict[str, Any]]:
+    """Per day for four weeks from this Monday: estimated hours, deadlines and load level."""
+    start = week_start(utcnow().astimezone(zone(p.user.timezone)).date())
+    return h.workload_day_rows(db, p, h.workload_students(db, p), [start + timedelta(days=i) for i in range(7 * weeks)])
+
+
+def workload_calendar(db: Session, p: Principal, month: str | None) -> dict[str, Any]:
+    first, after = h.month_range(month, utcnow().astimezone(zone(p.user.timezone)).date())
+    students = h.workload_students(db, p)
+    days = [first + timedelta(days=i) for i in range((after - first).days)]
+    return {"month": f"{first:%Y-%m}", "students": len(students), "days": h.workload_day_rows(db, p, students, days)}
+
+
+def workload_week(db: Session, p: Principal, week: str | None) -> dict[str, Any]:
+    """Course x weekday for one week: study hours spread over the days before each deadline, and deadlines."""
+    students = h.workload_students(db, p)
+    tz = zone(p.user.timezone)
+    first = h.week_start_of(week, utcnow().astimezone(tz).date())
+    spread = int(get_setting(db, p.institution_id, "workload.spread_days"))
+    start, end = h.local_midnight(first, tz), h.local_midnight(first + timedelta(days=7 + max(spread, 0)), tz)
+    hours: dict[str, list[float]] = defaultdict(lambda: [0.0] * 7)
+    due: dict[str, list[set[str]]] = defaultdict(lambda: [set() for _ in range(7)])
+    for items in student_work_items(db, students, start, end, include_submitted=False).values():
+        for it in items:
+            for day, value in distribute(it.effort_hours, it.due_at, it.release_at, spread, tz).items():
+                if 0 <= (day - first).days < 7:
+                    hours[it.course_code][(day - first).days] += value
+            offset = (it.due_at.astimezone(tz).date() - first).days
+            if 0 <= offset < 7:
+                due[it.course_code][offset].add(it.title)
+    n = max(1, len(students))
+    return {
+        "weekStart": first.isoformat(), "days": [(first + timedelta(days=i)).isoformat() for i in range(7)],
+        "students": len(students),
+        "rows": [{"course": code, "hours": [round(x / n, 1) for x in hours[code]], "deadlines": [sorted(d) for d in due[code]]}
+                 for code in sorted(set(hours) | set(due))],
+    }
+
+
+def workload_monthly(db: Session, p: Principal) -> dict[str, Any]:
+    """Course x month of the calendar year: estimated hours and deadline counts of work due each month."""
+    students = h.workload_students(db, p)
+    tz = zone(p.user.timezone)
+    year = utcnow().astimezone(tz).year
+    hours: dict[str, list[float]] = defaultdict(lambda: [0.0] * 12)
+    due: dict[str, list[set[Any]]] = defaultdict(lambda: [set() for _ in range(12)])
+    items_by_student = student_work_items(db, students, datetime(year, 1, 1, tzinfo=tz), datetime(year + 1, 1, 1, tzinfo=tz))
+    for items in items_by_student.values():
+        for it in items:
+            local = it.due_at.astimezone(tz)
+            if local.year == year:
+                hours[it.course_code][local.month - 1] += float(it.effort_hours or 0)
+                due[it.course_code][local.month - 1].add(it.id)
+    n = max(1, len(students))
+    return {"year": year, "students": len(students),
+            "rows": [{"course": code, "hours": [round(x / n, 1) for x in hours[code]], "deadlines": [len(d) for d in due[code]]}
+                     for code in sorted(hours)]}
+
+
+def coordinator_calendar(db: Session, p: Principal, month: str | None) -> dict[str, Any]:
+    sections = h.coordinated_sections(db, p)
+    tz = zone(p.user.timezone)
+    first, after = h.month_range(month, utcnow().astimezone(tz).date())
+    by_day: dict[date, list[dict[str, str]]] = defaultdict(list)
+    for a, course in h.deadlines_in(db, sections, h.local_midnight(first, tz), h.local_midnight(after, tz)):
+        by_day[a.due_at.astimezone(tz).date()].append({"course": course.code, "title": a.title, "kind": a.kind})
+    days = [first + timedelta(days=i) for i in range((after - first).days)]
+    return {"month": f"{first:%Y-%m}",
+            "days": [{"date": d.isoformat(), "count": len(by_day[d]),
+                      "items": sorted(by_day[d], key=lambda x: (x["course"], x["title"]))[:12]} for d in days]}
+
+
+def coordinator_heatmap(db: Session, p: Principal, week: str | None) -> list[dict[str, Any]]:
+    """Per course: deadlines on each day of one week and in each month of that week's year."""
+    sections = h.coordinated_sections(db, p)
+    tz = zone(p.user.timezone)
+    first = h.week_start_of(week, utcnow().astimezone(tz).date())
+    rows: dict[str, dict[str, Any]] = {}
+    for section in db.scalars(select(Section).where(Section.id.in_(sections)).options(selectinload(Section.course))):
+        rows.setdefault(section.course.code, {"course": section.course.code, "color": section.course.color, "days": [0] * 7,
+                                              "months": [0] * 12, "year": first.year, "weekStart": first.isoformat()})
+    year_start = datetime(first.year, 1, 1, tzinfo=tz)
+    for a, course in h.deadlines_in(db, sections, year_start, datetime(first.year + 1, 1, 1, tzinfo=tz)):
+        local = a.due_at.astimezone(tz)
+        rows[course.code]["months"][local.month - 1] += 1
+        if 0 <= (local.date() - first).days < 7:
+            rows[course.code]["days"][(local.date() - first).days] += 1
+    return sorted(rows.values(), key=lambda r: r["course"])
+
+
+# ============================================================
+# FEATURE 13: DEADLINE CLASH AND OVERLOAD DETECTION
+# ============================================================
+
+
+def _clash_card(card_id: str, severity: str, title: str, kind: str, courses: list[str], deadlines: list[tuple[str, datetime]],
+                hours: float, recommendation: str) -> dict[str, Any]:
+    return {"id": card_id, "severity": severity, "title": title, "type": kind, "affectedCourses": courses,
+            "conflictingDeadlines": [{"title": t, "dueAt": iso(d)} for t, d in deadlines],
+            "combinedWorkloadHours": round(hours, 1), "recommendation": recommendation, "suggestedAlternativeDates": []}
+
+
+def clash_alerts(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Students: their own deadline pairs within the clash window and overloaded/stacked weeks (next 6 weeks).
+    Staff: the latest term-wide clash records touching their sections."""
+    window = int(get_setting(db, p.institution_id, "clash.window_hours"))
+    if p.has_self("self.read") and "student" in p.role_keys:
+        return _student_clashes(db, p, window)
+    sections = set(db.scalars(section_ids_stmt(p, "workload.read")))
+    if not sections:
+        raise PermissionDenied()
+    records = list(db.scalars(select(ClashRecord).where(ClashRecord.institution_id == p.institution_id)
+                              .order_by(ClashRecord.detected_at.desc()).limit(200)))
+    ids = {r.assessment_a_id for r in records} | {r.assessment_b_id for r in records}
+    rows = {a.id: (a, code) for a, code in db.execute(
+        join_section_course(select(Assessment, Course.code)).where(Assessment.id.in_(ids)))} if ids else {}
+    out = []
+    for r in records:
+        if r.assessment_a_id not in rows or r.assessment_b_id not in rows:
+            continue
+        (a, code_a), (b, code_b) = rows[r.assessment_a_id], rows[r.assessment_b_id]
+        if not {a.section_id, b.section_id} & sections:
+            continue
+        exam = "exam" in (a.kind, b.kind)
+        severity = "critical" if exam or r.affected_students >= 20 else "high" if r.affected_students >= 5 else "medium"
+        out.append(_clash_card(str(r.id), severity, f"{code_a} {a.title} / {code_b} {b.title}: {r.affected_students} students affected",
+                               "exam_clash" if exam else "deadline_24h", sorted({code_a, code_b}),
+                               [(a.title, a.due_at), (b.title, b.due_at)],
+                               float(a.estimated_effort_hours + b.estimated_effort_hours),
+                               r.note or "Ask one instructor to move a deadline (deadline swap)."))
+    return out
+
+
+def _student_clashes(db: Session, p: Principal, window: int) -> list[dict[str, Any]]:
+    now, tz = utcnow(), zone(p.user.timezone)
+    first = week_start(now.astimezone(tz).date())
+    all_items = student_work_items(db, [p.user], now - timedelta(days=7), now + timedelta(days=42), include_submitted=False)[p.id]
+    items = sorted((i for i in all_items if i.kind != "task" and i.due_at >= now), key=lambda i: i.due_at)
+    out = []
+    for n, a in enumerate(items):
+        for b in items[n + 1:]:
+            if (b.due_at - a.due_at).total_seconds() > window * 3600:
+                break
+            if a.course_code == b.course_code:
+                continue
+            exam = "exam" in (a.kind, b.kind)
+            out.append(_clash_card(f"c-{a.id}-{b.id}", "critical" if exam or (a.major and b.major) else "high",
+                                   f"{a.course_code} and {b.course_code} due within {window} h",
+                                   "exam_clash" if exam else "deadline_24h", [a.course_code, b.course_code],
+                                   [(a.title, a.due_at), (b.title, b.due_at)], a.effort_hours + b.effort_hours,
+                                   f"Start {a.title} early, or request an extension if both can't fit."))
+    for k in range(4):
+        week = h.week_summary(db, p.user, first + timedelta(weeks=k), all_items)
+        if week["level"] == "overloaded" or week["stacked"]:
+            start = h.local_midnight(week["week_start"], tz)
+            in_week = [i for i in items if start <= i.due_at < start + timedelta(days=7)]
+            overloaded = week["level"] == "overloaded"
+            out.append(_clash_card(
+                f"w-{week['week_start']}", "high" if overloaded else "medium",
+                f"Week of {week['week_start']:%d %b}: {week['hours']:.0f} h estimated ({week['major_due_count']} major deadlines)",
+                "excessive_workload" if overloaded else "major_assessments_week", sorted({i.course_code for i in in_week}),
+                [(i.title, i.due_at) for i in in_week], week["hours"],
+                "Spread the work across the week; your planner can schedule study blocks."))
+    return out
+
+
+def term_clash_pass(db: Session, institution_id: uuid.UUID, run_key: str, now: datetime | None = None) -> int:
+    """Worker job: record every clashing pair of major published assessments due in the next 120 days."""
+    now = now or utcnow()
+    if db.scalar(select(ClashRecord.id).where(ClashRecord.run_key == run_key, ClashRecord.institution_id == institution_id)):
+        return 0
+    min_weight, major_kinds, window, tz_name = h.clash_settings(db, institution_id)
+    majors = [a for a in db.scalars(
+        select(Assessment).where(Assessment.institution_id == institution_id, Assessment.state == "published",
+                                 Assessment.canceled_at.is_(None), Assessment.due_at >= now - timedelta(days=1),
+                                 Assessment.due_at < now + timedelta(days=120)).order_by(Assessment.due_at))
+        if is_major(a.kind, float(a.weight), min_weight, major_kinds)]
+    members: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    if majors:
+        for sid, student in db.execute(select(Enrollment.section_id, Enrollment.student_id).where(
+                Enrollment.section_id.in_({a.section_id for a in majors}), Enrollment.status == "active")):
+            members[sid].add(student)
+    count = 0
+    for n, a in enumerate(majors):
+        for b in majors[n + 1:]:
+            if b.due_at - a.due_at > timedelta(hours=max(window, 48)):
+                break  # sorted by due date: nothing later can clash with `a`
+            if a.section_id == b.section_id or not deadlines_clash(a.due_at, b.due_at, window, tz_name):
+                continue
+            overlap = len(members[a.section_id] & members[b.section_id])
+            if overlap:
+                db.add(ClashRecord(institution_id=institution_id, run_key=run_key, assessment_a_id=a.id,
+                                   assessment_b_id=b.id, affected_students=overlap, detected_at=now))
+                count += 1
+    db.flush()
+    return count
+
+
+# ============================================================
+# FEATURE 14: SMART STUDY PLANNER
+# ============================================================
+
+
+def study_blocks(db: Session, p: Principal) -> list[dict[str, Any]]:
+    p.require("studyplan.manage")
+    now = utcnow()
+    blocks = list(db.scalars(select(StudyBlock).where(StudyBlock.student_id == p.id, StudyBlock.end_at >= now - timedelta(days=7))
+                             .order_by(StudyBlock.start_at)))
+    return h.block_cards(db, blocks, zone(p.user.timezone), now)
+
+
+def regenerate_plan(db: Session, p: Principal, horizon_days: int = 28) -> dict[str, Any]:
+    """Replace unaccepted future suggestions with a fresh plan around classes and kept blocks, for the remaining
+    hours of each upcoming assessment (estimate minus time logged and time already planned)."""
+    p.require("studyplan.manage")
+    student, now = p.user, utcnow()
+    prefs = h.preferences_for(db, student.id)
+    db.execute(delete(StudyBlock).where(StudyBlock.student_id == student.id, StudyBlock.locked.is_(False),
+                                        StudyBlock.status == "suggested", StudyBlock.start_at >= now))
+    kept = db.scalars(select(StudyBlock).where(StudyBlock.student_id == student.id, StudyBlock.end_at > now)).all()
+    planned: dict[uuid.UUID, float] = defaultdict(float)
+    for b in kept:
+        if b.assessment_id:
+            planned[b.assessment_id] += (b.end_at - b.start_at).total_seconds() / 3600
+    logged = dict(db.execute(select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds))
+                             .where(TimeEntry.student_id == student.id).group_by(TimeEntry.assessment_id)).tuples().all())
+    upcoming = student_work_items(db, [student], now, now + timedelta(days=horizon_days), include_submitted=False)[student.id]
+    items = []
+    for it in upcoming:
+        remaining = it.effort_hours - (logged.get(it.id) or 0) / 3600 - planned[it.id] if it.source == "assessment" else 0
+        if remaining > 0 and it.due_at > now:
+            items.append(PlanItem(it.id, it.title, it.due_at, remaining))
+    settings = PlanPrefs(
+        block_minutes=prefs.study_block_minutes or 60, study_days=frozenset(prefs.study_days or range(7)),
+        window_start=parse_hhmm(prefs.study_window_start) or time(8), window_end=parse_hhmm(prefs.study_window_end) or time(22),
+        quiet_start=parse_hhmm(prefs.quiet_hours_start), quiet_end=parse_hhmm(prefs.quiet_hours_end),
+        daily_max_hours=prefs.daily_available_hours or 4.0,
+        buffer_hours=int(get_setting(db, student.institution_id, "studyplan.buffer_hours")),
+    )
+    busy = h.class_meetings(db, student, now, now + timedelta(days=horizon_days))
+    result = plan_study_blocks(items, settings, zone(student.timezone), now, busy, [(b.start_at, b.end_at) for b in kept])
+    titles = {i.assessment_id: i.title for i in items}
+    unscheduled = [{"assessment_id": str(k), "title": titles.get(k, ""), "hours": v} for k, v in result.unscheduled.items()]
+    db.execute(update(StudyPlan).where(StudyPlan.student_id == student.id, StudyPlan.status == "active").values(status="superseded"))
+    plan = StudyPlan(student_id=student.id, status="active", horizon_start=now, horizon_end=now + timedelta(days=horizon_days),
+                     blocks_created=len(result.blocks), blocks_kept=len(kept), unscheduled=unscheduled, notes=list(result.notes))
+    db.add(plan)
+    db.flush()
+    db.add_all(StudyBlock(student_id=student.id, plan_id=plan.id, assessment_id=aid, start_at=s, end_at=e, status="suggested")
+               for aid, s, e in result.blocks)
+    db.flush()
+    return {"plan_id": str(plan.id), "created": len(result.blocks), "kept": len(kept), "unscheduled": unscheduled,
+            "notes": result.notes}
+
+
+def accept_block(db: Session, p: Principal, block_id: uuid.UUID) -> dict[str, Any]:
+    block = h.own_block(db, p, block_id)
+    block.status, block.locked = "accepted", True
+    db.flush()
+    return h.block_cards(db, [block], zone(p.user.timezone), utcnow())[0]
+
+
+def move_block(db: Session, p: Principal, block_id: uuid.UUID, day: str, start: str, end: str) -> dict[str, Any]:
+    """Move a block (local date and times); it may not overlap another block and becomes kept."""
+    block = h.own_block(db, p, block_id)
+    tz = zone(p.user.timezone)
+    try:
+        when = date.fromisoformat(day)
+        start_at = datetime.combine(when, time.fromisoformat(start), tzinfo=tz)
+        end_at = datetime.combine(when, time.fromisoformat(end), tzinfo=tz)
+    except ValueError as exc:
+        raise ValidationFailed("Give a valid date and times.") from exc
+    if end_at <= start_at or end_at - start_at > timedelta(hours=6):
+        raise ValidationFailed("A study block must end after it starts and be at most 6 hours.")
+    overlap = db.scalar(select(StudyBlock.id).where(StudyBlock.student_id == p.id, StudyBlock.id != block.id,
+                                                    StudyBlock.start_at < end_at, StudyBlock.end_at > start_at))
+    if overlap:
+        raise Conflict("That time overlaps another study block. Choose a free time.", code="BLOCK_OVERLAP")
+    block.start_at, block.end_at, block.locked = start_at, end_at, True
+    db.flush()
+    return h.block_cards(db, [block], tz, utcnow())[0]
+
+
+def delete_block(db: Session, p: Principal, block_id: uuid.UUID) -> dict[str, Any]:
+    db.delete(h.own_block(db, p, block_id))
+    return {"deleted": True}
+
+
+# ============================================================
+# FEATURE 15: CROSS-COURSE WORKLOAD BALANCING
+# ============================================================
+
+
+def instructor_workload(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Estimated weekly hours per instructor: timetabled contact hours, 1.5 h preparation per section and
+    15 minutes per ungraded submission (a planning estimate, not a time record)."""
+    sections = set(db.scalars(section_ids_stmt(p, "workload.read"))) | set(db.scalars(section_ids_stmt(p, "analytics.read")))
+    if not sections:
+        raise PermissionDenied()
+    assignments = db.execute(
+        select(InstructorAssignment, User, Section).join(User, User.id == InstructorAssignment.instructor_id)
+        .join(Section, Section.id == InstructorAssignment.section_id).where(InstructorAssignment.section_id.in_(sections))
+        .options(selectinload(Section.course).selectinload(Course.department))
+    ).all()
+    students = dict(db.execute(select(Enrollment.section_id, func.count()).where(
+        Enrollment.section_id.in_(sections), Enrollment.status == "active").group_by(Enrollment.section_id)).tuples().all())
+    pending = dict(db.execute(
+        select(Assessment.section_id, func.count()).select_from(Submission).join(Assessment, Assessment.id == Submission.assessment_id)
+        .outerjoin(Grade, Grade.submission_id == Submission.id)
+        .where(Assessment.section_id.in_(sections), Grade.id.is_(None)).group_by(Assessment.section_id)).tuples().all())
+    per: dict[uuid.UUID, dict[str, Any]] = {}
+    for _, user, section in assignments:
+        row = per.setdefault(user.id, {"instructor": user.full_name, "department": user.department or section.course.department.name,
+                                       "courses": 0, "students": 0, "pendingGrading": 0, "weeklyHours": 0.0})
+        contact = 0.0
+        for meeting in section.schedule or []:
+            begin, finish = parse_hhmm(str(meeting.get("start"))), parse_hhmm(str(meeting.get("end")))
+            if begin and finish:
+                contact += max(0, (finish.hour * 60 + finish.minute) - (begin.hour * 60 + begin.minute)) / 60
+        waiting = pending.get(section.id, 0)
+        row["courses"] += 1
+        row["students"] += students.get(section.id, 0)
+        row["pendingGrading"] += waiting
+        row["weeklyHours"] += contact + 1.5 + waiting * 0.25
+    out = []
+    for row in per.values():
+        row["weeklyHours"] = round(row["weeklyHours"], 1)
+        row["loadPercent"] = round(100 * row["weeklyHours"] / 40)
+        out.append(row)
+    return sorted(out, key=lambda r: -r["loadPercent"])
+
+
+def deadline_swaps(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Deadline-change requests in the caller's sections, with same-cohort deadlines near the proposed date."""
+    sections = set(db.scalars(section_ids_stmt(p, "workload.read"))) | set(db.scalars(section_ids_stmt(p, "assessment.read")))
+    if not sections:
+        return []
+    return _swap_cards(db, p, DeadlineChangeRequest.assessment_id.in_(select(Assessment.id).where(Assessment.section_id.in_(sections))))
+
+
+def _swap_cards(db: Session, p: Principal, condition: Any) -> list[dict[str, Any]]:
+    window = timedelta(hours=int(get_setting(db, p.institution_id, "clash.window_hours")))
+    rows = db.execute(
+        select(DeadlineChangeRequest, Assessment, Section).join(Assessment, Assessment.id == DeadlineChangeRequest.assessment_id)
+        .join(Section, Section.id == Assessment.section_id).where(condition)
+        .options(selectinload(Section.course)).order_by(DeadlineChangeRequest.created_at.desc())
+    ).all()
+    names = user_names(db, {r.requested_by for r, _, _ in rows})
+    out = []
+    for r, a, section in rows:
+        near = db.scalars(
+            select(Course.code).join(Section, Section.course_id == Course.id).join(Assessment, Assessment.section_id == Section.id)
+            .where(Section.cohort_id == section.cohort_id, Section.id != section.id, Assessment.state == "published",
+                   Assessment.due_at > r.proposed_due_at - window, Assessment.due_at < r.proposed_due_at + window)
+        ).all() if section.cohort_id else []
+        out.append({
+            "id": str(r.id), "courseId": str(section.id), "courseCode": section.course.code, "assessmentTitle": a.title,
+            "instructor": names.get(r.requested_by, ""), "currentDeadline": iso(a.due_at), "requestedDeadline": iso(r.proposed_due_at),
+            "reason": r.reason, "status": {"open": "pending", "accepted": "approved"}.get(r.status, "rejected"),
+            "conflictsWith": sorted(set(near)), "at": iso(r.created_at), "decisionComment": r.decision_comment,
+        })
+    return out
+
+
+def review_swap(db: Session, p: Principal, swap_id: uuid.UUID, decision: str, comment: str) -> dict[str, Any]:
+    """Approving moves the assessment's due date (students are notified); either way the decision is recorded."""
+    swap = db.scalar(select(DeadlineChangeRequest).where(DeadlineChangeRequest.id == swap_id).with_for_update())
+    if swap is None:
+        raise NotFound()
+    a = db.get(Assessment, swap.assessment_id)
+    assert a is not None
+    require_section(db, p, "deadline_swap.decide", a.section_id)
+    if swap.status != "open":
+        raise Conflict("This request was already decided.", code="INVALID_STATE")
+    if len(comment.strip()) < 5:
+        raise ValidationFailed("Add a comment of at least 5 characters.", code="COMMENT_REQUIRED")
+    if decision == "approved":
+        _reschedule(db, p, a, swap.proposed_due_at)
+    swap.status = "accepted" if decision == "approved" else "declined"
+    swap.decided_by, swap.decision_comment = p.id, comment.strip()
+    h.audit(db, p, f"academic.deadline_swap_{swap.status}", "academic", f"Deadline change {swap.status}",
+            target_type="assessment", target_id=a.id)
+    db.flush()
+    return _swap_cards(db, p, DeadlineChangeRequest.id == swap.id)[0]
+
+
+def deadline_distribution(db: Session, p: Principal, weeks: int = 8) -> list[dict[str, Any]]:
+    sections = h.coordinated_sections(db, p)
+    tz = zone(p.user.timezone)
+    first = week_start(utcnow().astimezone(tz).date())
+    out = [{"week": f"W{i + 1}", "weekStart": (first + timedelta(weeks=i)).isoformat(), "assignments": 0, "quizzes": 0,
+            "exams": 0, "projects": 0} for i in range(weeks)]
+    bucket = {"quiz": "quizzes", "exam": "exams", "project": "projects", "presentation": "projects"}
+    start = h.local_midnight(first, tz)
+    for a, _ in h.deadlines_in(db, sections, start, start + timedelta(weeks=weeks)):
+        out[(a.due_at.astimezone(tz).date() - first).days // 7][bucket.get(a.kind, "assignments")] += 1
+    return out
+
+
+# ============================================================
+# FEATURE 16: TIME TRACKING PER TASK
+# ============================================================
+
+
+def timer_sessions(db: Session, p: Principal) -> list[dict[str, Any]]:
+    p.require("studyplan.manage")
+    entries = list(db.scalars(select(TimeEntry).where(TimeEntry.student_id == p.id).order_by(TimeEntry.started_at.desc()).limit(200)))
+    return h.timer_cards(db, entries, zone(p.user.timezone))
+
+
+def log_timer_session(db: Session, p: Principal, task_id: str, minutes: int, mode: str, title: str,
+                      when: datetime | None) -> dict[str, Any]:
+    """Store a finished focus session as a time entry (breaks aren't study time and aren't stored)."""
+    p.require("timelog.manage")
+    if mode != "focus":
+        return {"stored": False}
+    try:
+        assessment_id: uuid.UUID | None = uuid.UUID(task_id)
+    except (TypeError, ValueError):
+        assessment_id = None
+    if assessment_id is not None:
+        a = db.get(Assessment, assessment_id)
+        if a is None or not is_enrolled(db, p.id, a.section_id):
+            raise NotFound("We couldn't find that assessment in your courses.")
+    now = utcnow()
+    end = min(when, now) if when is not None else now
+    if end < now - timedelta(days=30):
+        raise ValidationFailed("You can log sessions from the last 30 days.")
+    entry = TimeEntry(student_id=p.id, assessment_id=assessment_id, started_at=end - timedelta(minutes=minutes), ended_at=end,
+                      accumulated_seconds=minutes * 60, state="stopped", source="manual", note=title or "Focus session")
+    db.add(entry)
+    db.flush()
+    return h.timer_cards(db, [entry], zone(p.user.timezone))[0]
+
+
+def advisee_time_tracking(db: Session, p: Principal, student_id: uuid.UUID, days: int) -> dict[str, Any]:
+    """An advisor compares an advisee's logged time with their estimates. Needs the student's "detail"
+    visibility; every read is audited."""
+    p.require("timelog.read_assigned")
+    if advisor_level(db, p, student_id) != "detail":
+        raise NotFound("This student shares only aggregate information with advisors.")
+    student = db.get(User, student_id)
+    if student is None:
+        raise NotFound()
+    now = utcnow()
+    since = now - timedelta(days=days)
+    logged: dict[uuid.UUID | None, float] = defaultdict(float)
+    for assessment_id, seconds in db.execute(
+        select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds)).where(
+            TimeEntry.student_id == student_id, TimeEntry.state == "stopped", TimeEntry.started_at >= since)
+        .group_by(TimeEntry.assessment_id)
+    ):
+        logged[assessment_id] = (seconds or 0) / 3600
+    items = [i for i in student_work_items(db, [student], since, now + timedelta(days=28))[student.id] if i.source == "assessment"]
+    latest = (select(StudentEstimate.assessment_id, StudentEstimate.hours,
+                     func.row_number().over(partition_by=StudentEstimate.assessment_id,
+                                            order_by=StudentEstimate.created_at.desc()).label("rn"))
+              .where(StudentEstimate.student_id == student_id).subquery())
+    estimates = dict(db.execute(select(latest.c.assessment_id, latest.c.hours).where(latest.c.rn == 1)).tuples().all())
+    rows = []
+    for it in items:
+        own = estimates.get(it.id)
+        estimated = float(own) if own is not None else float(it.effort_hours or 0)
+        actual = round(logged.get(it.id, 0.0), 2)
+        rows.append({"assessmentId": str(it.id), "title": it.title, "courseCode": it.course_code, "dueAt": iso(it.due_at),
+                     "estimatedHours": round(estimated, 2), "estimateSource": "student" if own is not None else "instructor",
+                     "loggedHours": actual, "varianceHours": round(actual - estimated, 2), "submitted": it.submitted})
+    seen = {it.id for it in items}
+    other = round(sum(v for k, v in logged.items() if k is None or k not in seen), 2)
+    h.audit(db, p, "read.advisee_time_logs", "read", "Advisor viewed a student's time logs", target_type="user", target_id=student_id)
+    return {"studentId": str(student_id), "studentName": student.full_name, "periodDays": days,
+            "rows": sorted(rows, key=lambda r: r["dueAt"] or ""),
+            "totalEstimatedHours": round(sum(r["estimatedHours"] for r in rows), 2),
+            "totalLoggedHours": round(sum(r["loggedHours"] for r in rows) + other, 2), "otherLoggedHours": other}

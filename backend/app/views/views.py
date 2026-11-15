@@ -830,3 +830,154 @@ def set_my_estimate(assessment_id: uuid.UUID, body: schemas.EstimateIn, p: Princ
             tags=["F10 estimation"])
 def estimate_summary(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
     return c.estimate_summary(db, p, assessment_id)
+
+
+# ============================================================
+# FEATURE 11: PERSONAL WORKLOAD DASHBOARD - API
+# ============================================================
+
+
+@router.get("/app/workload/by-course", tags=["F11 workload"])
+def workload_by_course(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.workload_by_course(db, p)
+
+
+# ============================================================
+# FEATURE 12: WEEKLY WORKLOAD HEATMAP - API
+# ============================================================
+
+
+@router.get("/app/workload/cells", tags=["F12 heatmap"])
+def workload_cells(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.workload_cells(db, p)
+
+
+@router.get("/app/workload/calendar", tags=["F12 heatmap"])
+def workload_calendar(month: str | None = Query(None, max_length=7), p: Principal = P, db: Session = DB) -> Json:
+    return c.workload_calendar(db, p, month)
+
+
+@router.get("/app/workload/week", tags=["F12 heatmap"])
+def workload_week(week: str | None = Query(None, max_length=10), p: Principal = P, db: Session = DB) -> Json:
+    return c.workload_week(db, p, week)
+
+
+@router.get("/app/workload/monthly", tags=["F12 heatmap"])
+def workload_monthly(p: Principal = P, db: Session = DB) -> Json:
+    return c.workload_monthly(db, p)
+
+
+@router.get("/app/coordinator/calendar", tags=["F12 heatmap"])
+def coordinator_calendar(month: str | None = Query(None, max_length=7), p: Principal = P, db: Session = DB) -> Json:
+    return c.coordinator_calendar(db, p, month)
+
+
+@router.get("/app/coordinator/heatmap", tags=["F12 heatmap"])
+def coordinator_heatmap(week: str | None = Query(None, max_length=10), p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.coordinator_heatmap(db, p, week)
+
+
+# ============================================================
+# FEATURE 13: DEADLINE CLASH AND OVERLOAD DETECTION - API
+# ============================================================
+
+
+@router.get("/app/workload/clashes", tags=["F13 clashes"])
+def clash_alerts(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.clash_alerts(db, p)
+
+
+# ============================================================
+# FEATURE 14: SMART STUDY PLANNER - API
+# ============================================================
+
+
+@router.get("/app/study-blocks", tags=["F14 planner"])
+def study_blocks(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.study_blocks(db, p)
+
+
+@router.post("/app/study-blocks/generate", tags=["F14 planner"])
+def generate_plan(p: Principal = P, db: Session = DB) -> list[Json]:
+    c.regenerate_plan(db, p)
+    db.commit()
+    return c.study_blocks(db, p)
+
+
+@router.post("/study-plan/regenerate", response_model=schemas.PlanRegenerateOut, tags=["F14 planner"])
+def regenerate_plan(p: Principal = P, db: Session = DB) -> Json:
+    out = c.regenerate_plan(db, p)
+    db.commit()
+    return out
+
+
+@router.post("/app/study-blocks/{block_id}/accept", tags=["F14 planner"])
+def accept_block(block_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.accept_block(db, p, block_id)
+    db.commit()
+    return out
+
+
+@router.patch("/app/study-blocks/{block_id}", tags=["F14 planner"])
+def move_block(block_id: uuid.UUID, body: schemas.BlockMoveIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.move_block(db, p, block_id, body.date, body.start_time, body.end_time)
+    db.commit()
+    return out
+
+
+@router.delete("/app/study-blocks/{block_id}", tags=["F14 planner"])
+def delete_block(block_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.delete_block(db, p, block_id)
+    db.commit()
+    return out
+
+
+# ============================================================
+# FEATURE 15: CROSS-COURSE WORKLOAD BALANCING - API
+# ============================================================
+
+
+@router.get("/app/instructor-workload", tags=["F15 balancing"])
+def instructor_workload(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.instructor_workload(db, p)
+
+
+@router.get("/app/deadline-swaps", tags=["F15 balancing"])
+def deadline_swaps(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.deadline_swaps(db, p)
+
+
+@router.post("/app/deadline-swaps/{swap_id}/review", tags=["F15 balancing"])
+def review_swap(swap_id: uuid.UUID, body: schemas.SwapReviewIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.review_swap(db, p, swap_id, body.decision, body.comment)
+    db.commit()
+    return out
+
+
+@router.get("/app/coordinator/deadline-distribution", tags=["F15 balancing"])
+def deadline_distribution(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.deadline_distribution(db, p)
+
+
+# ============================================================
+# FEATURE 16: TIME TRACKING PER TASK - API
+# ============================================================
+
+
+@router.get("/app/timer-sessions", tags=["F16 time tracking"])
+def timer_sessions(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.timer_sessions(db, p)
+
+
+@router.post("/app/timer-sessions", status_code=201, tags=["F16 time tracking"])
+def log_timer_session(body: schemas.TimerIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.log_timer_session(db, p, body.task_id, body.minutes, body.mode, body.task_title, body.date)
+    db.commit()
+    return out
+
+
+@router.get("/app/advisees/{student_id}/time-tracking", tags=["F16 time tracking"])
+def advisee_time_tracking(student_id: uuid.UUID, days: int = Query(28, ge=7, le=120), p: Principal = P, db: Session = DB) -> Json:
+    out = c.advisee_time_tracking(db, p, student_id, days)
+    db.commit()  # the read is audited
+    return out
