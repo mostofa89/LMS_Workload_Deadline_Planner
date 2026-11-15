@@ -453,3 +453,161 @@ def test_student_estimates_and_suppressed_summary(client, world, db):  # type: i
     summary = client.get(f"{API}/assessments/{a.id}/estimates/summary", headers=world.h(world.instructor)).json()
     assert summary["students"] == 10 and summary["median_hours"] == 5.0
     assert client.get(f"{API}/assessments/{a.id}/my-estimate", headers=world.h(world.instructor)).status_code == 403
+
+
+# ============================================================
+# FEATURE 11: PERSONAL WORKLOAD DASHBOARD
+# ============================================================
+
+
+def test_workload_by_course(client, world, db):  # type: ignore[no-untyped-def]
+    make_assessment(db, world.s1, effort=6)
+    make_assessment(db, world.s2, effort=2)
+    rows = client.get(f"{API}/app/workload/by-course", headers=world.h(world.student)).json()
+    assert [(r["courseCode"], r["estimatedHours"]) for r in rows] == [("CSE470", 6.0), ("CSE422", 2.0)]
+    assert rows[0]["percentage"] == 75.0
+    assert client.get(f"{API}/app/workload/by-course", headers=world.h(world.registrar)).status_code == 403
+
+
+# ============================================================
+# FEATURE 12: WEEKLY WORKLOAD HEATMAP
+# ============================================================
+
+
+def test_workload_cells_week_and_month(client, world, db):  # type: ignore[no-untyped-def]
+    make_assessment(db, world.s1, effort=14, due=utcnow() + timedelta(days=3), title="Big")
+    cells = client.get(f"{API}/app/workload/cells", headers=world.h(world.student)).json()
+    assert len(cells) == 28 and sum(c["hours"] for c in cells) > 5
+    assert any("Big" in c["deadlines"] for c in cells)
+    week = client.get(f"{API}/app/workload/week", headers=world.h(world.student)).json()
+    assert week["students"] == 1 and len(week["days"]) == 7
+    month = client.get(f"{API}/app/workload/calendar?month={utcnow():%Y-%m}", headers=world.h(world.student)).json()
+    assert month["month"] == f"{utcnow():%Y-%m}"
+    assert client.get(f"{API}/app/workload/calendar?month=2026-13", headers=world.h(world.student)).status_code == 422
+    yearly = client.get(f"{API}/app/workload/monthly", headers=world.h(world.instructor)).json()
+    assert yearly["students"] == 12 and len(yearly["rows"][0]["hours"]) == 12
+
+
+def test_coordinator_views(client, world, db):  # type: ignore[no-untyped-def]
+    make_assessment(db, world.s1, kind="quiz", due=utcnow() + timedelta(days=1))
+    h = world.h(world.coordinator)
+    heat = client.get(f"{API}/app/coordinator/heatmap", headers=h).json()
+    assert {r["course"] for r in heat} == {"CSE470", "CSE422"}
+    assert sum(sum(r["months"]) for r in heat) == 1
+    cal = client.get(f"{API}/app/coordinator/calendar", headers=h).json()
+    assert len(cal["days"]) >= 28
+    dist = client.get(f"{API}/app/coordinator/deadline-distribution", headers=h).json()
+    assert len(dist) == 8 and sum(w["quizzes"] for w in dist) == 1
+    assert client.get(f"{API}/app/coordinator/heatmap", headers=world.h(world.student)).status_code == 403
+
+
+# ============================================================
+# FEATURE 13: DEADLINE CLASH AND OVERLOAD DETECTION
+# ============================================================
+
+
+def test_student_clash_alerts(client, world, db):  # type: ignore[no-untyped-def]
+    due = utcnow() + timedelta(days=5)
+    make_assessment(db, world.s1, kind="exam", weight=30, due=due, effort=30)
+    make_assessment(db, world.s2, kind="exam", weight=30, due=due + timedelta(hours=3), effort=30)
+    alerts = client.get(f"{API}/app/workload/clashes", headers=world.h(world.student)).json()
+    kinds = {a["type"] for a in alerts}
+    assert "exam_clash" in kinds and ({"excessive_workload", "major_assessments_week"} & kinds)
+
+
+def test_term_clash_pass_feeds_staff_alerts(client, world, db):  # type: ignore[no-untyped-def]
+    from app.controllers.controllers import term_clash_pass
+
+    due = utcnow() + timedelta(days=6)
+    make_assessment(db, world.s1, kind="exam", weight=30, due=due)
+    make_assessment(db, world.s2, kind="exam", weight=30, due=due + timedelta(hours=1))
+    assert term_clash_pass(db, world.inst.id, "run-1") == 1
+    assert term_clash_pass(db, world.inst.id, "run-1") == 0  # idempotent per run
+    alerts = client.get(f"{API}/app/workload/clashes", headers=world.h(world.instructor)).json()
+    assert alerts[0]["type"] == "exam_clash" and "12 students" in alerts[0]["title"]
+
+
+# ============================================================
+# FEATURE 14: SMART STUDY PLANNER
+# ============================================================
+
+
+def test_planner_generate_accept_move_delete(client, world, db):  # type: ignore[no-untyped-def]
+    make_assessment(db, world.s1, effort=6, due=utcnow() + timedelta(days=6), title="Plan me")
+    h = hdr(world, world.student)
+    summary = client.post(f"{API}/study-plan/regenerate", headers=h).json()
+    assert summary["created"] >= 1 and summary["unscheduled"] == []
+    blocks = client.post(f"{API}/app/study-blocks/generate", headers=h).json()
+    assert blocks and all(b["taskTitle"] == "Plan me" for b in blocks) and all(b["aiGenerated"] for b in blocks)
+    first = blocks[0]
+    assert client.post(f"{API}/app/study-blocks/{first['id']}/accept", headers=h).json()["accepted"] is True
+    moved = client.patch(f"{API}/app/study-blocks/{first['id']}", headers=h,
+                         json={"date": first["date"], "startTime": "06:00", "endTime": "07:00"})
+    assert moved.status_code == 200 and moved.json()["startTime"] == "06:00"
+    if len(blocks) > 1:
+        second = blocks[1]
+        clash = client.patch(f"{API}/app/study-blocks/{second['id']}", headers=h,
+                             json={"date": first["date"], "startTime": "06:30", "endTime": "07:30"})
+        assert clash.status_code == 409
+    assert client.delete(f"{API}/app/study-blocks/{first['id']}", headers=h).json() == {"deleted": True}
+    assert client.get(f"{API}/app/study-blocks", headers=world.h(world.instructor)).status_code == 403
+
+
+def test_planner_respects_logged_time(client, world, db):  # type: ignore[no-untyped-def]
+    a = make_assessment(db, world.s1, effort=2, due=utcnow() + timedelta(days=4))
+    h = hdr(world, world.student)
+    client.post(f"{API}/app/timer-sessions", headers=h, json={"taskId": str(a.id), "minutes": 120, "mode": "focus"})
+    assert client.post(f"{API}/study-plan/regenerate", headers=h).json()["created"] == 0
+
+
+# ============================================================
+# FEATURE 15: CROSS-COURSE WORKLOAD BALANCING
+# ============================================================
+
+
+def test_instructor_workload_and_swap_review(client, world, db):  # type: ignore[no-untyped-def]
+    from app.models.models import DeadlineChangeRequest
+
+    rows = client.get(f"{API}/app/instructor-workload", headers=world.h(world.coordinator)).json()
+    ivan = next(r for r in rows if r["instructor"] == "Ivan Instructor")
+    assert ivan["courses"] == 1 and ivan["students"] == 12 and ivan["weeklyHours"] == 3.0  # 1.5 h class + 1.5 h prep
+    a = make_assessment(db, world.s1)
+    swap = DeadlineChangeRequest(assessment_id=a.id, requested_by=world.instructor.id,
+                                 proposed_due_at=a.due_at + timedelta(days=3), reason="Clashes with CSE422 exam")
+    db.add(swap)
+    db.flush()
+    listed = client.get(f"{API}/app/deadline-swaps", headers=world.h(world.coordinator)).json()
+    assert listed[0]["status"] == "pending"
+    decided = client.post(f"{API}/app/deadline-swaps/{swap.id}/review", headers=hdr(world, world.coordinator),
+                          json={"decision": "approved", "comment": "Moved to avoid the clash"}).json()
+    assert decided["status"] == "approved"
+    db.refresh(a)
+    assert a.due_at == swap.proposed_due_at and a.version == 2
+    again = client.post(f"{API}/app/deadline-swaps/{swap.id}/review", headers=hdr(world, world.coordinator),
+                        json={"decision": "rejected", "comment": "Too late now"})
+    assert again.status_code == 409
+
+
+# ============================================================
+# FEATURE 16: TIME TRACKING PER TASK
+# ============================================================
+
+
+def test_timer_sessions_and_advisor_view(client, world, db):  # type: ignore[no-untyped-def]
+    from app.models.models import UserPreferences
+
+    a = make_assessment(db, world.s1, effort=5, title="Timed")
+    h = hdr(world, world.student)
+    assert client.post(f"{API}/app/timer-sessions", headers=h, json={"taskId": str(a.id), "minutes": 25,
+                                                                       "mode": "break"}).json() == {"stored": False}
+    saved = client.post(f"{API}/app/timer-sessions", headers=h, json={"taskId": str(a.id), "minutes": 50, "mode": "focus"})
+    assert saved.status_code == 201 and saved.json()["minutes"] == 50 and saved.json()["courseCode"] == "CSE470"
+    assert client.get(f"{API}/app/timer-sessions", headers=h).json()[0]["taskTitle"] == "Timed"
+    advisor = world.h(world.advisor)
+    assert client.get(f"{API}/app/advisees/{world.student.id}/time-tracking", headers=advisor).status_code == 404
+    db.get(UserPreferences, world.student.id).advisor_visibility = "detail"
+    db.flush()
+    out = client.get(f"{API}/app/advisees/{world.student.id}/time-tracking", headers=advisor).json()
+    row = next(r for r in out["rows"] if r["title"] == "Timed")
+    assert row["loggedHours"] == 0.83 and row["estimateSource"] == "instructor"
+    assert db.scalar(select(AuditEvent).where(AuditEvent.action == "read.advisee_time_logs")) is not None
