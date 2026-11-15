@@ -3,15 +3,14 @@ user's own prediction data, and a missing local model falls back to rule-based a
 
 import pytest
 
-from app.controllers.providers import chatbot as chatbot_provider
-from app.controllers.services import chatbot
+from controllers import controller_support, providers
 
 
 @pytest.fixture(autouse=True)
 def no_local_model(monkeypatch):  # type: ignore[no-untyped-def]
     # Never reach a real Ollama from tests: the engine is "unavailable" unless a test installs one.
     def unavailable(system, history):  # type: ignore[no-untyped-def]
-        raise chatbot_provider.EngineUnavailable("ollama_not_running")
+        raise providers.EngineUnavailable("ollama_not_running")
 
     monkeypatch.setattr(chatbot_provider, "chat", unavailable)
     monkeypatch.setattr(chatbot_provider, "engine_override", None)
@@ -100,9 +99,9 @@ def test_chat_info_lists_suggestions_and_engine_status(client, world):
     assert len(body["suggestions"]) == 3 and "available" in body["engine"]
 
 
-@pytest.mark.parametrize("role", list(chatbot.SPECS))
+@pytest.mark.parametrize("role", list(controller_support.SPECS))
 def test_rule_answers_cover_every_role_payload(role):  # type: ignore[no-untyped-def]
     # Each role's fallback copes with an empty forecast and a typical question.
     data = {"model": {"name": "M", "method": "rule_fallback", "features": []}, "predictions": {"summary": "S"}}
     for q in ("Which first?", "How does it work?", "Show all", "How many are there?"):
-        assert chatbot.rule_answer(role, data, q)
+        assert controller_support.rule_answer(role, data, q)

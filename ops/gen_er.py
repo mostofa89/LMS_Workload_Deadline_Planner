@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pathlib
 
-import app.models.models  # noqa: F401  - registers every module's models on Base.metadata
 from app.database import Base
 
 

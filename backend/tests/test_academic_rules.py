@@ -9,10 +9,10 @@ import pytest
 import time_machine
 from sqlalchemy import select
 
-from app.controllers.data_types import PolicyValues
-from app.controllers.domains.grading import adjusted_score, evaluate_late
-from app.models.models import AuditEvent, LatePolicy, Notification
+from app.models import AuditEvent, LatePolicy, Notification
 from app.utils import utcnow
+from controllers.controller_support import PolicyValues
+from controllers.controllers import adjusted_score, evaluate_late
 from tests.factories import make_assessment, request_extension
 
 API = "/api/v1"
@@ -268,7 +268,7 @@ def test_reschedule_needs_confirmation_and_notifies_students(client, world, db):
 
 
 def test_scheduled_publication_job(client, world, db):
-    from app.controllers.domains.assessments import publish_scheduled
+    from controllers.controllers import publish_scheduled
 
     h = world.h(world.instructor)
     a = client.post(

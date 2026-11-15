@@ -10,10 +10,10 @@ import pyotp
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
-from app.controllers.ics import build_ics
-from app.controllers.providers.calendar import SimulatedCalendarProvider
-from app.models.models import Notification
+from app.models import Notification
 from app.utils import utcnow
+from controllers.controller_support import build_ics
+from controllers.providers import SimulatedCalendarProvider
 from tests.factories import PASSWORD, make_assessment, request_extension, reschedule
 
 API = "/api/v1"
@@ -80,8 +80,6 @@ def test_stored_text_is_returned_verbatim_not_rendered(client, world, db):
 
 
 def test_internal_errors_do_not_leak_details(client, world, monkeypatch):
-    from app.controllers.domains import workload as service
-
     monkeypatch.setattr(service, "dashboard", lambda *a, **k: 1 / 0)
     from fastapi.testclient import TestClient
 
@@ -351,7 +349,6 @@ def test_models_match_migrations(engine):
     from alembic.autogenerate import compare_metadata
     from alembic.migration import MigrationContext
 
-    import app.models.models  # noqa: F401
     from app.database import Base
 
     with engine.connect() as c:
@@ -412,7 +409,7 @@ def test_e2e_student_extension_to_grade(client, world, db, mfa_mandatory):
 
 
 def test_e2e_admin_invites_user_who_sets_password(client, world, db):
-    from app.models.models import NotificationDelivery
+    from app.models import NotificationDelivery
 
     ah = world.h(world.admin)
     u = client.post(

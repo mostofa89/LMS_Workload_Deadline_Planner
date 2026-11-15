@@ -10,12 +10,10 @@ from zoneinfo import ZoneInfo
 import pytest
 import time_machine
 
-from app.controllers import workload_math
-from app.controllers.domains.clashes import term_pass
-from app.controllers.formatting import clashes
-from app.controllers.services import workload as calc
-from app.controllers.services import workload as planner
 from app.utils import utcnow
+from controllers import controller_support, workload_math
+from controllers.controllers import term_pass
+from controllers.formatting import clashes
 from tests.factories import make_assessment
 
 API = "/api/v1"
@@ -66,16 +64,16 @@ def test_thresholds_are_configurable_and_validated(client, world):
 def test_effort_spreads_evenly_over_window():
     tz = ZoneInfo("UTC")
     due = datetime(2026, 11, 20, 0, 0, tzinfo=UTC)
-    d = calc.distribute(7.0, due, None, 7, tz)
+    d = controller_support.distribute(7.0, due, None, 7, tz)
     assert len(d) == 7 and all(abs(v - 1.0) < 1e-9 for v in d.values())
-    assert sum(calc.distribute(6.0, due, due - timedelta(days=2), 7, tz).values()) == pytest.approx(6.0)
-    assert calc.distribute(3.0, due, due, 7, tz) == {date(2026, 11, 20): 3.0}
+    assert sum(controller_support.distribute(6.0, due, due - timedelta(days=2), 7, tz).values()) == pytest.approx(6.0)
+    assert controller_support.distribute(3.0, due, due, 7, tz) == {date(2026, 11, 20): 3.0}
 
 
 def test_effort_distribution_is_exact_on_dst_day():
     tz = ZoneInfo("America/New_York")  # 2026-03-08 has 23 hours
     due = datetime(2026, 3, 9, 0, 0, tzinfo=tz)
-    d = calc.distribute(71.0, due, datetime(2026, 3, 6, 0, 0, tzinfo=tz), 7, tz)
+    d = controller_support.distribute(71.0, due, datetime(2026, 3, 6, 0, 0, tzinfo=tz), 7, tz)
     assert d[date(2026, 3, 8)] == pytest.approx(23.0)
     assert d[date(2026, 3, 7)] == pytest.approx(24.0)
 
@@ -126,7 +124,7 @@ def test_term_pass_is_idempotent(world, db):
 
 
 def test_suggestions_skip_weekends_and_holidays(client, world, db):
-    from app.models.models import Holiday
+    from app.models import Holiday
 
     base = (utcnow() + timedelta(days=14)).replace(hour=12, minute=0, second=0, microsecond=0)
     a = make_assessment(db, world.s1, kind="exam", weight=30, due=base, state="draft")
@@ -190,7 +188,9 @@ def test_planner_schedules_backward_before_buffer():
     tz = ZoneInfo("UTC")
     now = datetime(2026, 11, 2, 8, 0, tzinfo=UTC)
     due = datetime(2026, 11, 6, 12, 0, tzinfo=UTC)
-    res = planner.plan([_item(due, 3)], workload_math.PlanPrefs(buffer_hours=24, daily_max_hours=2), tz, now, [])
+    res = controller_support.plan(
+        [_item(due, 3)], workload_math.PlanPrefs(buffer_hours=24, daily_max_hours=2), tz, now, []
+    )
     assert sum((e - s).total_seconds() for _, s, e in res.blocks) == 3 * 3600
     assert all(e <= due - timedelta(hours=24) for _, s, e in res.blocks)
     assert max(e for _, _, e in res.blocks) > datetime(2026, 11, 4, 12, tzinfo=UTC)  # latest slots first
@@ -215,7 +215,7 @@ def test_planner_respects_quiet_hours_study_days_window_and_classes():
         daily_max_hours=3,
         buffer_hours=12,
     )
-    res = planner.plan([_item(due, 6)], prefs, tz, now, busy)
+    res = controller_support.plan([_item(due, 6)], prefs, tz, now, busy)
     for _, s, e in res.blocks:
         ls, le = s.astimezone(tz), e.astimezone(tz)
         assert ls.weekday() in {0, 2, 5}
@@ -227,7 +227,9 @@ def test_planner_reports_unscheduled_hours_and_missing_buffer():
     tz = ZoneInfo("UTC")
     now = datetime(2026, 11, 2, 20, 0, tzinfo=UTC)
     due = datetime(2026, 11, 3, 10, 0, tzinfo=UTC)
-    res = planner.plan([_item(due, 10)], workload_math.PlanPrefs(buffer_hours=24, daily_max_hours=2), tz, now, [])
+    res = controller_support.plan(
+        [_item(due, 10)], workload_math.PlanPrefs(buffer_hours=24, daily_max_hours=2), tz, now, []
+    )
     assert res.notes and sum(res.unscheduled.values()) > 0
 
 
@@ -235,7 +237,9 @@ def test_planner_is_dst_safe():
     tz = ZoneInfo("America/New_York")
     now = datetime(2026, 3, 7, 0, 0, tzinfo=tz)
     due = datetime(2026, 3, 10, 12, 0, tzinfo=tz)
-    res = planner.plan([_item(due, 4)], workload_math.PlanPrefs(buffer_hours=0, daily_max_hours=8), tz, now, [])
+    res = controller_support.plan(
+        [_item(due, 4)], workload_math.PlanPrefs(buffer_hours=0, daily_max_hours=8), tz, now, []
+    )
     assert sum((e - s).total_seconds() for _, s, e in res.blocks) == 4 * 3600
 
 

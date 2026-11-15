@@ -9,12 +9,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import func, select
 
-from app.controllers.controllers import notify, quiet_hours_end
-from app.controllers.domains.notifications import process_due_deliveries, run_escalations, send_reminders
-from app.controllers.providers.email import SimulatedEmailProvider
-from app.controllers.services.email import deliver
-from app.models.models import DueDateOverride, EscalationAlert, Notification, NotificationDelivery, UserPreferences
+from app.models import DueDateOverride, EscalationAlert, Notification, NotificationDelivery, UserPreferences
 from app.utils import utcnow
+from controllers.controller_support import deliver, notify, quiet_hours_end
+from controllers.controllers import process_due_deliveries, run_escalations, send_reminders
+from controllers.providers import SimulatedEmailProvider
 from tests.factories import make_assessment
 
 API = "/api/v1"
@@ -190,7 +189,7 @@ def test_missed_and_repeated_missed_escalations(client, world, db):
 
 # JOB-01 ledger idempotency and retry after failure
 def test_run_once_is_idempotent_and_retries_failed_runs(db):
-    from app.controllers.services.tasks import run_once
+    from controllers.controller_support import run_once
 
     calls = []
     assert run_once("t", "k", lambda s: calls.append(1) or 1, db)["skipped"] is False
@@ -217,7 +216,7 @@ def test_job_tasks_run_end_to_end(world, db):
 
 def test_beat_schedule_covers_every_periodic_job():
     from app import worker as tasks
-    from app.controllers.services.tasks import celery_app
+    from controllers.controller_support import celery_app
 
     sched = celery_app.conf.beat_schedule
     names = {e["task"] for e in sched.values()}
@@ -284,25 +283,25 @@ def test_real_celery_worker_roundtrip():
 def test_queued_delivery_wakes_worker_after_commit_only(world, db, monkeypatch):
     from sqlalchemy.orm import Session
 
-    from app.controllers.services import tasks as queue
-    from app.controllers.services.tasks import celery_app
+    from controllers import controller_support
+    from controllers.controller_support import celery_app
 
     world.student.preferences.quiet_hours_start = None
     world.student.preferences.quiet_hours_end = None
     db.flush()
     notify(db, world.student, "assessment_published", {"title": "X", "course": "C", "due": "soon"})
-    assert "lms.deliver_now" in db.info.get(queue._POST_COMMIT, set())
+    assert "lms.deliver_now" in db.info.get(controller_support._POST_COMMIT, set())
 
     sent: list[str] = []
     monkeypatch.setattr(celery_app.conf, "task_always_eager", False)
     monkeypatch.setattr(celery_app, "send_task", lambda name, *a, **k: sent.append(name))
     s = Session()
-    queue.enqueue_after_commit(s, "lms.deliver_now")
-    queue.enqueue_after_commit(s, "lms.deliver_now")  # coalesced
+    controller_support.enqueue_after_commit(s, "lms.deliver_now")
+    controller_support.enqueue_after_commit(s, "lms.deliver_now")  # coalesced
     s.rollback()
     assert sent == []  # rolled back -> nothing queued
-    queue.enqueue_after_commit(s, "lms.deliver_now")
-    queue.enqueue_after_commit(s, "lms.deliver_now")
+    controller_support.enqueue_after_commit(s, "lms.deliver_now")
+    controller_support.enqueue_after_commit(s, "lms.deliver_now")
     s.commit()
     assert sent == ["lms.deliver_now"]
     s.close()

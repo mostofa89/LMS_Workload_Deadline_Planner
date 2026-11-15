@@ -9,10 +9,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.controllers.actions import sync_assignment
-from app.controllers.domains.access_control import ensure_system_roles
-from app.controllers.domains.identity import create_session
-from app.models.models import (
+from app.models import (
     AdvisorAssignment,
     Assessment,
     Cohort,
@@ -30,6 +27,8 @@ from app.models.models import (
 )
 from app.security import hash_password
 from app.utils import utcnow
+from controllers.controller_support import sync_assignment
+from controllers.controllers import create_session, ensure_system_roles
 
 PASSWORD = "Correct-horse-battery-42"
 _HASH: str | None = None

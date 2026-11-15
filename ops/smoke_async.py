@@ -83,7 +83,9 @@ with httpx.Client(timeout=30) as c:
     ok("channel delivery processed by the Celery worker (not inline)", processed)
     ok("delivered within seconds (woken after commit, not the minute sweep)", time.monotonic() - t_pub < 10)
     ok("security headers on API responses", "x-content-type-options" in {k.lower() for k in pub.headers})
-    bad = c.post(f"{API}/auth/login", json={"email": "amara.chen@demo.example.edu", "password": "wrong"}, headers=ORIGIN)
+    bad = c.post(
+        f"{API}/auth/login", json={"email": "amara.chen@demo.example.edu", "password": "wrong"}, headers=ORIGIN
+    )
     unknown = c.post(
         f"{API}/auth/login", json={"email": "nobody@demo.example.edu", "password": "wrong"}, headers=ORIGIN
     )

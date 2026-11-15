@@ -10,8 +10,8 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import text
 
 from app import database as dbmod
-from app import worker  # noqa: F401  (registers the background tasks that enqueue() looks up by name)
 from app.config import get_settings
+from app.exceptions import install_error_handlers
 from app.middleware import (
     BodySizeLimitMiddleware,
     Metrics,
@@ -20,14 +20,13 @@ from app.middleware import (
     RequestContextMiddleware,
     SecurityHeadersMiddleware,
 )
-from app.models import models as _models  # noqa: F401  (registers all models)
-from app.utils import configure_logging, install_error_handlers
+from app.utils import configure_logging
 
 API_PREFIX = "/api/v1"
 
 
 def _routers() -> list[APIRouter]:
-    from app.views.views import ROUTERS
+    from views.views import ROUTERS
 
     return ROUTERS
 
