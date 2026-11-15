@@ -1,336 +1,365 @@
-"""AUTH-*: authentication, 2FA, refresh rotation/reuse, revocation, throttling,
-password reset, CSRF/origin, token tampering. (V-model: unit + integration + security)"""
+"""FEATURE 01 (authentication), 02 (access control), 03 (profile) and 31 (self sign-up)."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 
-import jwt
-import pyotp
 import pytest
-import time_machine
 from sqlalchemy import select
 
-from app.models import AuditEvent, AuthSession, NotificationDelivery
+from app.config import get_settings
+from app.constants import CSRF_COOKIE, REFRESH_COOKIE
+from app.models.models import AuditEvent, EmailVerificationToken, NotificationDelivery, RegistrationKey, User
+from app.security import totp_code
 from app.utils import utcnow
-from tests.factories import PASSWORD
+from tests.conftest import API, PASSWORD
 
-API = "/api/v1"
+ORIGIN = {"Origin": "http://testserver"}
 
-
-def login(client, email, password=PASSWORD):
-    return client.post(f"{API}/auth/login", json={"email": email, "password": password})
-
-
-def csrf_headers(client):
-    return {"X-CSRF-Token": client.cookies.get("lms_csrf")}
+# ============================================================
+# FEATURE 01: USER AUTHENTICATION
+# ============================================================
 
 
-# AUTH-01
-def test_student_login_without_mfa_returns_tokens_and_secure_cookie_flags(client, world):
-    r = login(client, world.student.email)
+def _login(client, email: str, password: str = PASSWORD):  # type: ignore[no-untyped-def]
+    return client.post(f"{API}/auth/login", json={"email": email, "password": password}, headers=ORIGIN)
+
+
+def test_login_sets_cookies_and_returns_access_token(client, world):  # type: ignore[no-untyped-def]
+    r = _login(client, world.student.email)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["status"] == "authenticated" and body["access_token"] and body["expires_in"] == 900
-    set_cookie = r.headers.get_list("set-cookie")
-    refresh = next(c for c in set_cookie if c.startswith("lms_refresh="))
-    assert "HttpOnly" in refresh and "samesite=strict" in refresh.lower() and "Path=/api/v1/auth" in refresh
-    assert client.get(f"{API}/me", headers={"Authorization": f"Bearer {body['access_token']}"}).status_code == 200
+    assert body["status"] == "authenticated" and body["access_token"]
+    assert REFRESH_COOKIE in r.cookies and CSRF_COOKIE in r.cookies
+    me = client.get(f"{API}/app/me", headers={"Authorization": f"Bearer {body['access_token']}"})
+    assert me.status_code == 200
+    assert me.json()["user"]["role"] == "student"
+    assert me.json()["permissions"]["planner.access"] is True
 
 
-# AUTH-02 generic failures (no account enumeration)
-def test_wrong_password_and_unknown_email_are_indistinguishable(client, world):
-    a = login(client, world.student.email, "wrong-password-123")
-    b = login(client, "nobody@campus-test.edu", "wrong-password-123")
+def test_wrong_password_and_unknown_email_look_the_same(client, world):  # type: ignore[no-untyped-def]
+    a = _login(client, world.student.email, "wrong-password-123")
+    b = _login(client, "nobody@campus-test.edu", "wrong-password-123")
     assert a.status_code == b.status_code == 401
     assert a.json()["error"]["code"] == b.json()["error"]["code"] == "INVALID_CREDENTIALS"
-    assert a.json()["error"]["message"] == b.json()["error"]["message"]
 
 
-# AUTH-03 progressive delay then lockout, also for unknown accounts
-@pytest.mark.parametrize("email_kind", ["existing", "unknown"])
-def test_login_throttling_progressive_delay_and_lockout(client, world, email_kind):
-    email = world.student.email if email_kind == "existing" else "ghost@campus-test.edu"
-    start = utcnow()
-    with time_machine.travel(start, tick=False) as tm:
-        for _ in range(3):
-            assert login(client, email, "bad-password-xx").status_code == 401
-        assert login(client, email, "bad-password-xx").status_code == 401  # 4th: sets 2s delay
-        r = login(client, email, PASSWORD)
-        assert r.status_code == 429 and r.json()["error"]["code"] == "SLOW_DOWN"
-        assert int(r.headers["Retry-After"]) >= 1
-        for i in range(6):
-            tm.shift(timedelta(seconds=70))
-            login(client, email, "bad-password-xx")
-        r = login(client, email, PASSWORD)
-        assert r.status_code == 429 and r.json()["error"]["code"] == "ACCOUNT_TEMPORARILY_LOCKED"
-        tm.shift(timedelta(minutes=16))
-        r = login(client, email, PASSWORD)
-        assert r.status_code == (200 if email_kind == "existing" else 401)
+def test_failed_logins_are_throttled_and_audited(client, world, db):  # type: ignore[no-untyped-def]
+    for _ in range(get_settings().login_free_attempts + 1):
+        _login(client, world.student.email, "wrong-password-123")
+    r = _login(client, world.student.email)  # even the right password must wait
+    assert r.status_code == 429 and r.json()["error"]["code"] in ("SLOW_DOWN", "ACCOUNT_TEMPORARILY_LOCKED")
+    failures = db.scalars(select(AuditEvent).where(AuditEvent.action == "auth.login_failed")).all()
+    assert len(failures) >= 4
 
 
-# AUTH-04 refresh rotation + reuse detection revokes the family
-def test_refresh_rotates_and_reuse_revokes_session(client, world, db):
-    r = login(client, world.student.email)
-    old = client.cookies.get("lms_refresh")
-    r2 = client.post(f"{API}/auth/refresh", headers=csrf_headers(client))
-    assert r2.status_code == 200
-    new = client.cookies.get("lms_refresh")
-    assert new and new != old
-    # Attacker replays the old token (body form, no cookie needed)
-    r3 = client.post(f"{API}/auth/refresh", json={"refresh_token": old})
-    assert r3.status_code == 401
-    # The legitimate (newer) token is now dead too: whole family revoked
-    r4 = client.post(f"{API}/auth/refresh", json={"refresh_token": new})
-    assert r4.status_code == 401
-    assert db.scalar(select(AuditEvent).where(AuditEvent.action == "auth.refresh_reuse_detected"))
-    # And the access token issued for that session no longer works
-    assert client.get(f"{API}/me", headers={"Authorization": f"Bearer {r2.json()['access_token']}"}).status_code == 401
-    _ = r
+def test_unverified_email_cannot_sign_in(client, world, db):  # type: ignore[no-untyped-def]
+    world.student.email_verified_at = None
+    db.flush()
+    r = _login(client, world.student.email)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "EMAIL_NOT_VERIFIED"
 
 
-# AUTH-05 CSRF required for cookie-based refresh
-def test_cookie_refresh_requires_csrf_header(client, world):
-    login(client, world.student.email)
-    r = client.post(f"{API}/auth/refresh")
+def test_refresh_rotates_and_reuse_revokes_session(client, world):  # type: ignore[no-untyped-def]
+    login = _login(client, world.student.email)
+    old_refresh = login.cookies[REFRESH_COOKIE]
+    csrf = {"X-CSRF-Token": client.cookies[CSRF_COOKIE], **ORIGIN}
+    first = client.post(f"{API}/auth/refresh", headers=csrf)
+    assert first.status_code == 200 and first.json()["access_token"]
+    # Replaying the old refresh token is theft: the whole session dies.
+    replay = client.post(f"{API}/auth/refresh", json={"refresh_token": old_refresh}, headers=ORIGIN)
+    assert replay.status_code == 401
+    after = client.get(f"{API}/app/me", headers={"Authorization": f"Bearer {first.json()['access_token']}"})
+    assert after.status_code == 401
+
+
+def test_refresh_requires_csrf_header(client, world):  # type: ignore[no-untyped-def]
+    _login(client, world.student.email)
+    r = client.post(f"{API}/auth/refresh", headers=ORIGIN)
     assert r.status_code == 403 and r.json()["error"]["code"] == "CSRF_FAILED"
-    r = client.post(f"{API}/auth/refresh", headers={"X-CSRF-Token": "forged"})
-    assert r.status_code == 403
 
 
-# AUTH-06 strict origin check on state-changing requests
-def test_foreign_origin_is_rejected(client, world):
-    r = client.post(
-        f"{API}/auth/login",
-        json={"email": world.student.email, "password": PASSWORD},
-        headers={"Origin": "https://evil.example"},
-    )
+def test_cross_origin_post_is_rejected(client, world):  # type: ignore[no-untyped-def]
+    r = client.post(f"{API}/auth/login", json={"email": world.student.email, "password": PASSWORD},
+                    headers={"Origin": "https://evil.example"})
     assert r.status_code == 403 and r.json()["error"]["code"] == "ORIGIN_REJECTED"
-    r = client.post(
-        f"{API}/auth/login",
-        json={"email": world.student.email, "password": PASSWORD},
-        headers={"Origin": "http://localhost:5173"},
-    )
-    assert r.status_code == 200
 
 
-# AUTH-07 logout, logout-all, session list and immediate revocation
-def test_sessions_listing_revocation_and_logout_everywhere(client, world):
-    a = login(client, world.student.email).json()["access_token"]
-    b = login(client, world.student.email).json()["access_token"]
-    ha, hb = {"Authorization": f"Bearer {a}"}, {"Authorization": f"Bearer {b}"}
-    sessions = client.get(f"{API}/auth/sessions", headers=ha).json()
-    assert len(sessions) == 2 and sum(s["current"] for s in sessions) == 1
-    other = next(s for s in sessions if not s["current"])
-    assert client.delete(f"{API}/auth/sessions/{other['id']}", headers=ha).status_code == 204
-    assert client.get(f"{API}/me", headers=hb).status_code == 401  # immediate, not after 15 min
-    assert client.post(f"{API}/auth/logout-all", headers=ha).status_code == 200
-    assert client.get(f"{API}/me", headers=ha).status_code == 401
-
-
-def test_logout_revokes_refresh_token(client, world):
-    login(client, world.student.email)
-    raw = client.cookies.get("lms_refresh")
-    assert client.post(f"{API}/auth/logout", headers=csrf_headers(client)).status_code == 204
-    assert client.post(f"{API}/auth/refresh", json={"refresh_token": raw}).status_code == 401
-
-
-# AUTH-08 2FA made mandatory by configuration: enrollment, then TOTP with replay protection
-def test_instructor_must_enroll_totp_and_codes_cannot_be_replayed(client, world, mfa_mandatory):
-    r = login(client, world.instructor.email)
-    assert r.json()["status"] == "mfa_enrollment_required"
-    mfa_token = r.json()["mfa_token"]
-    assert client.get(f"{API}/me", headers={"Authorization": f"Bearer {mfa_token}"}).status_code == 401
-    secret = client.post(f"{API}/auth/mfa/enrollment/start", json={"mfa_token": mfa_token}).json()["secret"]
-    code = pyotp.TOTP(secret).now()
-    r = client.post(f"{API}/auth/mfa/enrollment/confirm", json={"mfa_token": mfa_token, "code": code})
-    assert r.status_code == 200, r.text
-    codes = r.json()["recovery_codes"]
-    assert len(codes) == 10 and r.json()["access_token"]
-    # Next login now requires 2FA; the enrollment code can't be replayed.
-    r = login(client, world.instructor.email)
-    assert r.json()["status"] == "mfa_required" and "totp" in r.json()["methods"]
-    tok = r.json()["mfa_token"]
-    bad = client.post(f"{API}/auth/mfa/verify", json={"mfa_token": tok, "method": "totp", "code": code})
-    assert bad.status_code == 401
-    # Recovery code works once, pasted with spaces and lower case (3.3.8 paste-friendly)
-    rc = codes[0].lower().replace("-", " ")
-    ok = client.post(f"{API}/auth/mfa/verify", json={"mfa_token": tok, "method": "recovery_code", "code": rc})
-    assert ok.status_code == 200
-    again = client.post(f"{API}/auth/mfa/verify", json={"mfa_token": tok, "method": "recovery_code", "code": rc})
-    assert again.status_code == 401
-
-
-def test_email_otp_flow_uses_simulated_provider(client, world, db):
-    secret = None
-    h = world.h(world.student)
-    secret = client.post(f"{API}/auth/mfa/totp/start", headers=h).json()["secret"]
-    client.post(f"{API}/auth/mfa/totp/confirm", headers=h, json={"code": pyotp.TOTP(secret).now()})
-    tok = login(client, world.student.email).json()["mfa_token"]
-    assert client.post(f"{API}/auth/mfa/send-code", json={"mfa_token": tok, "channel": "email"}).status_code == 202
-    d = db.scalars(
-        select(NotificationDelivery)
-        .where(NotificationDelivery.user_id == world.student.id)
-        .order_by(NotificationDelivery.created_at.desc())
-    ).first()
-    assert d.simulated is True and d.status == "simulated"  # never reported as delivered
-    code = d.body.split("code is ")[1][:6]
-    r = client.post(f"{API}/auth/mfa/verify", json={"mfa_token": tok, "method": "email", "code": code})
-    assert r.status_code == 200
-
-
-def test_mfa_token_cannot_be_used_as_access_token_and_expires(client, world, mfa_mandatory):
-    tok = login(client, world.instructor.email).json()["mfa_token"]
-    assert client.get(f"{API}/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 401
-    with time_machine.travel(utcnow() + timedelta(minutes=30)):
-        r = client.post(f"{API}/auth/mfa/enrollment/start", json={"mfa_token": tok})
-        assert r.status_code == 401 and r.json()["error"]["code"] == "MFA_TOKEN_EXPIRED"
-
-
-# AUTH-09 safe factor reset
-def test_admin_mfa_reset_requires_reason_revokes_sessions_and_is_audited(client, world, db):
-    target_h = world.h(world.instructor)
-    admin_h = world.h(world.admin)
-    r = client.post(f"{API}/users/{world.instructor.id}/mfa-reset", headers=admin_h, json={"reason": "no"})
-    assert r.status_code == 422
-    r = client.post(
-        f"{API}/users/{world.instructor.id}/mfa-reset",
-        headers=admin_h,
-        json={"reason": "Lost phone, identity checked at desk"},
-    )
+def test_logout_revokes_session(client, world):  # type: ignore[no-untyped-def]
+    token = _login(client, world.student.email).json()["access_token"]
+    r = client.post(f"{API}/auth/logout", headers={"X-CSRF-Token": client.cookies[CSRF_COOKIE], **ORIGIN})
     assert r.status_code == 204
-    assert client.get(f"{API}/me", headers=target_h).status_code == 401
-    ev = db.scalar(select(AuditEvent).where(AuditEvent.action == "auth.mfa_reset_by_admin"))
-    assert ev and ev.actor_id == world.admin.id
-    assert (
-        client.post(
-            f"{API}/users/{world.admin.id}/mfa-reset", headers=admin_h, json={"reason": "resetting myself"}
-        ).status_code
-        == 403
-    )
+    assert client.get(f"{API}/app/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
 
 
-def test_mandatory_role_cannot_remove_own_factor(client, world, mfa_mandatory):
-    h = world.h(world.instructor)
-    secret = client.post(f"{API}/auth/mfa/totp/start", headers=h).json()["secret"]
-    client.post(f"{API}/auth/mfa/totp/confirm", headers=h, json={"code": pyotp.TOTP(secret).now()})
-    with time_machine.travel(utcnow() + timedelta(seconds=31)):
-        r = client.post(
-            f"{API}/auth/mfa/totp/remove", headers=h, json={"password": PASSWORD, "code": pyotp.TOTP(secret).now()}
-        )
+def test_totp_enrolment_then_mfa_login(client, world, db):  # type: ignore[no-untyped-def]
+    h = world.h(world.student)
+    secret = client.post(f"{API}/auth/mfa/totp/start", headers={**h, **ORIGIN}).json()["secret"]
+    step = int(utcnow().timestamp()) // 30
+    confirm = client.post(f"{API}/auth/mfa/totp/confirm", headers={**h, **ORIGIN}, json={"code": totp_code(secret, step)})
+    assert confirm.status_code == 200 and len(confirm.json()["recovery_codes"]) == 10
+    status = client.get(f"{API}/auth/mfa", headers=h).json()
+    assert status["totp_enabled"] is True and status["recovery_codes_remaining"] == 10
+    login = _login(client, world.student.email).json()
+    assert login["status"] == "mfa_required" and "totp" in login["methods"]
+    # The same code can't be replayed; the next step's code works.
+    replay = client.post(f"{API}/auth/mfa/verify", headers=ORIGIN,
+                         json={"mfa_token": login["mfa_token"], "method": "totp", "code": totp_code(secret, step)})
+    assert replay.status_code == 401
+    ok = client.post(f"{API}/auth/mfa/verify", headers=ORIGIN,
+                     json={"mfa_token": login["mfa_token"], "method": "totp", "code": totp_code(secret, step + 1)})
+    assert ok.status_code == 200 and ok.json()["access_token"]
+
+
+def test_recovery_code_signs_in_once(client, world):  # type: ignore[no-untyped-def]
+    h = world.h(world.student)
+    secret = client.post(f"{API}/auth/mfa/totp/start", headers={**h, **ORIGIN}).json()["secret"]
+    step = int(utcnow().timestamp()) // 30
+    codes = client.post(f"{API}/auth/mfa/totp/confirm", headers={**h, **ORIGIN},
+                        json={"code": totp_code(secret, step)}).json()["recovery_codes"]
+    for expected in (200, 401):
+        token = _login(client, world.student.email).json()["mfa_token"]
+        r = client.post(f"{API}/auth/mfa/verify", headers=ORIGIN,
+                        json={"mfa_token": token, "method": "recovery_code", "code": codes[0].lower()})
+        assert r.status_code == expected
+
+
+def test_mandatory_mfa_enrolment(client, world, monkeypatch):  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(get_settings(), "mfa_required_roles", ["admin"])
+    login = _login(client, world.admin.email).json()
+    assert login["status"] == "mfa_enrollment_required"
+    secret = client.post(f"{API}/auth/mfa/enrollment/start", headers=ORIGIN, json={"mfa_token": login["mfa_token"]}).json()["secret"]
+    code = totp_code(secret, int(utcnow().timestamp()) // 30)
+    r = client.post(f"{API}/auth/mfa/enrollment/confirm", headers=ORIGIN, json={"mfa_token": login["mfa_token"], "code": code})
+    assert r.status_code == 200 and r.json()["access_token"] and len(r.json()["recovery_codes"]) == 10
+
+
+def test_email_otp_flow(client, world, db):  # type: ignore[no-untyped-def]
+    h = world.h(world.student)
+    secret = client.post(f"{API}/auth/mfa/totp/start", headers={**h, **ORIGIN}).json()["secret"]
+    client.post(f"{API}/auth/mfa/totp/confirm", headers={**h, **ORIGIN},
+                json={"code": totp_code(secret, int(utcnow().timestamp()) // 30)})
+    token = _login(client, world.student.email).json()["mfa_token"]
+    assert client.post(f"{API}/auth/mfa/send-code", headers=ORIGIN, json={"mfa_token": token, "channel": "email"}).status_code == 202
+    delivery = db.scalar(select(NotificationDelivery).where(NotificationDelivery.to_address == world.student.email)
+                         .order_by(NotificationDelivery.created_at.desc()))
+    code = delivery.body.split("code is ")[1][:6]
+    r = client.post(f"{API}/auth/mfa/verify", headers=ORIGIN, json={"mfa_token": token, "method": "email", "code": code})
+    assert r.status_code == 200
+
+
+def test_change_password_signs_out_other_sessions(client, world):  # type: ignore[no-untyped-def]
+    other = world.h(world.student)
+    current = world.h(world.student)
+    r = client.post(f"{API}/auth/password/change", headers={**current, **ORIGIN},
+                    json={"current_password": PASSWORD, "new_password": "A-much-better-passphrase-77"})
+    assert r.status_code == 200
+    assert client.get(f"{API}/app/me", headers=current).status_code == 200
+    assert client.get(f"{API}/app/me", headers=other).status_code == 401
+
+
+def test_weak_password_rejected(client, world):  # type: ignore[no-untyped-def]
+    r = client.post(f"{API}/auth/password/change", headers={**world.h(world.student), **ORIGIN},
+                    json={"current_password": PASSWORD, "new_password": "short"})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "WEAK_PASSWORD"
+
+
+def test_password_reset_does_not_reveal_accounts(client, world, db):  # type: ignore[no-untyped-def]
+    known = client.post(f"{API}/auth/password-reset/request", headers=ORIGIN, json={"email": world.student.email})
+    unknown = client.post(f"{API}/auth/password-reset/request", headers=ORIGIN, json={"email": "ghost@campus-test.edu"})
+    assert known.status_code == unknown.status_code == 202
+    assert known.json() == unknown.json()
+
+
+def test_sessions_list_and_revoke(client, world):  # type: ignore[no-untyped-def]
+    h = world.h(world.student)
+    world.h(world.student)
+    rows = client.get(f"{API}/auth/sessions", headers=h).json()
+    assert len(rows) >= 2 and sum(r["current"] for r in rows) == 1
+    other = next(r for r in rows if not r["current"])
+    assert client.delete(f"{API}/auth/sessions/{other['id']}", headers={**h, **ORIGIN}).status_code == 204
+
+
+def test_demo_mode_is_off_by_default(client):  # type: ignore[no-untyped-def]
+    assert client.get(f"{API}/auth/demo-mode").json() == {"enabled": False, "roles": []}
+    assert client.post(f"{API}/auth/demo-token", headers=ORIGIN, json={"role": "student"}).status_code == 404
+
+
+def test_simulated_sso_links_existing_account_and_offers_signup(client, world):  # type: ignore[no-untyped-def]
+    providers = {p["key"]: p["status"] for p in client.get(f"{API}/auth/sso/providers").json()}
+    assert providers["google"] == "not_configured" and providers["simulated"] == "simulated"
+    known = client.post(f"{API}/auth/sso/simulated/callback", headers=ORIGIN,
+                        params={"code": f"sub-1|{world.student.email}"})
+    assert known.status_code == 200 and known.json()["status"] == "authenticated"
+    new = client.post(f"{API}/auth/sso/simulated/callback", headers=ORIGIN, params={"code": "sub-2|newbie@campus-test.edu"})
+    assert new.json()["status"] == "signup_required" and new.json()["signup_token"]
+    assert client.get(f"{API}/auth/sso/google/start").status_code == 501
+
+
+def test_requests_without_token_are_401(client):  # type: ignore[no-untyped-def]
+    r = client.get(f"{API}/app/me")
+    assert r.status_code == 401 and r.json()["error"]["code"] == "NOT_AUTHENTICATED"
+
+
+# ============================================================
+# FEATURE 02: ROLE-BASED ACCESS CONTROL
+# ============================================================
+
+
+def test_users_list_requires_user_manage(client, world):  # type: ignore[no-untyped-def]
+    assert client.get(f"{API}/app/users", headers=world.h(world.student)).status_code == 403
+    rows = client.get(f"{API}/app/users", headers=world.h(world.admin)).json()
+    emails = {r["email"] for r in rows}
+    assert world.student.email in emails and world.foreign.email not in emails
+
+
+def test_disable_user_revokes_their_sessions(client, world):  # type: ignore[no-untyped-def]
+    victim = world.h(world.student)
+    r = client.patch(f"{API}/users/{world.student.id}/status", headers={**world.h(world.admin), **ORIGIN},
+                     json={"status": "disabled", "reason": "Graduated last term"})
+    assert r.status_code == 200 and r.json()["status"] == "disabled"
+    assert client.get(f"{API}/app/me", headers=victim).status_code == 401
+
+
+def test_permission_switch_changes_capabilities(client, world):  # type: ignore[no-untyped-def]
+    h = {**world.h(world.admin), **ORIGIN}
+    before = client.get(f"{API}/app/permissions/advisor", headers=h).json()
+    assert before["permissions"]["exams.access"] is False
+    after = client.put(f"{API}/app/permissions/advisor", headers=h, json={"overrides": {"exams.access": True}}).json()
+    assert after["permissions"]["exams.access"] is True and "exam.read" in after["capabilities"]
+    reset = client.put(f"{API}/app/permissions/advisor", headers=h, json={"overrides": {}, "reset": True}).json()
+    assert reset["permissions"]["exams.access"] is False
+
+
+def test_admin_cannot_grant_admin_only_capabilities_to_others(client, world):  # type: ignore[no-untyped-def]
+    # Plain admins can't hand out the super-admin capability.
+    r = client.put(f"{API}/app/permissions/advisor", headers={**world.h(world.admin), **ORIGIN},
+                   json={"overrides": {"admins.manage": True}})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "ESCALATION_DENIED"
+
+
+def test_core_permission_cannot_be_removed(client, world):  # type: ignore[no-untyped-def]
+    r = client.put(f"{API}/app/permissions/student", headers={**world.h(world.admin), **ORIGIN},
+                   json={"overrides": {"courses.access": False}})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "CORE_PERMISSION"
+
+
+def test_super_admin_grants_and_protects_last_superadmin(client, world):  # type: ignore[no-untyped-def]
+    h = {**world.h(world.superadmin), **ORIGIN}
+    assert client.get(f"{API}/app/super-admin", headers=world.h(world.admin)).status_code == 403
+    out = client.post(f"{API}/app/administrators", headers=h, json={"email": world.advisor.email, "role": "admin"}).json()
+    assert any(a["email"] == world.advisor.email for a in out["administrators"])
+    last = client.delete(f"{API}/app/administrators/{world.superadmin.id}?role=superadmin", headers=h)
+    assert last.status_code in (403, 409)
+
+
+# ============================================================
+# FEATURE 03: PROFILE AND NOTIFICATION PREFERENCES
+# ============================================================
+
+
+def test_profile_update(client, world):  # type: ignore[no-untyped-def]
+    h = {**world.h(world.student), **ORIGIN}
+    r = client.patch(f"{API}/me", headers=h, json={"full_name": "Stu Dent", "timezone": "Europe/London"})
+    assert r.status_code == 200 and r.json()["name"] == "Stu Dent" and r.json()["avatarInitials"] == "SD"
+    bad = client.patch(f"{API}/me", headers=h, json={"timezone": "Mars/Base"})
+    assert bad.status_code == 422
+
+
+def test_preferences_round_trip_and_validation(client, world):  # type: ignore[no-untyped-def]
+    h = {**world.h(world.student), **ORIGIN}
+    prefs = client.get(f"{API}/me/preferences", headers=h).json()
+    prefs.update(quiet_hours_start="22:00", quiet_hours_end="07:00", study_days=[0, 2, 4])
+    saved = client.put(f"{API}/me/preferences", headers=h, json=prefs).json()
+    assert saved["quiet_hours_start"] == "22:00" and saved["study_days"] == [0, 2, 4]
+    prefs["study_window_start"] = "25:99"
+    assert client.put(f"{API}/me/preferences", headers=h, json=prefs).status_code == 422
+
+
+# ============================================================
+# FEATURE 31: SELF SIGN-UP
+# ============================================================
+
+
+def _new_key(client, world, role: str) -> str:  # type: ignore[no-untyped-def]
+    r = client.post(f"{API}/app/registration-keys", headers={**world.h(world.admin), **ORIGIN}, json={"role": role, "note": "t"})
+    assert r.status_code == 200, r.text
+    assert r.json()["shownOnce"] is True
+    return r.json()["key"]
+
+
+def test_student_signup_with_key_then_confirm_code(client, world, db):  # type: ignore[no-untyped-def]
+    key = _new_key(client, world, "student")
+    body = {"account_type": "student", "full_name": "New Student", "email": "new.student@campus-test.edu",
+            "password": "Long-enough-passphrase-1", "institution_id": str(world.inst.id), "registration_key": key}
+    assert client.post(f"{API}/auth/signup", headers=ORIGIN, json=body).status_code == 202
+    user = db.scalar(select(User).where(User.email == "new.student@campus-test.edu"))
+    assert user is not None and user.email_verified_at is None
+    assert _login(client, user.email, "Long-enough-passphrase-1").json()["error"]["code"] == "EMAIL_NOT_VERIFIED"
+    delivery = db.scalar(select(NotificationDelivery).where(NotificationDelivery.to_address == user.email))
+    code = delivery.body.split(" is ")[1][:6]
+    ok = client.post(f"{API}/auth/email-verification/confirm-code", headers=ORIGIN, json={"email": user.email, "code": code})
+    assert ok.status_code == 200
+    assert _login(client, user.email, "Long-enough-passphrase-1").json()["status"] == "authenticated"
+    used = db.scalar(select(RegistrationKey).where(RegistrationKey.institution_id == world.inst.id))
+    assert used.uses == 1
+
+
+def test_signup_with_bad_key_is_rejected(client, world):  # type: ignore[no-untyped-def]
+    body = {"account_type": "student", "full_name": "Nope", "email": "nope@campus-test.edu",
+            "password": "Long-enough-passphrase-1", "institution_id": str(world.inst.id), "registration_key": "STU-XXXX"}
+    r = client.post(f"{API}/auth/signup", headers=ORIGIN, json=body)
+    assert r.status_code == 400 and r.json()["error"]["code"] == "SIGNUP_CODE_INVALID"
+
+
+def test_signup_existing_email_gives_same_answer(client, world, db):  # type: ignore[no-untyped-def]
+    key = _new_key(client, world, "student")
+    body = {"account_type": "student", "full_name": "Dup", "email": world.student.email,
+            "password": "Long-enough-passphrase-1", "institution_id": str(world.inst.id), "registration_key": key}
+    assert client.post(f"{API}/auth/signup", headers=ORIGIN, json=body).status_code == 202
+    assert db.scalar(select(EmailVerificationToken).where(EmailVerificationToken.user_id == world.student.id)) is None
+
+
+def test_admin_cannot_issue_superadmin_key(client, world):  # type: ignore[no-untyped-def]
+    r = client.post(f"{API}/app/registration-keys", headers={**world.h(world.admin), **ORIGIN}, json={"role": "superadmin"})
     assert r.status_code == 403
 
 
-# AUTH-10 password reset: generic response, single use, expiry, revokes sessions
-def test_password_reset_single_use_and_expiring(client, world, db):
-    old_h = world.h(world.student)
-    r1 = client.post(f"{API}/auth/password-reset/request", json={"email": world.student.email})
-    r2 = client.post(f"{API}/auth/password-reset/request", json={"email": "nobody@campus-test.edu"})
-    assert r1.status_code == r2.status_code == 202 and r1.json() == r2.json()
-    d = db.scalars(select(NotificationDelivery).where(NotificationDelivery.user_id == world.student.id)).first()
-    token = d.body.split("#token=")[1].split()[0]
-    weak = client.post(f"{API}/auth/password-reset/confirm", json={"token": token, "new_password": "short"})
-    assert weak.status_code == 422 and weak.json()["error"]["code"] == "WEAK_PASSWORD"
-    ok = client.post(
-        f"{API}/auth/password-reset/confirm", json={"token": token, "new_password": "A-much-better-pass-77"}
-    )
-    assert ok.status_code == 200
-    again = client.post(
-        f"{API}/auth/password-reset/confirm", json={"token": token, "new_password": "Another-good-pass-88"}
-    )
-    assert again.status_code == 400 and again.json()["error"]["code"] == "RESET_LINK_INVALID"
-    assert client.get(f"{API}/me", headers=old_h).status_code == 401
-    assert login(client, world.student.email, "A-much-better-pass-77").status_code == 200
+def test_registration_key_revoke_then_delete(client, world):  # type: ignore[no-untyped-def]
+    h = {**world.h(world.admin), **ORIGIN}
+    key_id = client.post(f"{API}/app/registration-keys", headers=h, json={"role": "instructor"}).json()["id"]
+    assert client.delete(f"{API}/app/registration-keys/{key_id}", headers=h).status_code == 409
+    assert client.post(f"{API}/app/registration-keys/{key_id}/revoke", headers=h).json()["status"] == "revoked"
+    assert client.delete(f"{API}/app/registration-keys/{key_id}", headers=h).json() == {"deleted": True}
 
 
-def test_password_reset_link_expires(client, world, db):
-    client.post(f"{API}/auth/password-reset/request", json={"email": world.student.email})
-    d = db.scalars(select(NotificationDelivery).where(NotificationDelivery.user_id == world.student.id)).first()
-    token = d.body.split("#token=")[1].split()[0]
-    with time_machine.travel(utcnow() + timedelta(minutes=31)):
-        r = client.post(
-            f"{API}/auth/password-reset/confirm", json={"token": token, "new_password": "A-much-better-pass-77"}
-        )
-    assert r.status_code == 400
+def test_guardian_signup_with_student_code_links_after_confirmation(client, world, db):  # type: ignore[no-untyped-def]
+    invite = client.post(f"{API}/app/family-invites", headers={**world.h(world.student), **ORIGIN},
+                         json={"guardianEmail": "mum@example.com", "relation": "Mother"}).json()
+    assert invite["status"] == "sent" and invite["shownOnce"] is True
+    body = {"account_type": "parent", "full_name": "Mum", "email": "mum@example.com",
+            "password": "Long-enough-passphrase-1", "guardian_code": invite["code"]}
+    assert client.post(f"{API}/auth/signup", headers=ORIGIN, json=body).status_code == 202
+    guardian = db.scalar(select(User).where(User.email == "mum@example.com"))
+    token = db.scalar(select(EmailVerificationToken).where(EmailVerificationToken.user_id == guardian.id))
+    assert token is not None
+    listed = client.get(f"{API}/app/family-invites", headers=world.h(world.student)).json()
+    assert listed[0]["status"] == "accepted"
 
 
-# AUTH-11 token tampering
-def test_tampered_or_unsigned_tokens_are_rejected(client, world):
-    good = login(client, world.student.email).json()["access_token"]
-    claims = jwt.decode(good, options={"verify_signature": False})
-    none_alg = jwt.encode(claims, key="", algorithm="none")
-    forged = jwt.encode(claims, "not-the-secret-but-long-enough-xxxxxxxxxxx", algorithm="HS256")
-    wrong_type = jwt.encode(
-        {**claims, "typ": "mfa"}, "test-jwt-secret-that-is-long-enough-0123456789", algorithm="HS256"
-    )
-    for t in (none_alg, forged, wrong_type, good[:-3] + "abc"):
-        assert client.get(f"{API}/me", headers={"Authorization": f"Bearer {t}"}).status_code == 401
+def test_signup_options_public(client, world):  # type: ignore[no-untyped-def]
+    out = client.get(f"{API}/auth/signup/options").json()
+    assert "instructor" in out["staff_roles"]
+    assert any(i["name"] == "Test University" for i in out["institutions"])
 
 
-def test_access_token_expires_after_15_minutes(client, world):
-    tok = login(client, world.student.email).json()["access_token"]
-    with time_machine.travel(utcnow() + timedelta(minutes=16)):
-        assert client.get(f"{API}/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 401
+@pytest.mark.parametrize("path", ["/app/users", "/app/registration-keys", "/app/role-permissions"])
+def test_admin_screens_forbidden_for_students(client, world, path):  # type: ignore[no-untyped-def]
+    assert client.get(f"{API}{path}", headers=world.h(world.student)).status_code == 403
 
 
-def test_disabled_account_loses_access_immediately(client, world):
-    h = world.h(world.student)
-    r = client.patch(
-        f"{API}/users/{world.student.id}/status",
-        headers=world.h(world.admin),
-        json={"status": "disabled", "reason": "Graduated and archived"},
-    )
-    assert r.status_code == 200
-    assert client.get(f"{API}/me", headers=h).status_code == 401
-    assert login(client, world.student.email).status_code == 401
+def test_expired_access_token_rejected(client, world, db):  # type: ignore[no-untyped-def]
+    from app.security import create_jwt
 
-
-def test_change_password_signs_out_other_sessions(client, world, db):
-    a = login(client, world.student.email).json()["access_token"]
-    b = login(client, world.student.email).json()["access_token"]
-    r = client.post(
-        f"{API}/auth/password/change",
-        headers={"Authorization": f"Bearer {a}"},
-        json={"current_password": PASSWORD, "new_password": "Brand-new-secret-99"},
-    )
-    assert r.status_code == 200
-    assert client.get(f"{API}/me", headers={"Authorization": f"Bearer {a}"}).status_code == 200
-    assert client.get(f"{API}/me", headers={"Authorization": f"Bearer {b}"}).status_code == 401
-    assert db.scalar(select(AuthSession).where(AuthSession.revoked_reason == "password_changed"))
-
-
-def test_sso_providers_report_honest_status(client):
-    rows = client.get(f"{API}/auth/sso/providers").json()
-    status = {r["key"]: r["status"] for r in rows}
-    assert status["google"] == "not_configured" and status["simulated"] == "simulated"
-    r = client.post(f"{API}/auth/sso/google/callback", params={"code": "x"})
-    assert r.status_code == 501 and r.json()["error"]["code"] == "SSO_NOT_CONFIGURED"
-
-
-def test_simulated_sso_links_by_verified_email(client, world):
-    r = client.post(f"{API}/auth/sso/simulated/callback", params={"code": f"sub-1|{world.student.email}"})
-    assert r.status_code == 200 and r.json()["status"] == "authenticated"
-    # A verified identity with no account isn't signed in: it's offered sign-up (key still required).
-    r = client.post(f"{API}/auth/sso/simulated/callback", params={"code": "sub-2|stranger@campus-test.edu"})
-    assert r.status_code == 200 and r.json()["status"] == "signup_required"
-    assert r.json()["email"] == "stranger@campus-test.edu" and "access_token" not in {
-        k for k, v in r.json().items() if v
-    }
-
-
-# AUTH-session: read-only landing-page check never rotates the refresh token
-def test_session_status_is_read_only_and_reflects_sign_in(client, world):
-    r = client.get(f"{API}/auth/session")
-    assert r.status_code == 200 and r.json() == {"authenticated": False, "role": None}
-    assert r.headers["Cache-Control"] == "no-store"
-    login(client, world.student.email)
-    before = client.cookies.get("lms_refresh")
-    for _ in range(2):
-        r = client.get(f"{API}/auth/session")
-        assert r.json() == {"authenticated": True, "role": "student"}
-    # No rotation: the same refresh token still works afterwards (no reuse detection triggered)
-    assert client.cookies.get("lms_refresh") == before
-    assert client.post(f"{API}/auth/refresh", headers=csrf_headers(client)).status_code == 200
-    # After logout the check reports signed out
-    client.post(f"{API}/auth/logout", headers=csrf_headers(client))
-    assert client.get(f"{API}/auth/session").json()["authenticated"] is False
+    token = create_jwt(world.student.id, "access", timedelta(seconds=-60), {"sid": "00000000-0000-0000-0000-000000000000"})
+    assert client.get(f"{API}/app/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401

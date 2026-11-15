@@ -1,6 +1,7 @@
-"""MODELS - every SQLAlchemy model (the M in MVC). One section per domain.
+"""Every database table, as SQLAlchemy 2.0 models.
 
-Sections are ordered by feature: SHARED first, then F1 … F25, then the extra features (F26–F31, ML).
+Sections follow the feature registry (COMMON, FEATURE 01 … FEATURE 32). The schema is owned by the
+Alembic migrations in migrations/versions; these models must stay identical to it.
 """
 
 from __future__ import annotations
@@ -75,7 +76,6 @@ class GuardianLink(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 # Models: sessions, rotating refresh tokens, second factors, recovery codes,
 # OTP challenges, password reset tokens, login throttling, SSO identities.
 #
@@ -83,7 +83,6 @@ class GuardianLink(UUIDPk, Timestamps, Base):
 # Fernet ciphertext (TOTP secrets). Plaintext secrets are never persisted.
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 class AuthSession(UUIDPk, Timestamps, Base):
     """One login = one session = one refresh-token family."""
 
@@ -101,7 +100,6 @@ class AuthSession(UUIDPk, Timestamps, Base):
     tokens: Mapped[list[RefreshToken]] = relationship(cascade="all, delete-orphan")
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 class RefreshToken(UUIDPk, Base):
     __tablename__ = "refresh_tokens"
     session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("auth_sessions.id", ondelete="CASCADE"), index=True)
@@ -112,7 +110,6 @@ class RefreshToken(UUIDPk, Base):
     replaced_by_id: Mapped[uuid.UUID | None] = mapped_column()
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 class MfaFactor(UUIDPk, Timestamps, Base):
     __tablename__ = "mfa_factors"
     __table_args__ = (UniqueConstraint("user_id", "kind"),)
@@ -123,7 +120,6 @@ class MfaFactor(UUIDPk, Timestamps, Base):
     last_used_step: Mapped[int | None] = mapped_column(Integer)  # TOTP replay protection
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 class RecoveryCode(UUIDPk, Base):
     __tablename__ = "recovery_codes"
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -131,7 +127,6 @@ class RecoveryCode(UUIDPk, Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 class OtpChallenge(UUIDPk, Timestamps, Base):
     __tablename__ = "otp_challenges"
     EXPIRY_MINUTES = 10
@@ -144,7 +139,6 @@ class OtpChallenge(UUIDPk, Timestamps, Base):
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 class PasswordResetToken(UUIDPk, Timestamps, Base):
     __tablename__ = "password_reset_tokens"
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -153,7 +147,6 @@ class PasswordResetToken(UUIDPk, Timestamps, Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 class EmailVerificationToken(UUIDPk, Timestamps, Base):
     """Single-use, hashed, expiring proof that the user controls `email`."""
 
@@ -168,7 +161,6 @@ class EmailVerificationToken(UUIDPk, Timestamps, Base):
     code_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 class LoginThrottle(Base):
     """Keyed by digest of normalized email and by client IP, so throttling
     applies identically to existing and non-existing accounts."""
@@ -181,7 +173,6 @@ class LoginThrottle(Base):
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 class SsoIdentity(UUIDPk, Timestamps, Base):
     __tablename__ = "sso_identities"
     __table_args__ = (UniqueConstraint("provider", "subject"),)
@@ -190,8 +181,6 @@ class SsoIdentity(UUIDPk, Timestamps, Base):
     subject: Mapped[str] = mapped_column(String(255))
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 class CourseLesson(UUIDPk, Timestamps, Base):
     __tablename__ = "course_lessons"
     __table_args__ = (CheckConstraint("kind IN ('video','pdf','reading','quiz')", name="lesson_kind"),)
@@ -203,7 +192,6 @@ class CourseLesson(UUIDPk, Timestamps, Base):
     module: Mapped[CourseModule] = relationship(back_populates="lessons")
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 class LessonProgress(Base):
     __tablename__ = "lesson_progress"
     lesson_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("course_lessons.id", ondelete="CASCADE"), primary_key=True)
@@ -216,15 +204,10 @@ class LessonProgress(Base):
 # ============================================================
 
 
-# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
-# Feature F3 / FR-03 — Profile and Notification Preferences (Owner: Member 1)
-# Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 # Models: users, roles, capabilities, scoped role grants, preferences,
 # advisor assignments and guardian links.
 
 
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
-# Feature F3 / FR-03 — Profile and Notification Preferences (Owner: Member 1)
 class User(UUIDPk, Timestamps, Base):
     __tablename__ = "users"
     institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id"), index=True)
@@ -258,7 +241,6 @@ class User(UUIDPk, Timestamps, Base):
     )
 
 
-# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
 class Role(UUIDPk, Timestamps, Base):
     __tablename__ = "roles"
     __table_args__ = (UniqueConstraint("institution_id", "key"),)
@@ -273,8 +255,6 @@ class Role(UUIDPk, Timestamps, Base):
     capabilities: Mapped[list[RoleCapability]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 
 
-# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
-# Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 class PermissionOverride(Timestamps, Base):
     """Per-institution changes to a BUILT-IN role's capabilities, made by an administrator from the
     Roles & permissions page: {capability: true (added) | false (removed)}. Custom roles are edited
@@ -289,14 +269,12 @@ class PermissionOverride(Timestamps, Base):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
-# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
 class RoleCapability(Base):
     __tablename__ = "role_capabilities"
     role_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True)
     capability: Mapped[str] = mapped_column(String(60), primary_key=True)
 
 
-# Feature F2 / FR-02 — Role-Based Access Control (Owner: Member 1)
 class UserRole(UUIDPk, Timestamps, Base):
     """A role granted to a user over a data scope.
 
@@ -326,14 +304,10 @@ class UserRole(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F3 / FR-03 — Profile and Notification Preferences (Owner: Member 1)
-# Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
-# Feature F18 / FR-18 — Escalation Alerts (Owner: Member 4)
 # Models: in-app notifications, channel deliveries (with provider IDs,
 # status, retries and idempotency keys) and escalation alerts.
 
 
-# Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
 class Notification(UUIDPk, Timestamps, Base):
     __tablename__ = "notifications"
     __table_args__ = (Index("ix_notifications_user_created", "user_id", "created_at"),)
@@ -348,8 +322,6 @@ class Notification(UUIDPk, Timestamps, Base):
     idempotency_key: Mapped[str | None] = mapped_column(String(160), unique=True)
 
 
-# Feature F3 / FR-03 — Profile and Notification Preferences (Owner: Member 1)
-# Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
 class UserPreferences(Timestamps, Base):
     __tablename__ = "user_preferences"
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
@@ -380,7 +352,6 @@ class UserPreferences(Timestamps, Base):
 # ============================================================
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 # Models: institution structure, terms, courses, sections, enrollment,
 # instructor and TA assignments.
 #
@@ -394,7 +365,6 @@ class Institution(UUIDPk, Timestamps, Base):
     timezone: Mapped[str] = mapped_column(String(64), default="UTC")
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 class Department(UUIDPk, Timestamps, Base):
     __tablename__ = "departments"
     __table_args__ = (UniqueConstraint("institution_id", "code"),)
@@ -403,7 +373,6 @@ class Department(UUIDPk, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(200))
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 class Program(UUIDPk, Timestamps, Base):
     __tablename__ = "programs"
     __table_args__ = (UniqueConstraint("department_id", "code"),)
@@ -413,7 +382,6 @@ class Program(UUIDPk, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(200))
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 class Cohort(UUIDPk, Timestamps, Base):
     __tablename__ = "cohorts"
     __table_args__ = (UniqueConstraint("program_id", "code"),)
@@ -423,8 +391,6 @@ class Cohort(UUIDPk, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(200))
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
-# Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 class Term(UUIDPk, Timestamps, Base):
     __tablename__ = "terms"
     __table_args__ = (UniqueConstraint("institution_id", "code"),)
@@ -440,8 +406,6 @@ class Term(UUIDPk, Timestamps, Base):
     timetable_published_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
-# Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 class Holiday(UUIDPk, Timestamps, Base):
     __tablename__ = "holidays"
     __table_args__ = (UniqueConstraint("institution_id", "day"),)
@@ -450,8 +414,6 @@ class Holiday(UUIDPk, Timestamps, Base):
     name: Mapped[str] = mapped_column(String(100))
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
-# Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
 class Course(UUIDPk, Timestamps, Base):
     __tablename__ = "courses"
     __table_args__ = (UniqueConstraint("term_id", "code"),)
@@ -473,7 +435,6 @@ class Course(UUIDPk, Timestamps, Base):
     department: Mapped[Department] = relationship()
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 class Section(UUIDPk, Timestamps, Base):
     __tablename__ = "sections"
     __table_args__ = (UniqueConstraint("course_id", "code"),)
@@ -488,7 +449,6 @@ class Section(UUIDPk, Timestamps, Base):
     cohort: Mapped[Cohort | None] = relationship()
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 class Enrollment(UUIDPk, Timestamps, Base):
     __tablename__ = "enrollments"
     __table_args__ = (
@@ -503,7 +463,6 @@ class Enrollment(UUIDPk, Timestamps, Base):
     section: Mapped[Section] = relationship()
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 class InstructorAssignment(UUIDPk, Timestamps, Base):
     """Who teaches a section. Source of truth for teaching staff; creating or
     removing one also creates/removes the matching section-scoped role grant
@@ -517,7 +476,6 @@ class InstructorAssignment(UUIDPk, Timestamps, Base):
     assigned_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 class TAAssignment(UUIDPk, Timestamps, Base):
     """A teaching assistant on a section. `can_grade` narrows the TA grant:
     without it the TA may read submissions but not record grades."""
@@ -534,7 +492,6 @@ class TAAssignment(UUIDPk, Timestamps, Base):
 # direct messages. These back screens of the web UI that previously showed invented data.
 
 
-# Feature F4 / FR-04 — Course and Section Management (Owner: Member 2)
 class CourseModule(UUIDPk, Timestamps, Base):
     __tablename__ = "course_modules"
     course_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
@@ -550,17 +507,11 @@ class CourseModule(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F5 / FR-05 — Assessment and Deadline Creation (Owner: Member 2)
-# Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
-# Feature F9 / FR-09 — Project Milestones (Owner: Member 2)
-# Feature F10 / FR-10 — Task Effort Estimation (Owner: Member 3)
 # Models: assessments, late policies, milestones, submissions, per-student
 # due-date overrides (the mechanism that makes an approved extension shift the
 # late-penalty calculation).
 
 
-# Feature F5 / FR-05 — Assessment and Deadline Creation (Owner: Member 2)
-# Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
 class LatePolicy(UUIDPk, Timestamps, Base):
     """mode:
     - no_late: submissions after the effective due date are refused.
@@ -584,12 +535,6 @@ class LatePolicy(UUIDPk, Timestamps, Base):
     hard_cutoff_hours: Mapped[int | None] = mapped_column(Integer)
 
 
-# Feature F5 / FR-05 — Assessment and Deadline Creation (Owner: Member 2)
-# Feature F6 / FR-06 — Unified Deadline Calendar (Owner: Member 2)
-# Feature F11 / FR-11 — Personal Workload Dashboard (Owner: Member 3)
-# Feature F12 / FR-12 — Weekly Workload Heatmap (Owner: Member 3)
-# Feature F13 / FR-13 — Deadline Clash and Overload Detection (Owner: Member 3)
-# Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
 class Assessment(UUIDPk, Timestamps, Base):
     __tablename__ = "assessments"
     __table_args__ = (
@@ -629,8 +574,6 @@ class Assessment(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F6 / FR-06 — Unified Deadline Calendar (Owner: Member 2)
-# Feature F9 / FR-09 — Project Milestones (Owner: Member 2)
 class Milestone(UUIDPk, Timestamps, Base):
     __tablename__ = "milestones"
     assessment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"), index=True)
@@ -642,8 +585,6 @@ class Milestone(UUIDPk, Timestamps, Base):
     position: Mapped[int] = mapped_column(Integer, default=0)
 
 
-# Feature F6 / FR-06 — Unified Deadline Calendar (Owner: Member 2)
-# Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 class DueDateOverride(UUIDPk, Timestamps, Base):
     """Student-only deadline adjustment (from an approved extension or a
     staff accommodation). Effective due = override.due_at if present."""
@@ -663,11 +604,9 @@ class DueDateOverride(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 # Models: extension requests and their full decision history.
 
 
-# Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 class ExtensionRequest(UUIDPk, Timestamps, Base):
     __tablename__ = "extension_requests"
     __table_args__ = (
@@ -693,7 +632,6 @@ class ExtensionRequest(UUIDPk, Timestamps, Base):
     )
 
 
-# Feature F7 / FR-07 — Deadline Extension Workflow (Owner: Member 2)
 class ExtensionEvent(UUIDPk, Base):
     __tablename__ = "extension_events"
     request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("extension_requests.id", ondelete="CASCADE"), index=True)
@@ -710,9 +648,6 @@ class ExtensionEvent(UUIDPk, Base):
 # ============================================================
 
 
-# Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
-# Feature F11 / FR-11 — Personal Workload Dashboard (Owner: Member 3)
-# Feature F21 / FR-21 — Submission and Progress Analytics (Owner: Member 4)
 class Submission(UUIDPk, Timestamps, Base):
     __tablename__ = "submissions"
     __table_args__ = (
@@ -750,8 +685,6 @@ class Submission(UUIDPk, Timestamps, Base):
         return self.grade.graded_at if self.grade else None
 
 
-# Feature F8 / FR-08 — Late Submission Policies (Owner: Member 2)
-# Feature F21 / FR-21 — Submission and Progress Analytics (Owner: Member 4)
 class Grade(UUIDPk, Timestamps, Base):
     """One grade per submission (unique). adjusted = raw minus the late penalty
     unless waived. Recorded by an instructor or a TA with grading rights."""
@@ -774,7 +707,6 @@ class Grade(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F9 / FR-09 — Project Milestones (Owner: Member 2)
 class MilestoneDependency(Base):
     __tablename__ = "milestone_dependencies"
     milestone_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("milestones.id", ondelete="CASCADE"), primary_key=True)
@@ -786,16 +718,10 @@ class MilestoneDependency(Base):
 # ============================================================
 
 
-# Feature F10 / FR-10 — Task Effort Estimation (Owner: Member 3)
-# Feature F11 / FR-11 — Personal Workload Dashboard (Owner: Member 3)
-# Feature F12 / FR-12 — Weekly Workload Heatmap (Owner: Member 3)
-# Feature F13 / FR-13 — Deadline Clash and Overload Detection (Owner: Member 3)
-# Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
 # Workload models: effort estimates, actual effort logs, deadline-change
 # requests and clash records.
 
 
-# Feature F15 / FR-15 — Cross-Course Workload Balancing (Owner: Member 3)
 class DeadlineChangeRequest(UUIDPk, Timestamps, Base):
     """Tracked deadline-swap requests (cross-course balancing)."""
 
@@ -809,8 +735,6 @@ class DeadlineChangeRequest(UUIDPk, Timestamps, Base):
     decision_comment: Mapped[str | None] = mapped_column(Text)
 
 
-# Feature F10 / FR-10 — Task Effort Estimation (Owner: Member 3)
-# Feature F12 / FR-12 — Weekly Workload Heatmap (Owner: Member 3)
 class WorkloadEstimate(UUIDPk, Timestamps, Base):
     """History of effort estimates for an assessment. `assessments.
     estimated_effort_hours` holds the current instructor value used by the
@@ -829,7 +753,6 @@ class WorkloadEstimate(UUIDPk, Timestamps, Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
 
 
-# Feature F10 / FR-10 — Task Effort Estimation (Owner: Member 3)
 class StudentEstimate(UUIDPk, Timestamps, Base):
     """A student's own estimate of the time an assessment will take (F10). Every estimate or revision is a
     new row, so the history is kept; the latest row is the current estimate. Kept apart from the
@@ -848,7 +771,6 @@ class StudentEstimate(UUIDPk, Timestamps, Base):
     note: Mapped[str] = mapped_column(String(300), default="", server_default="")
 
 
-# Feature F10 / FR-10 — Task Effort Estimation (Owner: Member 3)
 class EffortLog(UUIDPk, Timestamps, Base):
     """A student's reported actual effort for one assessment (one row per
     student and assessment; re-reporting updates it). Timer/manual time
@@ -884,8 +806,6 @@ class AIUsageLog(UUIDPk, Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
-# Feature F11 / FR-11 — Personal Workload Dashboard (Owner: Member 3)
-# Feature F16 / FR-16 — Time Tracking per Task (Owner: Member 3)
 class TimeEntry(UUIDPk, Timestamps, Base):
     __tablename__ = "time_entries"
     __table_args__ = (
@@ -928,7 +848,6 @@ class AttendanceRecord(UUIDPk, Base):
 # ============================================================
 
 
-# Feature F13 / FR-13 — Deadline Clash and Overload Detection (Owner: Member 3)
 class ClashRecord(UUIDPk, Base):
     """Output of the scheduled term-wide clash pass (idempotent per run_key)."""
 
@@ -948,12 +867,9 @@ class ClashRecord(UUIDPk, Base):
 # ============================================================
 
 
-# Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
-# Feature F16 / FR-16 — Time Tracking per Task (Owner: Member 3)
 # Planner models: study plans, their study blocks, and time entries.
 
 
-# Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 class StudyPlan(UUIDPk, Timestamps, Base):
     """One generation run of the smart planner for a student. The newest plan
     is `active`; earlier ones are kept as `superseded` for history."""
@@ -970,7 +886,6 @@ class StudyPlan(UUIDPk, Timestamps, Base):
     notes: Mapped[list[str]] = mapped_column(JSON, default=list)
 
 
-# Feature F14 / FR-14 — Smart Study Planner (Owner: Member 3)
 class StudyBlock(UUIDPk, Timestamps, Base):
     __tablename__ = "study_blocks"
     __table_args__ = (
@@ -992,7 +907,6 @@ class StudyBlock(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F17 / FR-17 — Multi-Channel Reminders (Owner: Member 4)
 class NotificationDelivery(UUIDPk, Timestamps, Base):
     """status: queued | deferred | sent | delivered | failed | simulated | skipped"""
 
@@ -1023,7 +937,6 @@ class NotificationDelivery(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F18 / FR-18 — Escalation Alerts (Owner: Member 4)
 class EscalationAlert(UUIDPk, Timestamps, Base):
     """A rule-based alert about a student. Supports human review only."""
 
@@ -1043,12 +956,9 @@ class EscalationAlert(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
-# Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 # Models: group Kanban boards, announcements, assignment discussions.
 
 
-# Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 class Board(UUIDPk, Timestamps, Base):
     __tablename__ = "boards"
     section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id"), index=True)
@@ -1061,7 +971,6 @@ class Board(UUIDPk, Timestamps, Base):
     )
 
 
-# Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 class BoardMember(Base):
     __tablename__ = "board_members"
     board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("boards.id", ondelete="CASCADE"), primary_key=True)
@@ -1069,7 +978,6 @@ class BoardMember(Base):
     role: Mapped[str] = mapped_column(String(60), default="Member", server_default="Member")
 
 
-# Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 class BoardColumn(UUIDPk, Base):
     __tablename__ = "board_columns"
     board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("boards.id", ondelete="CASCADE"), index=True)
@@ -1077,7 +985,6 @@ class BoardColumn(UUIDPk, Base):
     position: Mapped[int] = mapped_column(Integer)
 
 
-# Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 class Card(UUIDPk, Timestamps, Base):
     __tablename__ = "cards"
     __table_args__ = (Index("ix_cards_column_pos", "column_id", "position"),)
@@ -1095,7 +1002,6 @@ class Card(UUIDPk, Timestamps, Base):
     position: Mapped[int] = mapped_column(Integer, default=0)
 
 
-# Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 class CardComment(UUIDPk, Timestamps, Base):
     __tablename__ = "card_comments"
     card_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cards.id", ondelete="CASCADE"), index=True)
@@ -1103,7 +1009,6 @@ class CardComment(UUIDPk, Timestamps, Base):
     body: Mapped[str] = mapped_column(Text)
 
 
-# Feature F19 / FR-19 — Group Project Task Board (Owner: Member 4)
 class CardActivity(UUIDPk, Base):
     __tablename__ = "card_activity"
     card_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cards.id", ondelete="CASCADE"), index=True)
@@ -1118,7 +1023,6 @@ class CardActivity(UUIDPk, Base):
 # ============================================================
 
 
-# Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 class Announcement(UUIDPk, Timestamps, Base):
     __tablename__ = "announcements"
     __table_args__ = (Index("ix_announcements_scope", "scope_type", "scope_id"),)
@@ -1132,7 +1036,6 @@ class Announcement(UUIDPk, Timestamps, Base):
     author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
 
 
-# Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 class DiscussionThread(UUIDPk, Timestamps, Base):
     __tablename__ = "discussion_threads"
     assessment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"), index=True)
@@ -1146,7 +1049,6 @@ class DiscussionThread(UUIDPk, Timestamps, Base):
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
-# Feature F20 / FR-20 — Announcements and Discussion Threads (Owner: Member 4)
 class DiscussionPost(UUIDPk, Timestamps, Base):
     __tablename__ = "discussion_posts"
     thread_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("discussion_threads.id", ondelete="CASCADE"), index=True)
@@ -1205,9 +1107,6 @@ class Message(UUIDPk, Base):
 # ============================================================
 
 
-# Feature F21 / FR-21 — Submission and Progress Analytics (Owner: Member 4)
-# Feature F22 / FR-22 — At-Risk Student Early Warning (Owner: Member 4)
-# Feature F23 / FR-23 — Report Export (Owner: Member 4)
 # Models: report export records (audited) and scheduled report deliveries.
 
 
@@ -1216,8 +1115,6 @@ class Message(UUIDPk, Base):
 # ============================================================
 
 
-# Feature F22 / FR-22 — At-Risk Student Early Warning (Owner: Member 4)
-# Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
 class AdvisorIntervention(UUIDPk, Timestamps, Base):
     __tablename__ = "advisor_interventions"
     __table_args__ = (Index("ix_interventions_student_created", "student_id", "created_at"),)
@@ -1232,8 +1129,7 @@ class AdvisorIntervention(UUIDPk, Timestamps, Base):
     risk_level_at_time: Mapped[str | None] = mapped_column(String(10))
 
 
-# Feature F22 / FR-22 — At-Risk Student Early Warning (Owner: Member 4)
-# Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
+# FEATURE 32: MACHINE-LEARNING MODELS (ML01-ML09)
 class MLPrediction(UUIDPk, Timestamps, Base):
     """Every served prediction, with the inputs and explanation used."""
 
@@ -1250,7 +1146,6 @@ class MLPrediction(UUIDPk, Timestamps, Base):
     requested_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
-# Feature F22 / FR-22 — At-Risk Student Early Warning (Owner: Member 4)
 class StudentRiskScore(UUIDPk, Timestamps, Base):
     __tablename__ = "student_risk_scores"
     __table_args__ = (Index("ix_student_risk_scores_student_computed", "student_id", "computed_at"),)
@@ -1270,7 +1165,6 @@ class StudentRiskScore(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F23 / FR-23 — Report Export (Owner: Member 4)
 class ReportExport(UUIDPk, Timestamps, Base):
     __tablename__ = "report_exports"
     requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
@@ -1284,7 +1178,6 @@ class ReportExport(UUIDPk, Timestamps, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-# Feature F23 / FR-23 — Report Export (Owner: Member 4)
 class ReportSchedule(UUIDPk, Timestamps, Base):
     __tablename__ = "report_schedules"
     owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), index=True)
@@ -1301,7 +1194,6 @@ class ReportSchedule(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F24 / FR-24 — Calendar Synchronization [extra feature, no owner in the team table]
 # Models: stored files, calendar connections and sync records, AI usage log.
 class StoredFile(UUIDPk, Timestamps, Base):
     __tablename__ = "stored_files"
@@ -1314,7 +1206,6 @@ class StoredFile(UUIDPk, Timestamps, Base):
     storage_key: Mapped[str] = mapped_column(String(300), unique=True)
 
 
-# Feature F24 / FR-24 — Calendar Synchronization [extra feature, no owner in the team table]
 class CalendarConnection(UUIDPk, Timestamps, Base):
     __tablename__ = "calendar_connections"
     __table_args__ = (UniqueConstraint("user_id", "provider"),)
@@ -1332,7 +1223,6 @@ class CalendarConnection(UUIDPk, Timestamps, Base):
     last_error: Mapped[str | None] = mapped_column(String(300))
 
 
-# Feature F24 / FR-24 — Calendar Synchronization [extra feature, no owner in the team table]
 class CalendarSyncRecord(UUIDPk, Timestamps, Base):
     """One row per (connection, source item): prevents duplicate events."""
 
@@ -1351,11 +1241,9 @@ class CalendarSyncRecord(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 # Models: institution settings overrides and job run ledger (idempotency).
 
 
-# Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 class InstitutionSetting(UUIDPk, Timestamps, Base):
     __tablename__ = "institution_settings"
     __table_args__ = (UniqueConstraint("institution_id", "key"),)
@@ -1365,11 +1253,9 @@ class InstitutionSetting(UUIDPk, Timestamps, Base):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
 
 
-# Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
-# Model: append-only audit events. Metadata is redacted before insert.
+# Append-only audit events. Metadata is redacted before insert.
 
 
-# Feature F25 / FR-25 — Audit Logs and System Configuration (Owner: Member 1)
 class AuditEvent(UUIDPk, Base):
     __tablename__ = "audit_events"
     __table_args__ = (
@@ -1392,29 +1278,11 @@ class AuditEvent(UUIDPk, Base):
 
 
 # ============================================================
-# FEATURE 26: ROLE DASHBOARDS
+# FEATURE 27: EXAM TIMETABLE
 # ============================================================
+# Registrar-scheduled exam sessions; the term's timetable is published via terms.timetable_published_at.
 
 
-# Feature F26 / FR-26 — Role Dashboards [extra feature, no owner in the team table]
-# Feature F11 / FR-11 — Personal Workload Dashboard (Owner: Member 3)
-# Dashboards own no tables.
-#
-# Every dashboard number is computed on request from the models of the modules
-# that own the data (assessments, workload, planner, extensions, notifications,
-# analytics, ml, support, advising, courses, users, audit), so a dashboard can
-# never drift from the records it summarises. This file exists to keep the
-# module's MVC shape (models / views / controllers / schemas) uniform.
-
-
-# Feature F27 / FR-27 — Exam Timetable [extra feature, no owner in the team table]
-# Feature F5 / FR-05 — Assessment and Deadline Creation (Owner: Member 2)
-# Exam models: registrar-scheduled exam sessions. The term's exam
-# timetable is published via `terms.timetable_published_at`.
-
-
-# Feature F6 / FR-06 — Unified Deadline Calendar (Owner: Member 2)
-# Feature F27 / FR-27 — Exam Timetable [extra feature, no owner in the team table]
 class ExamSession(UUIDPk, Timestamps, Base):
     """Registrar-scheduled sitting for an exam-type assessment."""
 
@@ -1438,7 +1306,6 @@ class ExamSession(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 class SupportTicket(UUIDPk, Timestamps, Base):
     __tablename__ = "support_tickets"
     __table_args__ = (
@@ -1463,7 +1330,6 @@ class SupportTicket(UUIDPk, Timestamps, Base):
     )
 
 
-# Feature F28 / FR-28 — Support Tickets [extra feature, no owner in the team table]
 class TicketEvent(UUIDPk, Timestamps, Base):
     """kind: created | comment | status | assigned | priority. `internal`
     comments are visible to support staff only, never to the requester."""
@@ -1483,13 +1349,10 @@ class TicketEvent(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
-# Feature F22 / FR-22 — At-Risk Student Early Warning (Owner: Member 4)
 # Advising models: recorded advisor interventions (meetings, outreach,
 # referrals). Visible to advisors assigned to the student; never to guardians.
 
 
-# Feature F29 / FR-29 — Advising and Interventions [extra feature, no owner in the team table]
 class AdvisorAssignment(UUIDPk, Timestamps, Base):
     __tablename__ = "advisor_assignments"
     __table_args__ = (UniqueConstraint("advisor_id", "student_id"),)
@@ -1503,7 +1366,6 @@ class AdvisorAssignment(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F30 / FR-30 — Global Search [extra feature, no owner in the team table]
 # Search has no tables of its own; it queries other modules' models.
 
 
@@ -1512,7 +1374,6 @@ class AdvisorAssignment(UUIDPk, Timestamps, Base):
 # ============================================================
 
 
-# Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 class RegistrationKey(UUIDPk, Timestamps, Base):
     """Admin-issued key that lets a person sign up into a staff role.
 
@@ -1537,7 +1398,6 @@ class RegistrationKey(UUIDPk, Timestamps, Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
-# Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
 class GuardianInvite(UUIDPk, Timestamps, Base):
     """A short code a student creates and gives to a parent/guardian.
 
@@ -1560,11 +1420,11 @@ class GuardianInvite(UUIDPk, Timestamps, Base):
 
 
 # ============================================================
-# FEATURE ML: MACHINE-LEARNING MODELS
+# FEATURE 32: MACHINE-LEARNING MODELS
 # ============================================================
 
 
-# Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
+# FEATURE 32: MACHINE-LEARNING MODELS (ML01-ML09)
 # ML models: registered model versions, prediction history, and the
 # student risk scores derived from them (or from the rule-based fallback).
 #
@@ -1573,7 +1433,7 @@ class GuardianInvite(UUIDPk, Timestamps, Base):
 # prediction triggers an academic decision automatically.
 
 
-# Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
+# FEATURE 32: MACHINE-LEARNING MODELS (ML01-ML09)
 class ModelVersion(UUIDPk, Timestamps, Base):
     __tablename__ = "model_versions"
     __table_args__ = (
@@ -1602,7 +1462,7 @@ class ModelVersion(UUIDPk, Timestamps, Base):
     notes: Mapped[str] = mapped_column(Text, default="")
 
 
-# Feature ML — Machine-Learning Models ML01-ML09 [extra feature, no owner in the team table]
+# FEATURE 32: MACHINE-LEARNING MODELS (ML01-ML09)
 class PersonalModel(UUIDPk, Timestamps, Base):
     """A model fitted to ONE person's own history (one row per user and kind).
 

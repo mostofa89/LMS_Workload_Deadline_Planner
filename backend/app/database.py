@@ -1,5 +1,8 @@
-"""Data-store connections: SQLAlchemy engine, request-scoped sessions, declarative base and mixins,
-and the shared Redis client (Celery broker, rate limits, realtime pub/sub)."""
+"""Database access: one SQLAlchemy engine, request-scoped sessions, the declarative base and column mixins.
+
+Transaction rule: a request gets one session; the view that handles it commits once at the end of a
+successful use case. Controllers flush but never commit, so a failure rolls the whole use case back.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +10,6 @@ import uuid
 from collections.abc import Iterator
 from datetime import datetime
 
-from redis import Redis
 from sqlalchemy import DateTime, MetaData, create_engine, func
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
@@ -39,29 +41,30 @@ class Timestamps:
 
 
 _engine: Engine | None = None
-_SessionLocal: sessionmaker[Session] | None = None
+_session_factory: sessionmaker[Session] | None = None
 
 
 def get_engine() -> Engine:
-    global _engine, _SessionLocal
+    global _engine, _session_factory
     if _engine is None:
         s = get_settings()
         _engine = create_engine(
             s.database_url, pool_pre_ping=True, pool_size=s.db_pool_size, max_overflow=s.db_max_overflow
         )
-        _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False, autoflush=False)
+        _session_factory = sessionmaker(bind=_engine, expire_on_commit=False, autoflush=False)
     return _engine
 
 
-def session_factory() -> sessionmaker[Session]:
+def new_session() -> Session:
+    """A session outside a request (worker jobs, seed script, tests)."""
     get_engine()
-    assert _SessionLocal is not None
-    return _SessionLocal
+    assert _session_factory is not None
+    return _session_factory()
 
 
 def get_db() -> Iterator[Session]:
-    """Request-scoped session. Services own commits (one transaction per use case)."""
-    db = session_factory()()
+    """FastAPI dependency: one session per request, rolled back on error, always closed."""
+    db = new_session()
     try:
         yield db
     except Exception:
@@ -69,14 +72,3 @@ def get_db() -> Iterator[Session]:
         raise
     finally:
         db.close()
-
-
-_redis: Redis | None = None
-
-
-def redis_conn() -> Redis:
-    """Process-wide Redis client, created on first use."""
-    global _redis
-    if _redis is None:
-        _redis = Redis.from_url(get_settings().redis_url, socket_timeout=5, socket_connect_timeout=3)
-    return _redis
