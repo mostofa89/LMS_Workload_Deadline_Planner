@@ -243,6 +243,7 @@ from app.models.models import (
     TicketEvent,
     TimeEntry,
     User,
+    UserPreferences,
     UserRole,
     WorkloadEstimate,
 )
@@ -3251,6 +3252,26 @@ def process_deliveries(db: Session, now: datetime | None = None, limit: int = 20
     return len(due)
 
 
+def send_digests(db: Session, now: datetime | None = None) -> int:
+    """Worker job: a daily (or Monday-weekly) summary of the coming week for users who asked for one."""
+    now = now or utcnow()
+    rows = db.execute(select(User, UserPreferences).join(UserPreferences, UserPreferences.user_id == User.id)
+                      .where(UserPreferences.digest.in_(("daily", "weekly")), User.status == "active")).all()
+    users = [u for u, pref in rows if pref.digest == "daily" or now.weekday() == 0]
+    if not users:
+        return 0
+    items = student_work_items(db, users, now - timedelta(days=8), now + timedelta(days=8), include_submitted=False)
+    sent = 0
+    for user in users:
+        week = h.week_summary(db, user, now.astimezone(zone(user.timezone)).date(), items[user.id])
+        summary = (f"This week: about {week['hours']:.1f} hours of estimated work, {week['major_due_count']} major deadlines. "
+                   f"Your week looks {week['level']}.")
+        period = user.preferences.digest if user.preferences else "daily"
+        if h.notify(db, user, "digest", {"period": period, "summary": summary}, idempotency_key=f"digest:{user.id}:{now.date()}"):
+            sent += 1
+    return sent
+
+
 # ============================================================
 # FEATURE 18: ESCALATION ALERTS
 # ============================================================
@@ -4182,6 +4203,25 @@ def student_risk(db: Session, student: User, now: datetime | None = None) -> dic
     return h.risk_for_students(db, [student], now)[student.id]
 
 
+def advisor_risk_review(db: Session, now: datetime | None = None) -> int:
+    """Worker job (weekly): tell each advisor how many advisees are at high risk. Names stay on the dashboard."""
+    now = now or utcnow()
+    by_advisor: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+    for advisor_id, student_id in db.execute(select(AdvisorAssignment.advisor_id, AdvisorAssignment.student_id)
+                                             .where(AdvisorAssignment.active.is_(True))):
+        by_advisor[advisor_id].append(student_id)
+    people = load_users(db, set(by_advisor) | {s for ids in by_advisor.values() for s in ids})
+    sent = 0
+    for advisor_id, student_ids in by_advisor.items():
+        students = [people[s] for s in student_ids if s in people]
+        risks = h.risk_for_students(db, students, now) if students else {}
+        high = sum(1 for r in risks.values() if r["level"] == "high")
+        advisor = people.get(advisor_id)
+        if high and advisor and h.notify(db, advisor, "risk_review", {"count": high}, idempotency_key=f"risk-review:{advisor_id}:{now:%G-W%V}"):
+            sent += 1
+    return sent
+
+
 def students_at_risk(db: Session, p: Principal) -> list[dict[str, Any]]:
     """Named early-warning list (risk.read in scope, or assigned advisees). Viewing is audited."""
     if not (p.has("risk.read") or p.has("student.read_assigned")):
@@ -4654,6 +4694,23 @@ def update_threshold(db: Session, p: Principal, threshold_id: str, raw: str) -> 
         parsed = {**get_setting(db, p.institution_id, key), sub: parsed}
     h.set_setting(db, p, key, parsed)
     return next(t for t in system_thresholds(db, p) if t["id"] == threshold_id)
+
+
+
+def retention_cleanup(db: Session, now: datetime | None = None) -> dict[str, int]:
+    """Worker job (nightly): expired sessions and one-time tokens go after 30 days; stored copies of simulated
+    email bodies after 7 days."""
+    now = now or utcnow()
+    cutoff = now - timedelta(days=30)
+    counts = {
+        "sessions": db.execute(delete(AuthSession).where(AuthSession.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
+        "otp": db.execute(delete(OtpChallenge).where(OtpChallenge.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
+        "reset_tokens": db.execute(delete(PasswordResetToken).where(PasswordResetToken.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
+        "verification_tokens": db.execute(delete(EmailVerificationToken).where(EmailVerificationToken.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
+        "bodies_scrubbed": db.execute(update(NotificationDelivery).where(
+            NotificationDelivery.created_at < now - timedelta(days=7), NotificationDelivery.body.is_not(None)).values(body=None)).rowcount,  # type: ignore[attr-defined]
+    }
+    return {k: int(v or 0) for k, v in counts.items()}
 
 
 def admin_overview(db: Session, p: Principal) -> dict[str, Any]:
