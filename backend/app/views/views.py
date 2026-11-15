@@ -155,6 +155,48 @@ def totp_confirm(body: schemas.CodeIn, p: Principal = P, db: Session = DB) -> sc
     return schemas.RecoveryCodesOut(recovery_codes=codes)
 
 
+@router.get("/auth/passkeys", response_model=list[schemas.PasskeyOut], tags=["F01 authentication"])
+def passkeys(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.passkeys(db, p)
+
+
+@router.post("/auth/passkeys/register/options", response_model=schemas.PasskeyOptionsOut, tags=["F01 authentication"])
+def passkey_register_options(body: schemas.PasskeyRegisterOptionsIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.passkey_register_options(db, p, body.password)
+    db.commit()
+    return out
+
+
+@router.post("/auth/passkeys", response_model=schemas.PasskeyOut, status_code=201, tags=["F01 authentication"])
+def passkey_register(body: schemas.PasskeyRegisterIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.passkey_register(db, p, body.challenge_id, body.credential, body.name)
+    db.commit()
+    return out
+
+
+@router.delete("/auth/passkeys/{passkey_id}", status_code=204, tags=["F01 authentication"])
+def delete_passkey(passkey_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Response:
+    c.delete_passkey(db, p, passkey_id)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/auth/passkeys/login/options", response_model=schemas.PasskeyOptionsOut, tags=["F01 authentication"])
+def passkey_login_options(db: Session = DB) -> Json:
+    out = c.passkey_login_options(db)
+    db.commit()
+    return out
+
+
+@router.post("/auth/passkeys/login", response_model=schemas.LoginOut, tags=["F01 authentication"])
+def passkey_login(
+    body: schemas.PasskeyLoginIn, request: Request, response: Response, db: Session = DB
+) -> schemas.LoginOut:
+    outcome = c.passkey_login(db, body.challenge_id, body.credential, client_ip(request), user_agent(request))
+    db.commit()
+    return login_out(response, outcome)
+
+
 @router.post("/auth/password/change", response_model=schemas.MessageOut, tags=["F01 authentication"])
 def change_password(body: schemas.ChangePasswordIn, p: Principal = P, db: Session = DB) -> schemas.MessageOut:
     c.change_password(db, p, body.current_password, body.new_password)

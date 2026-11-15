@@ -5,10 +5,9 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { CheckCircle2, Loader2, MailCheck, RefreshCw } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { CheckCircle2, Mail, RefreshCw } from "lucide-react";
+import { AuthCta, AuthField, AuthShell, authStyles as a } from "@/components/features/auth/auth-shell";
+import { cn } from "@/lib/utils";
 import { authApi, errorMessage } from "@/lib/api";
 import { SixDigitCode } from "@/components/common/six-digit-code";
 
@@ -78,60 +77,47 @@ function VerifyEmailForm() {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl border border-border/70 bg-card p-7 shadow-card">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-soft text-brand"><MailCheck className="h-5 w-5" /></span>
-          <div>
-            <h1 className="text-lg font-bold text-foreground">Verify your email</h1>
-            <p className="text-xs text-muted-foreground">Enter the 6-digit code we emailed you, then sign in.</p>
-          </div>
+    <AuthShell
+      title="Confirm your email"
+      subtitle="Enter the 6-digit code we emailed you, then sign in."
+      back={{ href: "/login", label: "Back to sign in" }}
+      footer={[{ href: "/", label: "Home" }, { href: "/#faq", label: "Help" }, { href: "/login", label: "Sign in" }]}
+    >
+      {status ? (
+        <div role="status" className={a.form}>
+          <p className={a.notice}><CheckCircle2 className="mr-1.5 inline h-4 w-4 text-success" aria-hidden="true" />{status}</p>
+          <div className={a.ctaSlot}><Link className={a.cta} href="/login">Continue to sign in</Link></div>
         </div>
-        {status ? (
-          <div role="status" className="mt-6 space-y-4 text-sm">
-            <p className="flex items-center gap-2 text-success"><CheckCircle2 className="h-4 w-4" /> {status}</p>
-            <Button asChild className="w-full bg-brand text-white"><Link href="/login">Continue to sign in</Link></Button>
-          </div>
-        ) : (
-          <form onSubmit={verify} noValidate className="mt-6 space-y-4">
-            {mode === "code" ? (
-              <>
-                <div className="space-y-1.5">
-                  <Label htmlFor="v-email">Email</Label>
-                  <Input id="v-email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@institution.edu" />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="v-code">Confirmation code</Label>
+      ) : (
+        <form onSubmit={verify} noValidate className={a.form}>
+          {mode === "code" ? (
+            <>
+              <AuthField id="v-email" label="Email" icon={Mail} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@institution.edu" />
+              <div className={a.field}>
+                <label className={a.label} htmlFor="v-code">Confirmation code</label>
+                <div className={a.control}>
                   <SixDigitCode id="v-code" value={code} onChange={(v) => setCode(v.replace(/\D/g, ""))} label="Confirmation code" autoFill />
                 </div>
-              </>
-            ) : (
-              <div className="space-y-1.5">
-                <Label htmlFor="token">Verification token</Label>
-                <Input id="token" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste the token from your email link" />
               </div>
-            )}
-            <div className="space-y-1.5">
-              <Label htmlFor="new-password">New password (only if you were invited)</Label>
-              <Input id="new-password" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-            </div>
-            {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-            {notice && !error && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
-            <Button type="submit" disabled={loading || (mode === "link" && !token)} className="w-full bg-brand text-white">
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Verify email"}
-            </Button>
-            <button type="button" className="w-full text-center text-xs font-medium text-brand hover:underline" onClick={() => { setMode(mode === "code" ? "link" : "code"); setError(null); }}>
-              {mode === "code" ? "Use the link from the email instead" : "Enter a 6-digit code instead"}
+            </>
+          ) : (
+            <AuthField id="token" label="Verification token" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste the token from your email link" />
+          )}
+          <AuthField id="new-password" label="New password (only if you were invited)" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+          {error && <p role="alert" className={a.fieldError}>{error}</p>}
+          {notice && !error && <p role="status" className={a.rowNote}>{notice}</p>}
+          <AuthCta busy={loading} disabled={mode === "link" && !token}>Confirm email</AuthCta>
+          <div className={a.row}>
+            <button type="button" className={a.linkStrong} onClick={() => { setMode(mode === "code" ? "link" : "code"); setError(null); }}>
+              {mode === "code" ? "Use the email link instead" : "Enter a 6-digit code instead"}
             </button>
-            <div className="border-t pt-4">
-              <p className="text-xs text-muted-foreground">Didn&apos;t get it, or the code expired?</p>
-              <Button type="button" variant="outline" className="mt-2 w-full gap-1.5" disabled={resending} onClick={() => void resend()}>
-                <RefreshCw className={resending ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} /> {resending ? "Sending…" : "Send a new code"}
-              </Button>
-            </div>
-          </form>
-        )}
-      </div>
-    </main>
+            <button type="button" className={a.linkStrong} disabled={resending} onClick={() => void resend()}>
+              <RefreshCw className={cn("mr-1 inline h-3.5 w-3.5", resending && "animate-spin")} aria-hidden="true" />
+              {resending ? "Sending…" : "Send a new code"}
+            </button>
+          </div>
+        </form>
+      )}
+    </AuthShell>
   );
 }

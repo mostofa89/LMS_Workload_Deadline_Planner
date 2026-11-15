@@ -1428,6 +1428,32 @@ def test_training_activation_and_scoring(client, world, db):  # type: ignore[no-
     assert client.get(f"{API}/app/ml/models", headers=world.h(world.student)).status_code == 403
 
 
+def test_chat_suggestions_differ_per_role_and_all_get_answers(client, world, db):  # type: ignore[no-untyped-def]
+    make_assessment(db, world.s1, title="Lab report", due=utcnow() + timedelta(days=2))
+    users = {**ROLE_USERS, "superadmin": "superadmin"}
+    seen: dict[str, tuple[str, ...]] = {}
+    for role, attr in users.items():
+        h = hdr(world, getattr(world, attr))
+        info = client.get(f"{API}/app/ml/{role}/chat", headers=h)
+        assert info.status_code == 200, (role, info.text)
+        suggestions = info.json()["suggestions"]
+        assert 3 <= len(suggestions) <= 4, (role, suggestions)
+        seen[role] = tuple(suggestions)
+        for question in suggestions:
+            answer = client.post(
+                f"{API}/app/ml/{role}/chat", headers=h, json={"messages": [{"role": "user", "content": question}]}
+            )
+            assert answer.status_code == 200 and answer.json()["answer"].strip(), (role, question, answer.text)
+    assert len(set(seen.values())) == len(seen), "two roles share the same suggestions"
+    assert seen["student"][0] == "How risky is Lab report?"  # led by the student's own top item
+    reply = client.post(
+        f"{API}/app/ml/student/chat",
+        headers=hdr(world, world.student),
+        json={"messages": [{"role": "user", "content": "How risky is Lab report?"}]},
+    ).json()["answer"]
+    assert reply.startswith("Lab report (") and "top of the list" in reply
+
+
 def test_retrain_queues_jobs(client, world, db):  # type: ignore[no-untyped-def]
     out = client.post(f"{API}/app/ml/retrain", headers=hdr(world, world.admin)).json()
     assert out["ok"] and len(out["jobs"]) == 10 and {j["status"] for j in out["jobs"]} == {"queued"}

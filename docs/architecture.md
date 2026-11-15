@@ -78,7 +78,10 @@ The frontend's permission flags and navigation are derived from the same capabil
 
 ## Authentication
 
-Argon2id passwords; 15-minute access tokens; rotating refresh tokens in an HttpOnly cookie scoped to
+Passkeys (WebAuthn, `py_webauthn`): discoverable credentials with user verification required, single-use
+challenges in `webauthn_challenges`, only public keys stored; a passkey sign-in counts as two-step verification.
+Adding a passkey needs the current password (or a sign-in within 15 minutes for accounts without one) and emails
+the owner. Argon2id passwords; 15-minute access tokens; rotating refresh tokens in an HttpOnly cookie scoped to
 `/api/v1/auth`, with reuse detection that revokes the whole session family; double-submit CSRF cookie for
 refresh; TOTP and recovery codes (stdlib implementation), email one-time codes; email verification; Google
 and Apple sign-in (OIDC, state plus a binder cookie); progressive delay and lockout after failed sign-ins.

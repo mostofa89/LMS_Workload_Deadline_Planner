@@ -390,6 +390,8 @@ export interface Preferences {
   study_days: number[]; study_window_start: string; study_window_end: string;
   advisor_visibility: "aggregate" | "detail"; leaderboard_opt_in: boolean; ai_opt_in: boolean;
 }
+export interface PasskeyOptions { challenge_id: string; options: Record<string, unknown> }
+export interface PasskeyRow { id: string; name: string; created_at: string; last_used_at: string | null; backed_up: boolean; transports: string[] }
 export interface SessionRow { id: string; created_at: string; last_seen_at: string | null; ip: string | null; user_agent: string | null; auth_method: string; mfa_verified: boolean; current: boolean }
 
 // ============================================================
@@ -416,6 +418,11 @@ export const authApi = {
     if (r.access_token) accessToken = r.access_token;
     return { status: r.status, mfaToken: r.mfa_token, methods: r.methods };
   },
+  /** Passkey sign-in, step 1: a single-use challenge and the WebAuthn request options. */
+  passkeyLoginOptions: () => authPost<PasskeyOptions>("/auth/passkeys/login/options", {}),
+  /** Passkey sign-in, step 2: the browser's signed answer. Signs in at once (a passkey is already two factors). */
+  passkeyLogin: async (challengeId: string, credential: Record<string, unknown>): Promise<LoginResult> =>
+    loginResult(await authPost<LoginWire>("/auth/passkeys/login", { challenge_id: challengeId, credential })),
   /** Sign-in providers and their honest status (configured / not_configured / simulated). */
   ssoProviders: () => get<{ key: string; label: string; status: string }[]>("/auth/sso/providers"),
   /** Begins sign-in with Google or Apple: the provider's consent URL to send the browser to. */
@@ -477,6 +484,12 @@ export const authApi = {
   mfaStatus: () => get<{ totp_enabled: boolean; required_for_role: boolean; recovery_codes_remaining: number; email_otp_available: boolean }>("/auth/mfa"),
   totpStart: () => post<{ secret: string; otpauth_uri: string }>("/auth/mfa/totp/start"),
   totpConfirm: (code: string) => post<{ recovery_codes: string[] }>("/auth/mfa/totp/confirm", { code }),
+  passkeys: () => get<PasskeyRow[]>("/auth/passkeys"),
+  /** Adding a passkey needs the current password (accounts without one: a sign-in within the last 15 minutes). */
+  passkeyRegisterOptions: (password?: string) => post<PasskeyOptions>("/auth/passkeys/register/options", { password: password || undefined }),
+  passkeyRegister: (challengeId: string, credential: Record<string, unknown>, name: string) =>
+    post<PasskeyRow>("/auth/passkeys", { challenge_id: challengeId, credential, name }),
+  deletePasskey: (id: string) => del<null>(`/auth/passkeys/${id}`),
 };
 
 /** Upload a file (multipart) and return its id. */
@@ -668,13 +681,14 @@ export const remoteApi = {
 };
 
 /** Super admins use the admin prediction model. */
-const mlRole = (role: Role) => (role === "superadmin" ? "admin" : role);
 
 export const extendedApi = {
   getRolePredictions: (role: Role) => get<RolePrediction>(`${A}/ml/${role === "superadmin" ? "admin" : role}`),
   getMlModels: () => get<MlModelInfo[]>(`${A}/ml/models`),
-  getModelChat: (role: Role) => get<ModelChatInfo>(`${A}/ml/${mlRole(role)}/chat`),
-  askModel: (role: Role, messages: ModelChatTurn[]) => post<ModelChatAnswer>(`${A}/ml/${mlRole(role)}/chat`, { messages }),
+  // The chat keeps the caller's own role (a super administrator gets their own suggested questions); the server
+  // answers from the administrator's forecast for both.
+  getModelChat: (role: Role) => get<ModelChatInfo>(`${A}/ml/${role}/chat`),
+  askModel: (role: Role, messages: ModelChatTurn[]) => post<ModelChatAnswer>(`${A}/ml/${role}/chat`, { messages }),
   retrainMlModels: () => post<{ ok: boolean; requestedAt: string; jobs: { task: string; jobId: string; status: string }[] }>(`${A}/ml/retrain`),
 
   getUsers: () => get<UserRow[]>(`${A}/users`),

@@ -57,6 +57,11 @@ open-source model through Ollama (`LMS_CHAT_PROVIDER=ollama`, default model `qwe
 to answer only from that data. If Ollama is off or fails, built-in answers are generated from the same data.
 Requests are rate-limited (`LMS_CHAT_PER_MINUTE`, default 20 per user).
 
+Suggested questions are different for each of the 11 roles (`CHAT_QUESTIONS` in `controller_helpers.py`); the
+teaching assistant and the super administrator have their own even though they read the instructor's and the
+administrator's forecasts. The first suggestion names the person's own top item ("How risky is Lab report?",
+"How is Nabila doing?"), and the built-in answers recognise a question about one named item.
+
 ## Reproducing the metrics
 
 ```bash

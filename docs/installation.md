@@ -135,5 +135,6 @@ All settings are environment variables with the `LMS_` prefix (see `.env.example
 | `LMS_MODEL_DIR` | /var/lib/lms/models | ML artifacts (outside production, the default falls back to `<repo>/.models`) |
 | `LMS_REPORT_DIR` / `LMS_UPLOAD_DIR` | /var/lib/lms/reports, /var/lib/lms/uploads | Outside production the defaults fall back to `<repo>/.reports` and `<repo>/.uploads`, so the API and the worker find the same files |
 | `LMS_WORKER_TICK_SECONDS` | 15 | Seconds between worker ticks |
+| `LMS_WEBAUTHN_RP_ID`, `LMS_WEBAUTHN_RP_NAME` | host of `LMS_PUBLIC_APP_URL`, WorkloadHub | Passkeys. Accepted origins are `LMS_PUBLIC_APP_URL` plus `LMS_ALLOWED_ORIGINS`. Changing the RP ID later makes existing passkeys stop working |
 | `LMS_CHAT_PROVIDER`, `LMS_CHAT_OLLAMA_URL`, `LMS_CHAT_MODEL` | ollama, localhost:11434, qwen2.5:3b | Model chat; `none` uses the built-in answers only |
 | `LMS_DB_POOL_SIZE`, `LMS_DB_MAX_OVERFLOW` | 5, 5 | connections per process |

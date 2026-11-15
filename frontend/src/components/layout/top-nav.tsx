@@ -38,7 +38,7 @@ function Logo() {
   const home = user ? roleDefinition(user.role).homeRoute : "/";
   return (
     <Link href={home} className="flex items-center gap-2.5" aria-label="WorkloadHub home">
-      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#1a56db] to-[#0c2b64] text-white shadow-sm">
+      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-foreground text-background shadow-sm">
         <GraduationCap className="h-4.5 w-4.5" size={18} />
       </span>
       <span className="flex flex-col leading-none">

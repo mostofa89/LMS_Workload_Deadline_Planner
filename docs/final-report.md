@@ -107,6 +107,17 @@ About 22,000 lines in `app/`.
 - `FOR UPDATE` on a query with an outer join failed in grading; the lock is now limited to the submission row.
 - The contract inventory generator missed the three download methods; it now counts them (194 methods).
 
+## After the rebuild (2026-11-15)
+
+- **Passkeys**: sign in with a fingerprint, face or device PIN (WebAuthn). Backend: 6 routes under
+  `/api/v1/auth/passkeys`, migration 0013 (two new tables), 4 tests driving a software authenticator. Frontend: the
+  sign-in page's passkey button and a Passkeys card in Settings → Security. Applied to `lms_dev` after a backup
+  (`backups/lms_dev-pre-0013-2026-11-15.dump`).
+- **Role-specific chat suggestions** for all 11 roles, led by a question about the person's own top item.
+- **Sign-in design**: split screen with the keyhole still, breathing light layers, role cards marquee and
+  entrance timeline on sign-in, sign-up, two-step verification and email confirmation; the app-wide theme
+  (Google Sans, ink actions, hairlines, 8px corners) everywhere else. The landing page keeps its own palette.
+
 ## Known limitations and decisions for you
 
 1. **The original full-stack brief named Celery, Redis and WebSockets** (ADR-0010). You chose the single

@@ -12,13 +12,13 @@ courses, every staff role, 12 enrolled students and a guardian link.
 
 | File | Tests | Covers |
 | --- | --- | --- |
-| `test_auth.py` | 37 | F01 sign-in, blank-secret handling, throttling and lockout, refresh rotation and reuse, CSRF, Origin, MFA (TOTP, recovery, email), password change and reset, sessions, SSO; F02 users, permission switches, escalation guard, last super admin; F03 profile and preferences; F31 sign-up keys, guardian invites, registration keys |
-| `test_features.py` | 66 | F04–F29 and F32, one or more tests per feature (see `feature-registry.md`), the worker (every periodic job runs once per period; queued training), and the specified end-to-end journey |
+| `test_auth.py` | 41 | F01 sign-in, passkeys (registration, sign-in, replay, tampering, ownership) with a software authenticator, blank-secret handling, throttling and lockout, refresh rotation and reuse, CSRF, Origin, MFA (TOTP, recovery, email), password change and reset, sessions, SSO; F02 users, permission switches, escalation guard, last super admin; F03 profile and preferences; F31 sign-up keys, guardian invites, registration keys |
+| `test_features.py` | 67 | F04–F29 and F32, one or more tests per feature (see `feature-registry.md`), the worker (every periodic job runs once per period; queued training), and the specified end-to-end journey |
 | `test_api.py` | 10 | Frontend contract, OpenAPI tags, error envelope, request IDs, security headers, 413 body limit, rate limit, health/ready/metrics, SQL-injection input |
 
 ```text
 $ python -m pytest -o addopts="-p no:cacheprovider" -q
-115 passed in 16.29s
+120 passed in 12.27s
 ```
 
 (Some tests are parametrised, so the run count is higher than the number of test functions.)
@@ -42,7 +42,7 @@ allows advisor detail; the advisor sees the advisee and the moved deadline.
 | `pip-audit -r requirements.txt` | no known vulnerabilities |
 | `pip check` | no broken requirements |
 | `alembic check` on `lms_dev` | "No new upgrade operations detected" (models match migrations) |
-| `ops/contract_inventory.py` | 194 frontend client methods, 0 without a route |
+| `ops/contract_inventory.py` | 199 frontend client methods, 0 without a route |
 | OpenAPI snapshot | `docs/openapi.json` matches the CI export byte for byte |
 
 ## Integration runs
@@ -53,7 +53,10 @@ allows advisor detail; the advisor sees the advisee and the moved deadline.
 | Every parameterless GET (74) as every demo persona (11) on seeded demo data | 814 requests: 520 × 200, 294 × 403 (role not allowed), **0 server errors** |
 | All 10 models trained, activated (`python -m app.seed activate-models`) and scored | 11 of 11 role cards answer with `method: "ml"`; 11 of 11 model chats answer (built-in engine) |
 | Next.js dev server → FastAPI → seeded database | demo sign-in, `/app/me`, courses, workload, ML card all 200 through the Next proxy; refresh with cookie + CSRF header 200; `/`, `/login`, `/dashboard` render 200 |
-| Frontend checks (unchanged code) | `npm run lint` ok, `npm run typecheck` ok, `npm test` 28 passed |
+| Frontend checks | `npm run lint` ok (one pre-existing warning), `npm run typecheck` ok, `npm test` 28 passed |
+| Sign-in design, headless Chrome | 1440×900 in light and dark, and phone width: split screen, light layers, marquee and phone bands as designed |
+| Signed-in app, headless Chrome (demo personas) | dashboard in the new theme; chat suggestions differ for student, TA, advisor and super admin |
+| Passkeys on the running stack | options served with RP ID `localhost` and user verification required. A sign-in with a real device was not tried (it needs a person at a browser) |
 | Demo seed on an empty schema | 74 users, 29 assessments, 10 model versions |
 | Full training of all 10 models (3,000 rows each) | 102 s; every gate passed (metrics in `ml-models.md`) |
 

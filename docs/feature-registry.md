@@ -7,7 +7,7 @@ Route counts are operations in `docs/openapi.json`. Tests are in `backend/tests/
 
 | ID | Feature | Tag (routes) | Main users | Tests |
 | --- | --- | --- | --- | --- |
-| F01 | User authentication: password, refresh rotation, sessions, TOTP, recovery codes, email codes, email verification, password reset, Google/Apple sign-in, demo sign-in | F01 authentication (24) | everyone | `test_auth.py`: login, throttling, refresh reuse, CSRF, origin, MFA, reset, SSO, sessions |
+| F01 | User authentication: passkeys (WebAuthn), password, refresh rotation, sessions, TOTP, recovery codes, email codes, email verification, password reset, Google/Apple sign-in, demo sign-in | F01 authentication (30) | everyone | `test_auth.py`: login, throttling, refresh reuse, CSRF, origin, MFA, reset, SSO, sessions, 4 passkey tests with a software authenticator |
 | F02 | Role-based access control: users, status, role permissions and overrides, administrators | F02 access control (8) | admins | `test_auth.py`: user manage, permission switch, escalation guard, last super admin |
 | F03 | Profile and notification preferences | F03 profile (4) | everyone | `test_profile_update`, `test_preferences_round_trip_and_validation` |
 | F04 | Courses, sections, terms, holidays, rosters, CSV import, staff, catalog, modules | F04 courses (26) | staff, students | 10 tests in `test_features.py` (course cards to semester) |
@@ -38,7 +38,7 @@ Route counts are operations in `docs/openapi.json`. Tests are in `backend/tests/
 | F29 | Advising and interventions | F29 advising (2) | advisors | `test_advisees_and_interventions` |
 | F30 | Global search | none (uses F04/F05 routes) | everyone | Built in the frontend (`components/layout/global-search.tsx`): it searches the courses, assignments and menu items it already loads, so it needs no backend route. Covered by the F04/F05 tests |
 | F31 | Self sign-up: signup keys, staff registration keys, guardian invites | F31 self sign-up (10) | new users, admins | 7 tests in `test_auth.py` |
-| F32 | Machine learning: 10 role prediction cards, retraining, model chat | F32 machine learning (5) | every role | 4 tests + 1 worker test |
+| F32 | Machine learning: 10 role prediction cards, retraining, model chat with role-specific suggested questions | F32 machine learning (5) | every role | 5 tests + 1 worker test |
 
 Also tagged: `ops` (`/health`, `/ready`, `/metrics`). Cross-cutting tests in `test_api.py` cover the
 frontend contract, error envelope, request IDs, security headers, body limit, rate limit and injection.
@@ -46,7 +46,9 @@ frontend contract, error envelope, request IDs, security headers, body limit, ra
 ## Additional features (beyond the original F01–F25 list)
 
 F26–F29, F31 and F32 were added to the product after the first 25 and are kept with their IDs. The rebuild
-added no new user-facing features. It did change how the system runs:
+added no new user-facing features; afterwards (2026-11-15) came passkey sign-in and management (F01),
+role-specific chat suggestions for all 11 roles (F32), and the split-screen sign-in design with an app-wide theme.
+The rebuild did change how the system runs:
 
 - one `python -m app.worker` process with a PostgreSQL job ledger, replacing Celery, Beat and Redis;
 - in-memory rate limits per API process, replacing Redis rate limits;

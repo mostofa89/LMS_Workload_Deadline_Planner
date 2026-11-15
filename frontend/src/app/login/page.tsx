@@ -6,11 +6,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { motion } from "framer-motion";
-import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, Loader2, Lock, Mail } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Loader2, Lock, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/auth-context";
 import { ROLES, roleDefinition, roleLabel } from "@/lib/constants";
@@ -18,22 +14,23 @@ import { safeNextPath } from "@/lib/access";
 import { authApi, errorMessage } from "@/lib/api";
 import type { Role } from "@/types";
 import { SsoOptions } from "@/components/features/auth/sso-options";
-import { BrandPanel, LogoTile } from "@/components/features/auth/brand-panel";
-import { isEmail } from "@/lib/utils";
+import { AuthCta, AuthDivider, AuthField, AuthShell, FingerprintIcon, authStyles as a } from "@/components/features/auth/auth-shell";
+import { passkeyErrorMessage, passkeysSupported } from "@/lib/passkeys";
+import { cn, isEmail } from "@/lib/utils";
 
 // ============================================================
-// Login — professional split-screen (branding | form)
+// Login — split screen (brand panel | form): passkey first, then password, then Google / Apple.
 // Demo shortcut chips appear only when the server reports demo mode (development/test).
 // ============================================================
 
 function LoginInner() {
   const router = useRouter();
   const params = useSearchParams();
-  const { user, loading: restoring, login, loginAsRole } = useAuth();
+  const { user, loading: restoring, login, loginAsRole, loginWithPasskey } = useAuth();
   const demo = useQuery({ queryKey: ["demo-mode"], queryFn: authApi.demoMode, staleTime: Infinity });
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
 
@@ -95,105 +92,70 @@ function LoginInner() {
       });
   };
 
+  const passkey = async () => {
+    if (!passkeysSupported()) {
+      toast.error("Passkeys aren't available here", { description: "This browser can't use passkeys. Sign in with your password." });
+      return;
+    }
+    setPasskeyBusy(true);
+    try {
+      const status = await loginWithPasskey();
+      if (status !== "authenticated") router.push("/two-factor");
+    } catch (err) {
+      const message = err instanceof DOMException ? passkeyErrorMessage(err) : errorMessage(err, "Passkey sign-in failed.");
+      if (message) toast.error("Passkey sign-in didn't work", { description: message });
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
   return (
-    <div className="flex min-h-screen bg-background">
-      <BrandPanel />
-
-      <div className="flex flex-1 flex-col items-center justify-center px-6 py-10 sm:px-10">
-        <motion.div
-          initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}
-          className="w-full max-w-md"
-        >
-          <Link href="/" className="mb-6 inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="h-3.5 w-3.5" /> Back to home
-          </Link>
-          <div className="mb-8 flex items-center gap-3 lg:hidden">
-            <LogoTile />
-            <div>
-              <p className="text-lg font-bold tracking-tight text-foreground">WorkloadHub</p>
-              <p className="text-[11px] text-muted-foreground">LMS Workload & Deadline Planner</p>
-            </div>
-          </div>
-
-          <h2 className="text-2xl font-bold tracking-tight text-foreground">Sign in to your workspace</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Use your institutional credentials to continue.
-          </p>
-
-          <form onSubmit={submit} className="mt-7 space-y-4" noValidate>
-            <div className="space-y-1.5">
-              <Label htmlFor="email" className="text-xs font-medium">Institutional email</Label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="email" type="email" placeholder="name@institution.edu" value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="h-10 rounded-lg bg-card pl-9 text-sm"
-                  autoComplete="email"
-                />
-              </div>
-              {errors.email && <p className="text-[11px] text-danger">{errors.email}</p>}
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="password" className="text-xs font-medium">Password</Label>
-                <button type="button" className="text-xs font-medium text-brand hover:underline" onClick={() => void forgot()}>
-                  Forgot password?
-                </button>
-              </div>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="password" type={showPassword ? "text" : "password"} placeholder="••••••••"
-                  value={password} onChange={(e) => setPassword(e.target.value)}
-                  className="h-10 rounded-lg bg-card pl-9 pr-10 text-sm"
-                  autoComplete="current-password"
-                />
-                <button
-                  type="button" onClick={() => setShowPassword((s) => !s)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground/70"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-              {errors.password && <p className="text-[11px] text-danger">{errors.password}</p>}
-            </div>
-
-            <Button type="submit" disabled={loading} className="h-10 w-full rounded-lg bg-brand text-sm font-semibold hover:bg-brand/90">
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <>Sign in <ArrowRight className="h-4 w-4" /></>}
-            </Button>
-
-          </form>
-          <SsoOptions demoMode={!!demo.data?.enabled} />
-
-          {demo.data?.enabled && (
-          <div className="mt-7 rounded-xl border border-border/70 bg-card p-4 shadow-card">
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              <CheckCircle2 className="h-3.5 w-3.5 text-brand" /> Development demo: sign in as a seeded persona
-            </p>
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {ROLES.filter((r) => demo.data?.roles.includes(r.role)).map((r) => (
-                <button
-                  key={r.role}
-                  onClick={() => quickRole(r.role)}
-                  className="rounded-full border border-border bg-muted/50 px-2.5 py-1 text-[11px] font-medium text-foreground/70 transition-all hover:border-brand hover:bg-brand-soft hover:text-brand"
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          )}
-
-          <p className="mt-6 text-center text-xs text-muted-foreground">
-            New to the institution?{" "}
-            <Link href="/register" className="font-medium text-brand hover:underline">Create an account</Link>
-          </p>
-        </motion.div>
+    <AuthShell
+      title="Hello again!"
+      subtitle="Sign in to carry on."
+      footer={[{ href: "/", label: "Home" }, { href: "/#faq", label: "Help" }, { href: "/verify-email", label: "Confirm email" }]}
+    >
+      <div className={a.passkeySlot}>
+        <button className={a.passkey} type="button" onClick={() => void passkey()} disabled={passkeyBusy}>
+          {passkeyBusy ? <Loader2 className={cn(a.passkeyIcon, "animate-spin")} aria-hidden="true" /> : <FingerprintIcon className={a.passkeyIcon} />}
+          <span className={a.passkeyLabel}>Unlock using a passkey</span>
+          <span className={a.pill}>Most secure</span>
+        </button>
       </div>
-    </div>
+
+      <AuthDivider>Or use your password</AuthDivider>
+
+      <form onSubmit={submit} className={a.form} noValidate>
+        <AuthField
+          id="email" label="Institutional email" icon={Mail} type="email" autoComplete="username"
+          placeholder="name@institution.edu" value={email} onChange={(e) => setEmail(e.target.value)} error={errors.email}
+        />
+        <AuthField
+          id="password" label="Password" icon={Lock} type="password" autoComplete="current-password"
+          placeholder="Enter your password" value={password} onChange={(e) => setPassword(e.target.value)} error={errors.password}
+        />
+        <div className={a.row}>
+          <Link className={a.rowNote} href="/verify-email">Have a confirmation code?</Link>
+          <button type="button" className={a.linkStrong} onClick={() => void forgot()}>Forgot password?</button>
+        </div>
+        <AuthCta busy={loading}>Sign in</AuthCta>
+      </form>
+
+      <SsoOptions demoMode={!!demo.data?.enabled} />
+
+      {demo.data?.enabled && (
+        <div className={a.demo}>
+          <p className={a.demoTitle}>Development demo: sign in as a seeded persona</p>
+          <div className={a.chips}>
+            {ROLES.filter((r) => demo.data?.roles.includes(r.role)).map((r) => (
+              <button key={r.role} type="button" className={a.chip} onClick={() => quickRole(r.role)}>{r.label}</button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <p className={a.switch}>New to WorkloadHub? <Link href="/register">Create an account</Link></p>
+    </AuthShell>
   );
 }
 

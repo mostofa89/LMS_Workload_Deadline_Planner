@@ -242,6 +242,187 @@ def test_requests_without_token_are_401(client):  # type: ignore[no-untyped-def]
     assert r.status_code == 401 and r.json()["error"]["code"] == "NOT_AUTHENTICATED"
 
 
+# --- Passkeys: a software authenticator (real P-256 key, "none" attestation) drives the real verification ------
+
+
+class SoftAuthenticator:
+    """Produces the same WebAuthn responses a browser + platform authenticator would."""
+
+    ORIGIN, RP_ID = "http://localhost:3000", "localhost"
+
+    def __init__(self) -> None:
+        import os
+
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.cred_id = os.urandom(16)
+        self.count = 0
+        self.user_handle: bytes | None = None
+
+    @staticmethod
+    def b64(data: bytes) -> str:
+        import base64
+
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+    def _client_data(self, kind: str, challenge: str) -> bytes:
+        import json
+
+        return json.dumps({"type": kind, "challenge": challenge, "origin": self.ORIGIN, "crossOrigin": False}).encode()
+
+    def create(self, options: dict) -> dict:
+        import hashlib
+
+        import cbor2
+
+        numbers = self.key.public_key().public_numbers()
+        cose = {1: 2, 3: -7, -1: 1, -2: numbers.x.to_bytes(32, "big"), -3: numbers.y.to_bytes(32, "big")}
+        self.user_handle = __import__("base64").urlsafe_b64decode(options["user"]["id"] + "==")
+        auth_data = (
+            hashlib.sha256(self.RP_ID.encode()).digest()
+            + bytes([0x01 | 0x04 | 0x40])  # user present, user verified, attested credential data
+            + self.count.to_bytes(4, "big")
+            + bytes(16)  # AAGUID
+            + len(self.cred_id).to_bytes(2, "big")
+            + self.cred_id
+            + cbor2.dumps(cose)
+        )
+        attestation = cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": auth_data})
+        return {
+            "id": self.b64(self.cred_id),
+            "rawId": self.b64(self.cred_id),
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": self.b64(self._client_data("webauthn.create", options["challenge"])),
+                "attestationObject": self.b64(attestation),
+                "transports": ["internal", "made-up"],
+            },
+            "clientExtensionResults": {},
+        }
+
+    def get(self, options: dict, tamper: bool = False) -> dict:
+        import hashlib
+
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        self.count += 1
+        client_data = self._client_data("webauthn.get", options["challenge"])
+        auth_data = hashlib.sha256(self.RP_ID.encode()).digest() + bytes([0x05]) + self.count.to_bytes(4, "big")
+        signature = self.key.sign(auth_data + hashlib.sha256(client_data).digest(), ec.ECDSA(hashes.SHA256()))
+        if tamper:
+            auth_data = auth_data[:-1] + bytes([auth_data[-1] ^ 1])
+        return {
+            "id": self.b64(self.cred_id),
+            "rawId": self.b64(self.cred_id),
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": self.b64(client_data),
+                "authenticatorData": self.b64(auth_data),
+                "signature": self.b64(signature),
+                "userHandle": self.b64(self.user_handle or b""),
+            },
+            "clientExtensionResults": {},
+        }
+
+
+def _add_passkey(client, world, user, device: SoftAuthenticator):  # type: ignore[no-untyped-def]
+    h = {**world.h(user), **ORIGIN}
+    start = client.post(f"{API}/auth/passkeys/register/options", json={"password": PASSWORD}, headers=h)
+    assert start.status_code == 200, start.text
+    body = start.json()
+    assert body["options"]["authenticatorSelection"]["userVerification"] == "required"
+    done = client.post(
+        f"{API}/auth/passkeys",
+        json={"challenge_id": body["challenge_id"], "credential": device.create(body["options"]), "name": "MacBook"},
+        headers=h,
+    )
+    return start, done
+
+
+def _passkey_login(client, device: SoftAuthenticator, tamper: bool = False):  # type: ignore[no-untyped-def]
+    options = client.post(f"{API}/auth/passkeys/login/options", headers=ORIGIN).json()
+    assert "allowCredentials" not in options["options"] or options["options"]["allowCredentials"] == []
+    return client.post(
+        f"{API}/auth/passkeys/login",
+        json={"challenge_id": options["challenge_id"], "credential": device.get(options["options"], tamper)},
+        headers=ORIGIN,
+    )
+
+
+def test_passkey_register_then_sign_in(client, world, db):  # type: ignore[no-untyped-def]
+    device = SoftAuthenticator()
+    _, done = _add_passkey(client, world, world.student, device)
+    assert done.status_code == 201, done.text
+    assert done.json()["name"] == "MacBook" and done.json()["transports"] == ["internal"]
+    listed = client.get(f"{API}/auth/passkeys", headers=world.h(world.student)).json()
+    assert [k["name"] for k in listed] == ["MacBook"]
+    assert db.scalar(
+        select(NotificationDelivery).where(
+            NotificationDelivery.to_address == world.student.email,
+            NotificationDelivery.subject == "A passkey was added to your account",
+        )
+    )
+
+    r = _passkey_login(client, device)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "authenticated" and REFRESH_COOKIE in r.cookies
+    me = client.get(f"{API}/auth/sessions", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
+    current = next(s for s in me if s["current"])
+    assert current["auth_method"] == "passkey" and current["mfa_verified"] is True
+    second = _passkey_login(client, device)  # the sign counter moves forward each time
+    assert second.status_code == 200, second.text
+
+
+def test_passkey_registration_needs_password_and_fresh_challenge(client, world):  # type: ignore[no-untyped-def]
+    h = {**world.h(world.student), **ORIGIN}
+    wrong = client.post(f"{API}/auth/passkeys/register/options", json={"password": "nope"}, headers=h)
+    assert wrong.status_code == 400 and wrong.json()["error"]["code"] == "INVALID_CREDENTIALS"
+    device = SoftAuthenticator()
+    start, done = _add_passkey(client, world, world.student, device)
+    assert done.status_code == 201
+    replay = client.post(
+        f"{API}/auth/passkeys",
+        json={
+            "challenge_id": start.json()["challenge_id"],
+            "credential": SoftAuthenticator().create(start.json()["options"]),
+        },
+        headers=h,
+    )
+    assert replay.status_code == 400 and replay.json()["error"]["code"] == "PASSKEY_EXPIRED"
+    other = client.post(  # someone else's challenge
+        f"{API}/auth/passkeys",
+        json={"challenge_id": start.json()["challenge_id"], "credential": device.create(start.json()["options"])},
+        headers={**world.h(world.instructor), **ORIGIN},
+    )
+    assert other.status_code == 400
+
+
+def test_passkey_sign_in_rejects_tampering_unknown_keys_and_disabled_users(client, world, db):  # type: ignore[no-untyped-def]
+    device = SoftAuthenticator()
+    _add_passkey(client, world, world.student, device)
+    bad = _passkey_login(client, device, tamper=True)
+    assert bad.status_code == 401 and bad.json()["error"]["code"] == "PASSKEY_INVALID"
+    unknown = _passkey_login(client, SoftAuthenticator())
+    assert unknown.status_code == 401 and unknown.json()["error"]["code"] == "PASSKEY_INVALID"
+    assert db.scalar(select(AuditEvent).where(AuditEvent.action == "auth.passkey_failed"))
+    world.student.status = "disabled"
+    db.flush()
+    assert _passkey_login(client, device).status_code == 401
+
+
+def test_passkeys_are_private_to_their_owner(client, world):  # type: ignore[no-untyped-def]
+    _, done = _add_passkey(client, world, world.student, SoftAuthenticator())
+    pid = done.json()["id"]
+    assert client.get(f"{API}/auth/passkeys", headers=world.h(world.instructor)).json() == []
+    assert (
+        client.delete(f"{API}/auth/passkeys/{pid}", headers={**world.h(world.instructor), **ORIGIN}).status_code == 404
+    )
+    assert client.delete(f"{API}/auth/passkeys/{pid}", headers={**world.h(world.student), **ORIGIN}).status_code == 204
+    assert client.get(f"{API}/auth/passkeys", headers=world.h(world.student)).json() == []
+
+
 # ============================================================
 # FEATURE 02: ROLE-BASED ACCESS CONTROL
 # ============================================================

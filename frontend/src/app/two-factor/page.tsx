@@ -4,9 +4,9 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, KeyRound, Loader2, Mail, ShieldCheck, Smartphone } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { KeyRound, Loader2, Mail, Smartphone } from "lucide-react";
+import { AuthCta, AuthField, AuthShell, authStyles as a } from "@/components/features/auth/auth-shell";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/auth-context";
 import { authApi, errorMessage } from "@/lib/api";
@@ -71,92 +71,65 @@ export default function TwoFactorPage() {
     }
   };
 
+  const back = { onClick: () => router.push("/login"), label: "Back to sign in" };
+
   if (recovery) {
     return (
-      <Shell onBack={() => router.push("/login")}>
-        <h1 className="mt-4 text-xl font-bold tracking-tight text-foreground">Save your recovery codes</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Each code works once if you lose your authenticator. They won&apos;t be shown again.</p>
-        <ul className="mt-5 grid grid-cols-2 gap-2 font-mono text-sm">
-          {recovery.map((c) => <li key={c} className="rounded bg-muted/50 px-2 py-1.5">{c}</li>)}
+      <AuthShell title="Save your recovery codes" subtitle="Each code works once if you lose your authenticator. They won't be shown again." back={back}>
+        <ul className="grid grid-cols-2 gap-2 font-mono text-sm">
+          {recovery.map((c) => <li key={c} className={a.notice}>{c}</li>)}
         </ul>
-        <Button className="mt-6 h-10 w-full bg-brand" onClick={() => router.push("/login")}>I&apos;ve saved them, continue</Button>
-      </Shell>
+        <AuthCta type="button" onClick={() => router.push("/login")}>I&apos;ve saved them, continue</AuthCta>
+      </AuthShell>
     );
   }
 
   const otp = method !== "recovery_code";
+  const subtitle = pendingMfa.enrollment
+    ? "Your role requires an authenticator app. Add this key to the app, then enter the 6-digit code it shows."
+    : method === "totp"
+      ? "Enter the 6-digit code from your authenticator app."
+      : method === "email"
+        ? `Enter the code we emailed to ${pendingMfa.email.replace(/^(.{2}).*(@.*)$/, "$1•••$2")}.`
+        : "Enter one of your recovery codes.";
   return (
-    <Shell onBack={() => router.push("/login")}>
-      <h1 className="mt-4 text-xl font-bold tracking-tight text-foreground">
-        {pendingMfa.enrollment ? "Set up two-step verification" : "Two-step verification"}
-      </h1>
-      {pendingMfa.enrollment ? (
-        <div className="mt-2 space-y-2 text-left text-sm text-muted-foreground">
-          <p>Your role requires an authenticator app. Add this key to the app, then enter the 6-digit code it shows.</p>
-          {enroll ? (
-            <p className="break-all rounded-lg bg-muted/50 p-3 font-mono text-xs text-foreground" aria-label="Authenticator key">{enroll.secret}</p>
-          ) : (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          )}
-        </div>
-      ) : (
-        <p className="mt-1 text-sm text-muted-foreground">
-          {method === "totp" && "Enter the 6-digit code from your authenticator app."}
-          {method === "email" && `Enter the code we emailed to ${pendingMfa.email.replace(/^(.{2}).*(@.*)$/, "$1•••$2")}.`}
-          {method === "recovery_code" && "Enter one of your recovery codes."}
-        </p>
-      )}
-
-      <div className="mt-6 flex justify-center">
-        {otp ? (
-          <SixDigitCode value={code} onChange={setCode} label="Verification code" />
+    <AuthShell title={pendingMfa.enrollment ? "Set up two-step verification" : "Two-step verification"} subtitle={subtitle} back={back}>
+      {pendingMfa.enrollment && (
+        enroll ? (
+          <p className={cn(a.notice, "break-all font-mono")} aria-label="Authenticator key">{enroll.secret}</p>
         ) : (
-          <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="xxxx-xxxx" className="h-10 text-center font-mono" aria-label="Recovery code" />
+          <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading" />
+        )
+      )}
+      <form className={a.form} onSubmit={(e) => { e.preventDefault(); void confirm(); }} noValidate>
+        {otp ? (
+          <div className="flex justify-center"><SixDigitCode value={code} onChange={setCode} label="Verification code" /></div>
+        ) : (
+          <AuthField id="recovery" label="Recovery code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="xxxx-xxxx" className="text-center font-mono" />
         )}
-      </div>
-      {error && <p role="alert" className="mt-3 text-xs text-danger">{error}</p>}
-
-      <Button onClick={confirm} disabled={loading || (otp ? code.length !== 6 : code.length < 6)} className="mt-6 h-10 w-full rounded-lg bg-brand text-sm font-semibold hover:bg-brand/90">
-        {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Confirm and continue"}
-      </Button>
+        {error && <p role="alert" className={a.fieldError}>{error}</p>}
+        <AuthCta busy={loading} disabled={otp ? code.length !== 6 : code.length < 6}>Confirm and continue</AuthCta>
+      </form>
 
       {!pendingMfa.enrollment && (
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-xs">
+        <div className="flex flex-wrap items-center justify-center gap-4">
           {pendingMfa.methods.includes("totp") && method !== "totp" && (
-            <button className="inline-flex items-center gap-1 font-medium text-brand hover:underline" onClick={() => { setMethod("totp"); setCode(""); }}>
-              <Smartphone className="h-3.5 w-3.5" /> Use authenticator
+            <button type="button" className={a.linkStrong} onClick={() => { setMethod("totp"); setCode(""); }}>
+              <Smartphone className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" /> Use authenticator
             </button>
           )}
           {pendingMfa.methods.includes("email") && (
-            <button className="inline-flex items-center gap-1 font-medium text-brand hover:underline" onClick={() => void sendEmail()}>
-              <Mail className="h-3.5 w-3.5" /> {method === "email" ? "Send a new code" : "Email me a code"}
+            <button type="button" className={a.linkStrong} onClick={() => void sendEmail()}>
+              <Mail className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" /> {method === "email" ? "Send a new code" : "Email me a code"}
             </button>
           )}
           {pendingMfa.methods.includes("recovery_code") && method !== "recovery_code" && (
-            <button className="inline-flex items-center gap-1 font-medium text-brand hover:underline" onClick={() => { setMethod("recovery_code"); setCode(""); }}>
-              <KeyRound className="h-3.5 w-3.5" /> Use a recovery code
+            <button type="button" className={a.linkStrong} onClick={() => { setMethod("recovery_code"); setCode(""); }}>
+              <KeyRound className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" /> Use a recovery code
             </button>
           )}
         </div>
       )}
-    </Shell>
-  );
-}
-
-function Shell({ children, onBack }: { children: React.ReactNode; onBack: () => void }) {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <div className="w-full max-w-md">
-        <button onClick={onBack} className="mb-6 inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to sign in
-        </button>
-        <div className="rounded-2xl border border-border/70 bg-card p-8 text-center shadow-card">
-          <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">
-            <ShieldCheck className="h-7 w-7" />
-          </span>
-          {children}
-        </div>
-      </div>
-    </div>
+    </AuthShell>
   );
 }

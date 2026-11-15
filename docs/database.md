@@ -1,6 +1,6 @@
 # Database documentation
 
-PostgreSQL 16. 84 tables, 158 foreign-key relationships, and indexes on every foreign key used for lookups. Full diagram: `er-diagram.svg` (source `er-diagram.mmd`, regenerated from the SQLAlchemy metadata
+PostgreSQL 16. 86 tables, 160 foreign-key relationships, and indexes on every foreign key used for lookups. Full diagram: `er-diagram.svg` (source `er-diagram.mmd`, regenerated from the SQLAlchemy metadata
 with `cd backend && PYTHONPATH=. python ../ops/gen_er.py`). Schema changes only through Alembic.
 
 ## Conventions
@@ -87,8 +87,9 @@ Secrets are never stored in clear: refresh, reset and verification tokens are st
 | 0010 email_verification_code | Hashed 6-digit verification code and wrong-attempt counter on verification tokens |
 | 0011 student_estimates | Student effort estimates with revision history (F10) |
 | 0012 calendar_live_tokens | Encrypted refresh token and app calendar id for live calendar providers (F24) |
+| 0013 passkeys | `passkey_credentials` (public key, sign counter, transports per passkey) and `webauthn_challenges` (single-use, 5 minutes); adds tables only |
 
-The backend rebuild (2026-11-15) changed no tables: `models/models.py` matches head `0012` exactly
+The backend rebuild (2026-11-15) changed no tables; passkeys then added two (0013). `models/models.py` matches head `0013` exactly
 (`alembic check` on `lms_dev`: "No new upgrade operations detected"). The test suite builds its database with
 `alembic upgrade head` on every run, and CI also runs upgrade, check and downgrade to base on an empty database.
 No existing rows were changed or removed.

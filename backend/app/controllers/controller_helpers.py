@@ -7,6 +7,7 @@ Sections follow the feature registry. Functions here flush but never commit; the
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import logging
@@ -19,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, NoReturn
+from urllib.parse import urlsplit
 
 import numpy as np
 import pandas as pd
@@ -44,6 +46,7 @@ from app.constants import (
     TERMINAL_DELIVERY_STATES,
     TRIAGE_RULES,
     URGENT_WORDS,
+    WEBAUTHN_CHALLENGE_MINUTES,
     WEEKDAYS,
 )
 from app.controllers import ml, providers
@@ -127,6 +130,7 @@ from app.models.models import (
     User,
     UserPreferences,
     UserRole,
+    WebauthnChallenge,
 )
 from app.security import (
     constant_time_equals,
@@ -522,6 +526,55 @@ def check_oauth_state(
         message = "That sign-in attempt expired or didn't start in this browser. Start again."
         raise AppError(message, code="OAUTH_STATE_INVALID", status_code=400)
     return str(claims["nonce"])
+
+
+def webauthn_relying_party() -> tuple[str, list[str]]:
+    """(RP ID, accepted origins). The RP ID is the app's host unless configured; origins are scheme://host[:port]."""
+    s = get_settings()
+    rp_id = s.webauthn_rp_id or urlsplit(s.public_app_url).hostname or "localhost"
+
+    def origin(url: str) -> str:
+        parts = urlsplit(url)
+        return f"{parts.scheme}://{parts.netloc}"
+
+    return rp_id, sorted({origin(s.public_app_url), *(origin(o) for o in s.allowed_origins if o != "*")})
+
+
+def new_webauthn_challenge(db: Session, purpose: str, user_id: uuid.UUID | None) -> WebauthnChallenge:
+    challenge = WebauthnChallenge(
+        user_id=user_id,
+        purpose=purpose,
+        challenge=secrets.token_bytes(32),
+        expires_at=utcnow() + timedelta(minutes=WEBAUTHN_CHALLENGE_MINUTES),
+    )
+    db.add(challenge)
+    db.flush()
+    return challenge
+
+
+def take_webauthn_challenge(
+    db: Session, challenge_id: uuid.UUID, purpose: str, user_id: uuid.UUID | None
+) -> WebauthnChallenge | None:
+    """Consume a challenge exactly once (row lock). None when it is unknown, used, expired or someone else's."""
+    row = db.scalar(select(WebauthnChallenge).where(WebauthnChallenge.id == challenge_id).with_for_update())
+    if (
+        row is None
+        or row.used_at is not None
+        or row.expires_at <= utcnow()
+        or row.purpose != purpose
+        or row.user_id != user_id
+    ):
+        return None
+    row.used_at = utcnow()
+    return row
+
+
+def passkey_failed() -> AppError:
+    return AppError(
+        "That passkey couldn't be verified. Try again or sign in with your password.",
+        code="PASSKEY_INVALID",
+        status_code=401,
+    )
 
 
 # ============================================================
@@ -2478,6 +2531,8 @@ class ChatSpec:
     noun: str
     questions: list[str]
     note: Callable[[dict[str, Any]], str] | None = None
+    key: Callable[[dict[str, Any]], str] | None = None  # the row's name, so a question can ask about one item
+    personal: Callable[[dict[str, Any]], str] | None = None  # a suggested question about the top item
 
 
 CHAT_SPECS: dict[str, ChatSpec] = {
@@ -2565,7 +2620,94 @@ CHAT_SPECS: dict[str, ChatSpec] = {
         ["Which ticket will take longest?", "Which tickets might escalate?", "How are resolution times estimated?"],
     ),
 }
+
+_CHAT_ITEMS: dict[str, tuple[Callable[[dict[str, Any]], str], Callable[[dict[str, Any]], str]]] = {
+    # role: (the row's name, a question about the top row)
+    "student": (lambda r: str(r.get("title") or ""), lambda r: f"How risky is {r['title']}?"),
+    "instructor": (
+        lambda r: str(r.get("studentName") or ""),
+        lambda r: f"How long will {r['studentName']}'s {r['assignmentTitle']} take to mark?",
+    ),
+    "coordinator": (lambda r: _day(r.get("date")), lambda r: f"What's happening on {_day(r.get('date'))}?"),
+    "department_head": (lambda r: str(r.get("courseCode") or ""), lambda r: f"How is {r['courseCode']} doing?"),
+    "advisor": (lambda r: str(r.get("name") or ""), lambda r: f"How is {r['name']} doing?"),
+    "registrar": (lambda r: str(r.get("courseCode") or ""), lambda r: f"Is the {r['courseCode']} exam slot safe?"),
+    "admin": (lambda r: _day(r.get("date")), lambda r: f"What should we expect on {_day(r.get('date'))}?"),
+    "support": (lambda r: str(r.get("subject") or ""), lambda r: f'What should I know about "{r["subject"]}"?'),
+}
+for _role, (_key, _personal) in _CHAT_ITEMS.items():
+    CHAT_SPECS[_role] = dataclasses.replace(CHAT_SPECS[_role], key=_key, personal=_personal)
 CHAT_SPECS["teaching_assistant"] = CHAT_SPECS["instructor"]
+CHAT_SPECS["superadmin"] = CHAT_SPECS["admin"]
+
+# Suggested questions per role (each phrased so the built-in answers handle it). The teaching assistant and the
+# super administrator read the instructor's and the administrator's forecasts, but ask their own questions.
+CHAT_QUESTIONS: dict[str, list[str]] = {
+    "student": [
+        "Which assignment should I start first?",
+        "How much should I study each day?",
+        "List everything at risk",
+        "How does the miss-risk model work?",
+    ],
+    "instructor": [
+        "Which submissions should I mark first?",
+        "How long will my grading queue take?",
+        "Show the late submissions",
+        "How is grading time estimated?",
+    ],
+    "teaching_assistant": [
+        "What should I grade first today?",
+        "How many hours of marking are waiting?",
+        "Show my whole grading queue",
+        "How are marking times predicted?",
+    ],
+    "coordinator": [
+        "Which day is the riskiest for clashes?",
+        "Show every day in the forecast",
+        "How many clash days should we expect?",
+        "How does the clash forecast work?",
+    ],
+    "department_head": [
+        "Which course is forecast to do worst?",
+        "Compare all course forecasts",
+        "What drives the forecast?",
+    ],
+    "advisor": [
+        "Who should I contact first?",
+        "List my advisees by priority",
+        "How is the success probability worked out?",
+    ],
+    "parent": ["How stressful is this week?", "Is this a heavy week?", "What is driving the stress index?"],
+    "registrar": [
+        "Which exam slot is most at risk?",
+        "Are any exams likely to clash?",
+        "How is conflict risk calculated?",
+    ],
+    "admin": [
+        "How many support tickets should we expect?",
+        "Which day will be busiest?",
+        "Is the ticket volume unusual?",
+    ],
+    "superadmin": [
+        "Will the support queue need more help this week?",
+        "What's the busiest day ahead?",
+        "Show the ticket forecast for every day",
+        "How trustworthy is this forecast?",
+    ],
+    "support": [
+        "Which ticket will take longest?",
+        "Which tickets might escalate?",
+        "How are resolution times estimated?",
+    ],
+}
+
+
+def chat_suggestions(role: str, card: dict[str, Any]) -> list[str]:
+    """The role's own questions, led by one about the caller's top item when there is one (max four)."""
+    spec = CHAT_SPECS[card["role"]]
+    rows = _chat_rows(card["role"], card["predictions"])
+    personal = [spec.personal(rows[0])] if spec.personal and rows else []
+    return [*personal, *CHAT_QUESTIONS.get(role, spec.questions)][:4]
 
 
 def _chat_rows(role: str, predictions: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2581,6 +2723,12 @@ def rule_answer(role: str, card: dict[str, Any], question: str) -> str:
     summary = str(predictions.get("summary") or "").strip()
     note = spec.note(predictions) if spec.note else ""
     name = re.sub(r" \(rule fallback\)$", "", str(model.get("name") or "prediction"))
+    asked = question.lower()
+    item = next((r for r in rows if spec.key and len(spec.key(r)) > 2 and spec.key(r).lower() in asked), None)
+    if item is not None:  # a question about one item: answer with that item, then where it ranks
+        rank = rows.index(item) + 1
+        position = "the top of the list" if rank == 1 else f"number {rank} of {len(rows)}"
+        return " ".join([f"{spec.line(item)}.", f"It's {position} in this forecast.", *([note] if note else [])])
     if _AMOUNT.search(question):
         lines = [x for x in (summary, note) if x] + ([f"Biggest item: {spec.line(rows[0])}."] if rows else [])
         return " ".join(lines) or f"The {name} model has no forecast for you right now."

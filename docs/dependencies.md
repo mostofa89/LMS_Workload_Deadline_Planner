@@ -19,6 +19,7 @@ requirements.txt` on 2026-11-15: **no known vulnerabilities**. `pip check`: no b
 | argon2-cffi | 23.1.0 | Argon2id password hashing |
 | PyJWT | 2.15.1 | Access tokens; verifying Google/Apple ID tokens |
 | cryptography | 50.0.2 | Fernet encryption of stored secrets (TOTP seeds, calendar tokens), Apple client-secret signing |
+| webauthn | 3.0.1 | Passkeys: verifies WebAuthn registration and sign-in (Duo's py_webauthn, BSD-3; brings cbor2, pyOpenSSL, pyasn1) |
 | httpx | 0.28.1 | Outbound HTTP: OAuth token exchange, Google Calendar, Ollama; also the test client |
 | openpyxl | 3.1.5 | XLSX report exports |
 | reportlab | 4.4.0 | PDF report exports |
@@ -40,4 +41,5 @@ pytest 8.3.5, ruff 0.11.8, mypy 1.15.0, bandit 1.8.3, pip-audit 2.9.0.
 | scipy (explicit pin) | Comes with scikit-learn |
 | fakeredis, time-machine (dev) | No Redis to fake; tests pass explicit `now` values instead of freezing time |
 
-The frontend's dependencies are unchanged; see ADR-0009.
+Frontend: `@fontsource/google-sans` 5.3.2 (SIL OFL 1.1) self-hosts the Google Sans font used app-wide; the
+rest is unchanged (ADR-0009). Passkeys in the browser use the built-in WebAuthn API, no package.

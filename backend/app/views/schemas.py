@@ -143,6 +143,37 @@ class MfaStatusOut(BaseModel):
     email_otp_available: bool
 
 
+class PasskeyOptionsOut(BaseModel):
+    """WebAuthn options for navigator.credentials.create/get, plus the single-use challenge to send back."""
+
+    challenge_id: uuid.UUID
+    options: dict[str, Any]
+
+
+class PasskeyRegisterOptionsIn(BaseModel):
+    password: str | None = Field(None, max_length=256)
+
+
+class PasskeyRegisterIn(BaseModel):
+    challenge_id: uuid.UUID
+    credential: dict[str, Any]
+    name: str = Field("", max_length=80)
+
+
+class PasskeyLoginIn(BaseModel):
+    challenge_id: uuid.UUID
+    credential: dict[str, Any]
+
+
+class PasskeyOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None
+    backed_up: bool
+    transports: list[str]
+
+
 class VerifyEmailIn(BaseModel):
     token: str = Field(min_length=10, max_length=200)
     new_password: str | None = Field(None, max_length=256)
