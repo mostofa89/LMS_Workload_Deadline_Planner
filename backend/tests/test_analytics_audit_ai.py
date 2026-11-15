@@ -14,10 +14,10 @@ import time_machine
 from openpyxl import load_workbook
 from sqlalchemy import select
 
-from app.controllers.controllers import record
-from app.controllers.providers import ai
-from app.models.models import AIUsageLog, AuditEvent, UserPreferences
+from app.models import AIUsageLog, AuditEvent, UserPreferences
 from app.utils import JsonFormatter, redact, utcnow
+from controllers import providers
+from controllers.controller_support import record
 from tests.factories import make_assessment, request_extension
 
 API = "/api/v1"
@@ -191,7 +191,7 @@ class FakeProvider:
 
 @pytest.fixture()
 def ai_on(client, world, db, monkeypatch):
-    client.put(f"{API}/admin/settings/ai.enabled", headers=world.h(world.admin), json={"value": True})
+    client.put(f"{API}/admin/settings/providers.enabled", headers=world.h(world.admin), json={"value": True})
     db.get(UserPreferences, world.student.id).ai_opt_in = True
     db.flush()
     return monkeypatch
@@ -222,7 +222,7 @@ def test_ai_valid_output_minimized_payload(client, world, db, ai_on):
         ("not json at all", "malformed_output"),
         ('{"summary": ""}', "malformed_output"),
         ('{"summary": "ok", "tips": ["1","2","3","4","5","6"]}', "malformed_output"),
-        (ai.ProviderUnavailable("down"), "provider_unavailable"),
+        (providers.ProviderUnavailable("down"), "provider_unavailable"),
         (TimeoutError(), "timeout"),
     ],
 )
@@ -233,7 +233,7 @@ def test_ai_falls_back_on_bad_output_or_outage(client, world, db, ai_on, reply, 
 
 
 def test_ai_requires_user_opt_in(client, world, db, monkeypatch):
-    client.put(f"{API}/admin/settings/ai.enabled", headers=world.h(world.admin), json={"value": True})
+    client.put(f"{API}/admin/settings/providers.enabled", headers=world.h(world.admin), json={"value": True})
     monkeypatch.setattr(ai, "_override", FakeProvider('{"summary": "x"}'))
     r = client.post(f"{API}/ai/workload-summary", headers=world.h(world.student)).json()
     assert r["fallback_reason"] == "user_not_opted_in"

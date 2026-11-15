@@ -7,8 +7,8 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import Settings, get_settings
-from app.controllers.permissions import UI_PERMISSION_KEYS
 from app.main import app
+from controllers.permissions import UI_PERMISSION_KEYS
 
 ROLES = [
     "student",
@@ -252,7 +252,7 @@ def test_ml_predictions_carry_provenance_and_stay_within_role(client, world):  #
 
 
 def test_new_model_families_pass_their_gates_on_held_out_data():
-    from app.controllers import ml
+    from controllers import ml
 
     for task, n in [
         ("deadline_miss", 2000),
@@ -275,7 +275,7 @@ def test_new_model_families_pass_their_gates_on_held_out_data():
 
 
 def test_ticket_forecast_is_validated_forward_in_time():
-    from app.controllers import ml
+    from controllers import ml
 
     frame = ml.ticket_load_frame(730, 7)
     res = ml.TRAINERS["ticket_load"](frame, seed=7, fast=True)

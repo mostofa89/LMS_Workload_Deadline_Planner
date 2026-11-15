@@ -11,7 +11,7 @@ import pytest
 import time_machine
 from sqlalchemy import select
 
-from app.models.models import AuditEvent, AuthSession, NotificationDelivery
+from app.models import AuditEvent, AuthSession, NotificationDelivery
 from app.utils import utcnow
 from tests.factories import PASSWORD
 

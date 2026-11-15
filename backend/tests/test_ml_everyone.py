@@ -12,8 +12,8 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from app.controllers.domains import ml_models as ml
-from app.models.models import EffortLog, GuardianLink, MLPrediction, PersonalModel, SupportTicket
+from app.models import EffortLog, GuardianLink, MLPrediction, PersonalModel, SupportTicket
+from controllers import controllers
 from tests.factories import ROLE_USERS, make_assessment
 from tests.test_fullstack import _activate, _train
 
@@ -62,17 +62,17 @@ def test_student_personal_model(client, world, db):
     for st in others:  # population: labs take ~1.2x the estimate
         for _ in range(3):
             _effort(db, world, st, "lab", 4, 4.8)
-    pm0 = ml.train_personal_student(db, me)
+    pm0 = controllers.train_personal_student(db, me)
     assert pm0.status == "population_only" and pm0.n_obs == 0
     assert pm0.params["by_kind"]["lab"]["factor"] == pytest.approx(1.2, abs=0.05)
     for _ in range(8):  # this student: labs take ~2x
         _effort(db, world, me, "lab", 4, 8)
-    pm = ml.train_personal_student(db, me)
+    pm = controllers.train_personal_student(db, me)
     assert pm.status == "personalised" and pm.n_obs == 8 and pm.version == 2
     lab = pm.params["by_kind"]["lab"]["factor"]
     assert 1.6 < lab < 2.0  # pulled towards 2.0, still slightly pooled
     assert pm.metrics["loo_mae_hours"] < pm.metrics["baseline_mae_hours"]
-    other = ml.train_personal_student(db, others[0])
+    other = controllers.train_personal_student(db, others[0])
     assert other.params["by_kind"]["lab"]["factor"] < 1.5  # one person's model doesn't leak into another's
     r = client.get(f"{API}/ml/personal/me", headers=world.h(me))
     assert r.status_code == 200 and r.json()[0]["kind"] == "student_effort"
@@ -86,7 +86,7 @@ def test_instructor_personal_model(client, world, db):
         for st in world.students[:4]:
             db.add(EffortLog(student_id=st.id, assessment_id=a.id, hours=15))
     db.flush()
-    pm = ml.train_personal_instructor(db, world.instructor)
+    pm = controllers.train_personal_instructor(db, world.instructor)
     assert pm.status == "personalised" and pm.n_obs == 4
     assert pm.params["by_kind"]["project"]["factor"] > 1.3
     card = client.get(f"{API}/ml/insights/instructor", headers=world.h(world.instructor)).json()
@@ -99,7 +99,7 @@ def test_instructor_personal_model(client, world, db):
 def test_insight_card_for_every_role(client, world, db):
     from datetime import UTC, datetime
 
-    from app.models.models import GuardianLink as GL
+    from app.models import GuardianLink as GL
 
     db.add(
         GL(
@@ -162,11 +162,11 @@ def test_insights_switch_to_model_when_active(client, world, db):
 
 # ML-TEST-016 nightly personal-model job and on-demand retrain (rate limited)
 def test_personal_models_job_and_retrain(client, world, db, monkeypatch):
-    counts = ml.train_all_personal(db, world.inst.id)
+    counts = controllers.train_all_personal(db, world.inst.id)
     assert counts["student_effort"] >= 12 and counts["instructor_estimate"] >= 2
     n = len(db.scalars(select(PersonalModel)).all())
     assert n >= 14
-    from app.controllers.services.tasks import celery_app
+    from controllers.controller_support import celery_app
 
     assert "lms.train_personal_models" in {e["task"] for e in celery_app.conf.beat_schedule.values()}
     r = client.post(f"{API}/ml/personal/me/retrain", headers=world.h(world.student))
@@ -175,7 +175,7 @@ def test_personal_models_job_and_retrain(client, world, db, monkeypatch):
 
 # ML-TEST-017 advisors see plain-language reasons, and only factors that raise risk
 def test_plain_risk_reasons():
-    from app.controllers.ml import plain_risk_reasons
+    from controllers.ml import plain_risk_reasons
 
     model = [
         {"feature": "completion_rate", "label": "Submitted / due in the window", "direction": "lowers"},

@@ -12,7 +12,7 @@ import pytest
 import time_machine
 from sqlalchemy import func, select
 
-from app.models.models import (
+from app.models import (
     EffortLog,
     EmailVerificationToken,
     Grade,
@@ -29,6 +29,7 @@ from app.models.models import (
 )
 from app.utils import utcnow
 from tests.factories import PASSWORD, ROLE_USERS, make_assessment, request_extension
+from views.views import realtime
 
 API = "/api/v1"
 
@@ -575,20 +576,20 @@ def test_estimation_analysis(client, world, db):
 
 # ML-TEST-007 tampered artifacts are refused and the service falls back
 def test_tampered_artifact_is_refused(client, world, db):
-    from app.controllers import ml as registry
+    from controllers import ml
 
     vid = _train(client, world, "risk")
     _activate(client, world, vid)
     mv = db.get(ModelVersion, vid)
-    path = registry.model_dir() / mv.artifact_path
+    path = ml.model_dir() / mv.artifact_path
     path.write_bytes(path.read_bytes() + b"tamper")
-    registry.clear_cache()
+    ml.clear_cache()
     r = client.get(f"{API}/ml/students/{world.student.id}/risk", headers=world.h(world.admin)).json()
     assert r["method"] == "rule_fallback"
-    with pytest.raises(registry.ArtifactIntegrityError):
-        registry.load(mv.artifact_path, mv.artifact_sha256)
-    with pytest.raises(registry.ArtifactIntegrityError):
-        registry.load("../../etc/passwd", mv.artifact_sha256)
+    with pytest.raises(ml.ArtifactIntegrityError):
+        ml.load(mv.artifact_path, mv.artifact_sha256)
+    with pytest.raises(ml.ArtifactIntegrityError):
+        ml.load("../../etc/passwd", mv.artifact_sha256)
 
 
 # ML-TEST-008 monitoring and drift reporting
@@ -611,25 +612,24 @@ def test_monitoring_and_drift(client, world, db):
 def test_ml_offline_evaluation_and_reproducibility():
     import numpy as np
 
-    from app.controllers import ml as pipelines
-    from app.controllers import ml as synthetic
+    from controllers import ml
 
-    risk = pipelines.train_risk(synthetic.risk_frame(1200, 3), seed=1, fast=True)
+    risk = ml.train_risk(ml.risk_frame(1200, 3), seed=1, fast=True)
     assert risk.metrics["macro_f1"] >= 0.6 and risk.metrics["roc_auc_ovr_macro"] >= 0.8
     assert sum(sum(r) for r in risk.metrics["confusion_matrix"]["matrix"]) == risk.test_rows
     assert set(risk.X_train.index).isdisjoint(risk.X_test.index)  # no train/test leakage
-    again = pipelines.train_risk(synthetic.risk_frame(1200, 3), seed=1, fast=True)
+    again = ml.train_risk(ml.risk_frame(1200, 3), seed=1, fast=True)
     assert again.metrics == risk.metrics  # deterministic
-    eff = pipelines.train_effort(synthetic.effort_frame(1200, 5), seed=1, fast=True)
+    eff = ml.train_effort(ml.effort_frame(1200, 5), seed=1, fast=True)
     assert eff.metrics["mae"] < eff.metrics["baseline_instructor_estimate"]["mae"]
-    est = pipelines.train_estimation(synthetic.estimation_frame(1200, 5), seed=1, fast=True)
+    est = ml.train_estimation(ml.estimation_frame(1200, 5), seed=1, fast=True)
     bias = est.metrics["median_actual_over_estimate_by_kind"]
     assert bias["lab"] > 1.2 and bias["project"] > 1.2 and 0.85 < bias["quiz"] < 1.15  # recovers the planted bias
     # Missing values are imputed inside the pipeline.
     row = risk.X_test.iloc[[0]].copy()
     row.loc[:, ["grade_mean", "grade_trend", "effort_ratio"]] = np.nan
     assert risk.estimator.predict_proba(row).shape == (1, 3)
-    assert (synthetic.risk_frame(50)["data_label"] == "synthetic").all()
+    assert (ml.risk_frame(50)["data_label"] == "synthetic").all()
 
 
 # --------------------------------------------------------------- dashboards
@@ -690,7 +690,7 @@ def test_websocket_realtime_notifications(client, world, db):
         Redis.from_url("redis://localhost:6379/15").ping()
     except Exception:
         pytest.skip("Redis not available")
-    from app.controllers.providers.realtime import publish_now
+    from controllers.providers import publish_now
 
     with pytest.raises(WebSocketDisconnect) as e:
         with client.websocket_connect(f"{API}/ws", headers={"origin": "https://evil.example"}) as ws:
@@ -714,8 +714,7 @@ def test_websocket_realtime_notifications(client, world, db):
 
 # RT-TEST-002 notifications queue a real-time event that is published only on commit
 def test_notification_events_publish_after_commit(world, db, monkeypatch):
-    from app.controllers.controllers import notify
-    from app.controllers.providers import realtime
+    from controllers.controller_support import notify
 
     sent = []
     monkeypatch.setattr(realtime, "publish_now", lambda uid, payload: sent.append((uid, payload)) or True)
@@ -814,7 +813,7 @@ def test_migration_0003_backfills_and_downgrades(engine):
 
 # E2E-TEST-001 the specified journey across roles, through the public API only
 def test_specified_user_journey(client, world, db):
-    from app.models.models import UserRole
+    from app.models import UserRole
 
     # A TA with grading rights on the section.
     ur = db.scalar(select(UserRole).where(UserRole.user_id == world.ta.id))

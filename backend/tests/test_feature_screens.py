@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.models.models import AuditEvent, EscalationAlert, StudentEstimate, Submission
+from app.models import AuditEvent, EscalationAlert, StudentEstimate, Submission
 from app.utils import utcnow
 from tests.factories import make_assessment
 
@@ -165,7 +165,7 @@ def test_course_management_permission_and_nav(client, world):
 
 # SCREEN-TEST-007 project boards list for members and managers (regression: SELECT DISTINCT over JSON failed)
 def test_board_list_with_boards_present(client, world, db):
-    from app.models.models import Board, BoardMember
+    from app.models import Board, BoardMember
 
     b = Board(section_id=world.s1.id, name="Team Orion", created_by=world.student.id)
     db.add(b)
@@ -208,7 +208,7 @@ def test_super_admin_console_and_admin_access(client, world, db):
         == 404
     )
     # A system admin can't remove administrator access through the generic roles API either.
-    from app.models.models import Role, UserRole
+    from app.models import Role, UserRole
 
     g = db.scalar(
         select(UserRole)

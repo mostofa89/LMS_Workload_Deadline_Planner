@@ -14,18 +14,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app import database
-from app.controllers.controllers import notify, record
-from app.controllers.domains import assessments, notifications
-from app.controllers.domains.clashes import term_pass
-from app.controllers.domains.courses import score_institution
-from app.controllers.domains.discussions import notify_announcement
-from app.controllers.domains.ml_models import train, train_all_personal
-from app.controllers.domains.notifications import process_due_deliveries, send_staff_reminders
-from app.controllers.domains.reports import generate
-from app.controllers.domains.workload import week_summary
-from app.controllers.queries import latest_scores
-from app.controllers.services.tasks import celery_app, run_once, tasks_log
-from app.models.models import (
+from app.models import (
     AdvisorAssignment,
     Announcement,
     AuthSession,
@@ -40,6 +29,20 @@ from app.models.models import (
     UserPreferences,
 )
 from app.utils import utcnow
+from controllers import controllers
+from controllers.controller_support import celery_app, notify, record, run_once, tasks_log
+from controllers.controllers import (
+    generate,
+    notify_announcement,
+    process_due_deliveries,
+    score_institution,
+    send_staff_reminders,
+    term_pass,
+    train,
+    train_all_personal,
+    week_summary,
+)
+from controllers.queries import latest_scores
 
 
 @celery_app.task(
@@ -158,7 +161,7 @@ def publish_scheduled(now_iso: str | None = None) -> dict[str, Any]:
     now = datetime.fromisoformat(now_iso) if now_iso else utcnow()
 
     def body(db: Session) -> dict[str, int]:
-        n = assessments.publish_scheduled(db, now)
+        n = controllers.publish_scheduled(db, now)
         anns = db.scalars(
             select(Announcement).where(
                 Announcement.publish_at <= now, Announcement.publish_at > now - timedelta(days=2)
@@ -182,7 +185,7 @@ def _key(now: datetime, minutes: int) -> str:
 def send_reminders(now_iso: str | None = None) -> dict[str, Any]:
     def fn(db: Any, now: Any) -> int:
         # F17: students (and their guardians), then staff actors (Registrar, Help Desk).
-        return notifications.send_reminders(db, now) + send_staff_reminders(db, now)
+        return controllers.send_reminders(db, now) + send_staff_reminders(db, now)
 
     now = datetime.fromisoformat(now_iso) if now_iso else utcnow()
     return run_once("send_reminders", _key(now, 5), lambda db: fn(db, now))
@@ -220,7 +223,7 @@ def deliver_now() -> int:
 )
 def run_escalations(now_iso: str | None = None) -> dict[str, Any]:
     now = datetime.fromisoformat(now_iso) if now_iso else utcnow()
-    return run_once("run_escalations", now.strftime("%Y%m%dT%H"), lambda db: notifications.run_escalations(db, now))
+    return run_once("run_escalations", now.strftime("%Y%m%dT%H"), lambda db: controllers.run_escalations(db, now))
 
 
 @celery_app.task(name="lms.ping")

@@ -14,16 +14,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.controllers.actions import sync_assignment
-from app.controllers.constants import STAFF_SIGNUP_ROLES
-from app.controllers.domains.access_control import ensure_system_roles
-from app.controllers.domains.courses import score_institution
-from app.controllers.domains.ml_models import train
-from app.controllers.domains.self_signup import issue_registration_key
-from app.controllers.ml import TRAINERS
+from app.constants import STAFF_SIGNUP_ROLES
 from app.database import session_factory
-from app.models import models  # noqa: F401  (side-effect import)
-from app.models.models import (
+from app.models import (
     AdvisorAssignment,
     AdvisorIntervention,
     Announcement,
@@ -70,6 +63,9 @@ from app.models.models import (
 )
 from app.security import hash_password
 from app.utils import utcnow
+from controllers.controller_support import sync_assignment
+from controllers.controllers import ensure_system_roles, issue_registration_key, score_institution, train
+from controllers.ml import TRAINERS
 
 # ==================================================================================================
 # ROLES   (formerly app/seed/roles.py)

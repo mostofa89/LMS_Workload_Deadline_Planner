@@ -11,9 +11,9 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from app.controllers import ml
-from app.models.models import AuditEvent, ExamSession, GuardianLink, MLPrediction, User
+from app.models import AuditEvent, ExamSession, GuardianLink, MLPrediction, User
 from app.utils import utcnow
+from controllers import ml
 from tests.factories import make_assessment
 from tests.test_fullstack import _activate, _train
 

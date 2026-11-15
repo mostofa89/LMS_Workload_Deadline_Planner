@@ -7,7 +7,7 @@ from collections import Counter
 
 from sqlalchemy import select
 
-from app.models.models import BoardMember, Notification
+from app.models import BoardMember, Notification
 from tests.factories import make_assessment
 
 API = "/api/v1/app"
@@ -51,7 +51,7 @@ def test_staff_assign_a_section_into_even_random_groups(client, world, db):
 
 
 def test_late_joiners_top_up_existing_groups_and_nobody_is_left_alone(client, world, db):
-    from app.models.models import Enrollment
+    from app.models import Enrollment
 
     project = make_assessment(db, world.s1, kind="project", title="Team build")
     h = world.h(world.instructor)

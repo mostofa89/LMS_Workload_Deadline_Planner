@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import re
 
+from controller_support.providers import SendResult
 from sqlalchemy import select
 
-from app.controllers import controllers
-from app.controllers.domains import identity
-from app.controllers.providers.email import SendResult
-from app.controllers.services import email as email_service
-from app.models.models import EmailVerificationToken, NotificationDelivery, User
+from app.models import EmailVerificationToken, NotificationDelivery, User
+from controllers import controller_support, controllers
 from tests.test_fullstack import login
 from tests.test_signup import NEWPW, student_body, student_key
 
@@ -80,7 +78,7 @@ def test_resend_replaces_code(client, world, db):
     signup(client, world, "resend.user@tu.edu")
     old = last_code(db, "resend.user@tu.edu")
     db.info.pop("settings_cache", None)
-    identity.resend_email_verification(db, "resend.user@tu.edu")
+    controllers.resend_email_verification(db, "resend.user@tu.edu")
     new = last_code(db, "resend.user@tu.edu")
     if new == old:  # one-in-a-million collision: nothing to assert
         return
@@ -116,10 +114,10 @@ def test_real_provider_gets_content_and_retries_never_send_empty(client, world, 
     d = db.scalar(select(NotificationDelivery).where(NotificationDelivery.to_address == "real.mail@tu.edu"))
     assert d.body is None and d.status == "sent"  # the code/link isn't kept at rest
     # In-app notifications sent by email carry their text from the notification.
-    n = controllers.notify(db, world.student, "grade_posted", {"title": "Lab 1", "course": "CSE470"})
+    n = controller_support.notify(db, world.student, "grade_posted", {"title": "Lab 1", "course": "CSE470"})
     assert n is not None
     for dd in db.scalars(select(NotificationDelivery).where(NotificationDelivery.notification_id == n.id)):
-        email_service.deliver(db, dd)
+        controller_support.deliver(db, dd)
     assert any(b == "Your grade for Lab 1 in CSE470 is available." for _, _, b in prov.sent)
     # A queued security email with no retained text fails instead of sending an empty message.
     orphan = NotificationDelivery(
@@ -136,5 +134,5 @@ def test_real_provider_gets_content_and_retries_never_send_empty(client, world, 
     db.add(orphan)
     db.flush()
     n_sent = len(prov.sent)
-    email_service.deliver(db, orphan)
+    controller_support.deliver(db, orphan)
     assert orphan.status == "failed" and len(prov.sent) == n_sent

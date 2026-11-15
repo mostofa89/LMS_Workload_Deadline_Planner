@@ -28,8 +28,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
-from app import database as dbmod  # noqa: E402
-from app.config import get_settings  # noqa: E402
+from app import database as dbmod
+from app.config import get_settings
 
 BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

@@ -7,8 +7,8 @@ from datetime import date
 
 from sqlalchemy import select
 
-from app.controllers import controllers
-from app.models.models import AuditEvent, InstitutionSetting, Term
+from app.models import AuditEvent, InstitutionSetting, Term
+from controllers import controller_support
 
 API = "/api/v1"
 
@@ -78,7 +78,7 @@ def test_ui_threshold_change_is_audited(client, world, db):
     ev = audits(db, "config.setting_changed")[-1]
     assert ev.target_id == "clash.window_hours" and ev.meta == {"before": 24, "after": 36}
     assert ev.actor_id == world.admin.id
-    assert controllers.get_setting(db, world.inst.id, "clash.window_hours") == 36
+    assert controller_support.get_setting(db, world.inst.id, "clash.window_hours") == 36
     assert client.post(f"{API}/app/system-thresholds/clash-window", headers=h, json={"value": "abc"}).status_code == 422
     assert (
         client.post(
@@ -107,7 +107,7 @@ def test_settings_edit_and_reset(client, world, db):
     assert r.status_code == 200 and r.json()["overridden"] is False and r.json()["value"] == [10080, 4320, 1440, 120]
     ev = audits(db, "config.setting_reset")[-1]
     assert ev.meta == {"before": [2880, 60], "after": [10080, 4320, 1440, 120]}
-    assert controllers.get_setting(db, world.inst.id, "reminders.offsets_minutes") == [10080, 4320, 1440, 120]
+    assert controller_support.get_setting(db, world.inst.id, "reminders.offsets_minutes") == [10080, 4320, 1440, 120]
     assert client.delete(f"{API}/admin/settings/no.such.key", headers=h).status_code == 404
     # Resetting an untouched setting is a no-op (no audit noise).
     n = len(audits(db, "config.setting_reset"))
@@ -130,7 +130,7 @@ def test_notification_template_override(client, world, db):
     assert r.status_code == 200, r.text
     assert r.json()["customized"] is True and r.json()["title"] == "Feedback ready: {title}"
     # Only the changed fields are stored; "why" keeps the release wording.
-    stored = controllers.get_setting(db, world.inst.id, "notifications.templates")
+    stored = controller_support.get_setting(db, world.inst.id, "notifications.templates")
     assert set(stored["grade_posted"]) == {"title", "body"}
     ev = audits(db, "config.template_updated")[-1]
     assert (
@@ -138,9 +138,9 @@ def test_notification_template_override(client, world, db):
         and ev.meta["after"]["title"] == "Feedback ready: {title}"
     )
     # The override is used for this institution's users only.
-    n = controllers.notify(db, world.student, "grade_posted", {"title": "Lab 1", "course": "CSE470"})
+    n = controller_support.notify(db, world.student, "grade_posted", {"title": "Lab 1", "course": "CSE470"})
     assert n is not None and n.title == "Feedback ready: Lab 1" and "CSE470 feedback" in n.body
-    foreign = controllers.notify(db, world.foreign, "grade_posted", {"title": "Lab 1", "course": "X"})
+    foreign = controller_support.notify(db, world.foreign, "grade_posted", {"title": "Lab 1", "course": "X"})
     assert foreign is not None and foreign.title == "Grade posted for Lab 1"
     # Reset brings the release wording back and is audited.
     r = client.delete(f"{API}/app/notification-templates/grade_posted", headers=h)
@@ -177,7 +177,7 @@ def test_notification_template_validation(client, world, db):
     )
     assert r.status_code == 422
     # Locked kinds are never overridden at render time, even if a value slipped into storage.
-    out = controllers.render("otp_email", "en", {"code": "123456"}, {"otp_email": {"body": "no code"}})
+    out = controller_support.render("otp_email", "en", {"code": "123456"}, {"otp_email": {"body": "no code"}})
     assert "123456" in out["body"]
     assert not audits(db, "config.template_updated")
 

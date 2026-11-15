@@ -15,8 +15,9 @@ from starlette.responses import JSONResponse, Response
 
 from app import database
 from app.config import get_settings
+from app.exceptions import TooManyRequests
 from app.security import token_digest
-from app.utils import TooManyRequests, request_id_ctx
+from app.utils import request_id_ctx
 
 # HTTP middleware: request IDs + access logs + metrics, security headers,
 # request size limit, and origin enforcement for state-changing requests.

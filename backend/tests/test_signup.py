@@ -12,14 +12,7 @@ from datetime import timedelta
 import time_machine
 from sqlalchemy import select
 
-from app.models.models import (
-    GuardianInvite,
-    GuardianLink,
-    InstructorAssignment,
-    NotificationDelivery,
-    RegistrationKey,
-    User,
-)
+from app.models import GuardianInvite, GuardianLink, InstructorAssignment, NotificationDelivery, RegistrationKey, User
 from app.utils import utcnow
 from tests.factories import PASSWORD
 from tests.test_fullstack import last_token, login, tokens
@@ -89,7 +82,7 @@ def test_signup_does_not_reveal_existing_accounts(client, world, db):
 
 # SIGNUP-TEST-003 policy: closed sign-up, email domains, weak passwords, institution required
 def test_signup_policy(client, world, db):
-    from app.models.models import InstitutionSetting
+    from app.models import InstitutionSetting
 
     key = student_key(client, world)
     db.add(InstitutionSetting(institution_id=world.inst.id, key="signup.allowed_email_domains", value=["tu.edu"]))

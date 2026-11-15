@@ -19,10 +19,9 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.controllers.providers import calendar as calendar_provider
-from app.controllers.providers import sso
-from app.models.models import CalendarConnection, CalendarSyncRecord, SsoIdentity, User
+from app.models import CalendarConnection, CalendarSyncRecord, SsoIdentity, User
 from app.security import decrypt
+from controllers import providers
 from tests.factories import reschedule
 from tests.test_platform import make_assessment
 from tests.test_signup import student_key
@@ -60,7 +59,7 @@ class FakeProviders:
         )
         payload = json.loads(body) if body and not form else {}
         self.calls.append((request.method, url, form or payload))
-        if url in (sso.GOOGLE_TOKEN_URL, sso.APPLE_TOKEN_URL):
+        if url in (providers.GOOGLE_TOKEN_URL, providers.APPLE_TOKEN_URL):
             if form.get("grant_type") == "refresh_token":
                 if self.refresh_status != 200:
                     return httpx.Response(self.refresh_status, json={"error": "invalid_grant"})
@@ -68,9 +67,9 @@ class FakeProviders:
             if self.token_status != 200:
                 return httpx.Response(self.token_status, json={"error": "invalid_grant"})
             return httpx.Response(200, json={"id_token": self.id_token(**self.id_claims), **self.token_extra})
-        if url == sso.GOOGLE_REVOKE_URL:
+        if url == providers.GOOGLE_REVOKE_URL:
             return httpx.Response(200, json={})
-        path = url.removeprefix(calendar_provider.GOOGLE_CALENDAR_API)
+        path = url.removeprefix(providers.GOOGLE_CALENDAR_API)
         for (method, suffix), status in self.api_status.items():
             if request.method == method and path.endswith(suffix):
                 return httpx.Response(status, json={"error": {"message": "forced"}})
@@ -89,7 +88,7 @@ class FakeProviders:
         return httpx.Response(404, json={})
 
     def api(self, method: str) -> list[tuple[str, str, dict]]:
-        return [c for c in self.calls if c[0] == method and c[1].startswith(calendar_provider.GOOGLE_CALENDAR_API)]
+        return [c for c in self.calls if c[0] == method and c[1].startswith(providers.GOOGLE_CALENDAR_API)]
 
 
 @pytest.fixture()
@@ -171,7 +170,7 @@ def test_google_sign_in_links_an_existing_account_by_verified_email(client, worl
     r = finish(client, q)
     assert r.status_code == 200 and r.json()["status"] == "authenticated", r.text
     method, url, form = google.calls[0]
-    assert (method, url) == ("POST", sso.GOOGLE_TOKEN_URL)
+    assert (method, url) == ("POST", providers.GOOGLE_TOKEN_URL)
     assert form["code"] == "auth-code" and form["client_secret"] == "g-secret"
     assert form["redirect_uri"] == q["redirect_uri"] and form["grant_type"] == "authorization_code"
     ident = db.scalar(select(SsoIdentity).where(SsoIdentity.subject == "google-sub-1"))
@@ -286,7 +285,7 @@ def test_signup_token_cannot_be_forged_or_swapped_for_another_email(client, worl
 
 
 def test_apple_client_secret_is_a_short_lived_es256_jwt(apple):
-    secret = sso.AppleOidcProvider().client_secret()
+    secret = providers.AppleOidcProvider().client_secret()
     assert jwt.get_unverified_header(secret) == {"alg": "ES256", "kid": "KEY1234567", "typ": "JWT"}
     claims = jwt.decode(secret, EC_KEY.public_key(), algorithms=["ES256"], audience="https://appleid.apple.com")
     assert claims["iss"] == "TEAM123456" and claims["sub"] == "edu.example.workloadhub.web"
@@ -326,7 +325,7 @@ def test_apple_sign_in_round_trip(client, world, db, apple):
     r = finish(client, q, "apple", back["code"])
     assert r.status_code == 200 and r.json()["status"] == "authenticated", r.text
     form = apple.calls[0][2]
-    assert apple.calls[0][1] == sso.APPLE_TOKEN_URL and form["client_id"] == "edu.example.workloadhub.web"
+    assert apple.calls[0][1] == providers.APPLE_TOKEN_URL and form["client_id"] == "edu.example.workloadhub.web"
     jwt.decode(form["client_secret"], EC_KEY.public_key(), algorithms=["ES256"], audience="https://appleid.apple.com")
     assert db.scalar(select(SsoIdentity).where(SsoIdentity.provider == "apple")).user_id == world.student.id
 
@@ -354,7 +353,7 @@ def cal_connect(client, world, google, user=None):  # type: ignore[no-untyped-de
     r = client.post(f"{API}/calendar-connections/google/start", headers=h)
     assert r.status_code == 200, r.text
     q = {k: v[0] for k, v in parse_qs(urlparse(r.json()["url"]).query).items()}
-    google.token_extra = {"refresh_token": "1//refresh-secret", "scope": calendar_provider.GOOGLE_CALENDAR_SCOPE}
+    google.token_extra = {"refresh_token": "1//refresh-secret", "scope": providers.GOOGLE_CALENDAR_SCOPE}
     body = {"provider": "google", "authorization_code": "cal-code", "state": q["state"]}
     return q, client.post(f"{API}/calendar-connections", headers=h, json=body)
 
@@ -371,11 +370,7 @@ def test_live_google_calendar_connect_and_sync(client, world, db, google):
     a = make_assessment(db, world.s1)
     h = world.h(world.student)
     q, r = cal_connect(client, world, google)
-    assert (
-        q["scope"] == calendar_provider.GOOGLE_CALENDAR_SCOPE
-        and q["access_type"] == "offline"
-        and q["prompt"] == "consent"
-    )
+    assert q["scope"] == providers.GOOGLE_CALENDAR_SCOPE and q["access_type"] == "offline" and q["prompt"] == "consent"
     assert q["redirect_uri"].endswith("/settings/calendar-callback")
     assert r.status_code == 201 and r.json()["simulated"] is False and r.json()["status"] == "active", r.text
     assert "refresh" not in r.text  # tokens never go back to the browser
@@ -471,7 +466,7 @@ def test_live_connect_is_refused_without_valid_state_scope_or_offline_access(cli
     assert r.status_code == 400 and r.json()["error"]["code"] == "CALENDAR_CONNECT_FAILED"
     r2 = client.post(f"{API}/calendar-connections/google/start", headers=h)
     state2 = parse_qs(urlparse(r2.json()["url"]).query)["state"][0]
-    google.token_extra = {"scope": calendar_provider.GOOGLE_CALENDAR_SCOPE}
+    google.token_extra = {"scope": providers.GOOGLE_CALENDAR_SCOPE}
     r = client.post(f"{API}/calendar-connections", headers=h, json={**body, "state": state2})
     assert r.status_code == 400 and "ongoing access" in r.json()["error"]["message"]
     assert client.get(f"{API}/calendar-connections", headers=h).json() == []
@@ -485,7 +480,7 @@ def test_disconnect_revokes_at_google_and_deletes_the_stored_token(client, world
     cid = r.json()["id"]
     out = client.post(f"{API}/calendar-connections/{cid}/revoke", headers=h)
     assert out.status_code == 200 and out.json()["status"] == "revoked"
-    assert ("POST", sso.GOOGLE_REVOKE_URL, {"token": "1//refresh-secret"}) in google.calls
+    assert ("POST", providers.GOOGLE_REVOKE_URL, {"token": "1//refresh-secret"}) in google.calls
     conn = db.get(CalendarConnection, cid)
     db.refresh(conn)
     assert conn.refresh_token_encrypted is None

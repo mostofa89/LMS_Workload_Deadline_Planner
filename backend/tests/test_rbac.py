@@ -7,9 +7,9 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from app.controllers.permissions import CAPABILITIES, SYSTEM_ROLES, render_matrix_markdown
-from app.models.models import AuditEvent
+from app.models import AuditEvent
 from app.utils import utcnow
+from controllers.permissions import CAPABILITIES, SYSTEM_ROLES, render_matrix_markdown
 from tests.factories import make_assessment, request_extension
 
 API = "/api/v1"

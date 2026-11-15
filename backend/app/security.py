@@ -19,13 +19,11 @@ from fastapi import Depends, Request
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.controllers.permissions import Principal, load_principal
 from app.database import get_db
-from app.models.models import (
-    AuthSession,
-    User,
-)
-from app.utils import NotAuthenticated, PermissionDenied, user_id_ctx, utcnow
+from app.exceptions import NotAuthenticated, PermissionDenied
+from app.models import AuthSession, User
+from app.utils import user_id_ctx, utcnow
+from controllers.permissions import Principal, load_principal
 
 # Cryptographic primitives: Argon2id passwords, JWT access tokens, opaque
 # token hashing (HMAC-SHA256 with a server pepper), and Fernet encryption at rest.
