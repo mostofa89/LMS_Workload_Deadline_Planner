@@ -925,3 +925,24 @@ class InterventionIn(UIModel):
     summary: str = Field(min_length=5, max_length=300)
     notes: str = Field("", max_length=5000)
     follow_up_on: date | None = None
+
+
+# ============================================================
+# FEATURE 32: MACHINE-LEARNING MODELS SCHEMAS
+# ============================================================
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ChatIn(BaseModel):
+    messages: list[ChatTurn] = Field(min_length=1, max_length=40)
+
+    @field_validator("messages")
+    @classmethod
+    def _ends_with_question(cls, value: list[ChatTurn]) -> list[ChatTurn]:
+        if value[-1].role != "user":
+            raise ValueError("The last message must be the user's question.")
+        return value

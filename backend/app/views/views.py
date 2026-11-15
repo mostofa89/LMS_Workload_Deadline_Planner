@@ -1475,3 +1475,35 @@ def add_intervention(student_id: uuid.UUID, body: schemas.InterventionIn, p: Pri
     out = c.add_intervention(db, p, student_id, body.model_dump())
     db.commit()
     return out
+
+
+# ============================================================
+# FEATURE 32: MACHINE-LEARNING MODELS - API
+# ============================================================
+
+
+@router.get("/app/ml/models", tags=["F32 machine learning"])
+def ml_models(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.ml_models(db, p)
+
+
+@router.post("/app/ml/retrain", tags=["F32 machine learning"])
+def retrain_models(p: Principal = P, db: Session = DB) -> Json:
+    out = c.request_retraining(db, p)
+    db.commit()
+    return out
+
+
+@router.get("/app/ml/{role}", tags=["F32 machine learning"])
+def role_predictions(role: str, p: Principal = P, db: Session = DB) -> Json:
+    return c.role_predictions(db, p, role)
+
+
+@router.get("/app/ml/{role}/chat", tags=["F32 machine learning"])
+def model_chat_info(role: str, p: Principal = P, db: Session = DB) -> Json:
+    return c.model_chat_info(db, p, role)
+
+
+@router.post("/app/ml/{role}/chat", tags=["F32 machine learning"])
+def ask_model(role: str, body: schemas.ChatIn, p: Principal = P, db: Session = DB) -> Json:
+    return c.ask_model(db, p, role, [m.model_dump() for m in body.messages])

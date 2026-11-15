@@ -1005,3 +1005,66 @@ def test_advisees_and_interventions(client, world, db):  # type: ignore[no-untyp
     assert client.get(f"{API}/app/advisees", headers=h).json()[0]["interventionStatus"] == "meeting_scheduled"
     assert client.post(f"{API}/app/advisees/{world.students[1].id}/interventions", headers=h,
                        json={"kind": "call", "summary": "Not my advisee"}).status_code == 404
+
+
+# ============================================================
+# FEATURE 32: MACHINE-LEARNING MODELS
+# ============================================================
+
+
+ROLE_USERS = {"student": "student", "instructor": "instructor", "teaching_assistant": "ta", "coordinator": "coordinator",
+              "department_head": "dept_head", "advisor": "advisor", "parent": "guardian", "registrar": "registrar",
+              "admin": "admin", "support": "helpdesk"}
+
+
+def test_every_role_card_works_with_rule_fallback(client, world, db):  # type: ignore[no-untyped-def]
+    make_assessment(db, world.s1, title="Due soon", due=utcnow() + timedelta(days=1), effort=8)
+    for role, attr in ROLE_USERS.items():
+        r = client.get(f"{API}/app/ml/{role}", headers=world.h(getattr(world, attr)))
+        assert r.status_code == 200, (role, r.text)
+        body = r.json()
+        assert body["model"]["method"] == "rule_fallback" and body["predictions"]["summary"]
+    student = client.get(f"{API}/app/ml/student", headers=world.h(world.student)).json()["predictions"]
+    assert student["assignmentsAtRisk"][0]["title"] == "Due soon"
+    assert client.get(f"{API}/app/ml/admin", headers=world.h(world.student)).status_code == 403
+    assert client.get(f"{API}/app/ml/nobody", headers=world.h(world.admin)).status_code == 404
+
+
+def test_training_activation_and_scoring(client, world, db):  # type: ignore[no-untyped-def]
+    from app.controllers.controllers import train_model
+
+    model = train_model(db, "deadline_miss", world.admin.id, rows=400, fast=True)
+    assert model.status == "candidate" and model.metrics["gate_passed"] is True
+    rows = {m["task"]: m for m in client.get(f"{API}/app/ml/models", headers=world.h(world.admin)).json()}
+    assert len(rows) == 10 and rows["deadline_miss"]["latestStatus"] == "candidate" and rows["deadline_miss"]["status"] == "no active model"
+    model.status, model.activated_at = "active", utcnow()
+    db.flush()
+    make_assessment(db, world.s1, due=utcnow() + timedelta(days=2))
+    card = client.get(f"{API}/app/ml/student", headers=world.h(world.student)).json()
+    assert card["model"]["method"] == "ml" and 0 <= card["predictions"]["assignmentsAtRisk"][0]["missRisk"] <= 1
+    assert client.get(f"{API}/app/ml/models", headers=world.h(world.student)).status_code == 403
+
+
+def test_retrain_queues_jobs(client, world, db):  # type: ignore[no-untyped-def]
+    out = client.post(f"{API}/app/ml/retrain", headers=hdr(world, world.admin)).json()
+    assert out["ok"] and len(out["jobs"]) == 10 and {j["status"] for j in out["jobs"]} == {"queued"}
+    assert client.post(f"{API}/app/ml/retrain", headers=hdr(world, world.instructor)).status_code == 403
+
+
+def test_model_chat_falls_back_to_rules_and_uses_engine(client, world, db):  # type: ignore[no-untyped-def]
+    from app.controllers import providers
+
+    make_assessment(db, world.s1, title="Essay", due=utcnow() + timedelta(days=1))
+    h = hdr(world, world.student)
+    info = client.get(f"{API}/app/ml/student/chat", headers=h).json()
+    assert info["suggestions"] and info["engine"]["available"] is False
+    answer = client.post(f"{API}/app/ml/student/chat", headers=h, json={"messages": [{"role": "user", "content": "Which should I start first?"}]}).json()
+    assert answer["source"] == "rules" and "Essay" in answer["answer"]
+    providers.chat_engine_override = lambda system, history: "Start the Essay." if "Essay" in system else "?"
+    try:
+        answer = client.post(f"{API}/app/ml/student/chat", headers=h, json={"messages": [{"role": "user", "content": "What first?"}]}).json()
+    finally:
+        providers.chat_engine_override = None
+    assert answer["source"] == "open_source_model" and answer["answer"] == "Start the Essay."
+    bad = client.post(f"{API}/app/ml/student/chat", headers=h, json={"messages": [{"role": "assistant", "content": "hi"}]})
+    assert bad.status_code == 422
