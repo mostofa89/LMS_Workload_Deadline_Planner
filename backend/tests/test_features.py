@@ -1068,3 +1068,34 @@ def test_model_chat_falls_back_to_rules_and_uses_engine(client, world, db):  # t
     assert answer["source"] == "open_source_model" and answer["answer"] == "Start the Essay."
     bad = client.post(f"{API}/app/ml/student/chat", headers=h, json={"messages": [{"role": "assistant", "content": "hi"}]})
     assert bad.status_code == 422
+
+
+# ============================================================
+# BACKGROUND WORKER
+# ============================================================
+
+
+def test_worker_tick_runs_every_job_once_per_period(world, db):  # type: ignore[no-untyped-def]
+    from app import worker
+    from app.models.models import JobRun
+
+    make_assessment(db, world.s1, due=utcnow() + timedelta(hours=10))
+    first = worker.tick()
+    assert first["deadline_reminders"]["skipped"] is False and first["deadline_reminders"]["result"] == 12
+    assert first["continuous"]["deliveries"] >= 12
+    second = worker.tick()
+    assert second["deadline_reminders"]["skipped"] is True
+    assert {r.job_name for r in db.scalars(select(JobRun))} >= {"deadline_reminders", "escalations", "retention_cleanup"}
+
+
+def test_worker_trains_queued_models(client, world, db, monkeypatch):  # type: ignore[no-untyped-def]
+    from app import worker
+    from app.controllers import controllers
+    from app.models.models import JobRun, ModelVersion
+
+    client.post(f"{API}/app/ml/retrain", headers=hdr(world, world.admin))
+    real = controllers.train_model
+    monkeypatch.setattr(controllers, "train_model", lambda db, task, actor: real(db, task, actor, rows=300, fast=True))
+    assert worker.train_queued_models() == 10
+    assert {j.status for j in db.scalars(select(JobRun).where(JobRun.job_name == "train_model"))} == {"succeeded"}
+    assert len(db.scalars(select(ModelVersion)).all()) == 10
