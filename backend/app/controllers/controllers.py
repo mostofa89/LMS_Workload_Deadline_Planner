@@ -8,6 +8,7 @@ per successful request. Supporting logic lives in controller_helpers.py with mat
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import random
 import statistics
@@ -37,12 +38,15 @@ from app.constants import (
     MAX_OPEN_GUARDIAN_INVITES,
     MENTION,
     OPEN_EXTENSION_STATES,
+    OPEN_TICKET_STATES,
     OTP_EXPIRY_MINUTES,
     PROTECTED_CAPS,
+    REPORT_REQUIRED_CAP,
     RISK_COLORS,
     RISK_LEVEL_ORDER,
     RISK_LEVEL_SCORE,
     RISK_LEVEL_UI,
+    SETTINGS_REGISTRY,
     SIGNUP_KEY_ROLES,
     SSO_SIGNUP_MINUTES,
     STAFF_SIGNUP_ROLES,
@@ -53,6 +57,13 @@ from app.constants import (
     UI_KIND,
     UI_KIND_IN,
     UI_NOTIFICATION_CATEGORY,
+    UI_THRESHOLDS,
+    UI_TICKET_CATEGORY,
+    UI_TICKET_CATEGORY_IN,
+    UI_TICKET_PRIORITY,
+    UI_TICKET_PRIORITY_IN,
+    UI_TICKET_STATUS,
+    UI_TICKET_STATUS_IN,
     VERIFY_CODE_MAX_ATTEMPTS,
     WEEKDAYS,
 )
@@ -79,15 +90,19 @@ from app.controllers.formatting import (
     priority_of,
     relative_offset,
     template_placeholders,
+    to_pdf,
+    to_xlsx,
 )
 from app.controllers.permissions import (
     ROLE_LABELS,
+    ROLE_PRECEDENCE,
     SYSTEM_ROLES,
     UI_PERMISSIONS,
     Principal,
     advisor_level,
     apply_overrides,
     can_download,
+    can_export_student,
     can_manage_board,
     can_manage_late_policy,
     can_on_department,
@@ -105,6 +120,7 @@ from app.controllers.permissions import (
     load_principal,
     nav_for,
     readable_section_ids_stmt,
+    require_assigned,
     require_section,
     role_overrides,
     section_ctx,
@@ -117,6 +133,7 @@ from app.controllers.queries import (
     current_term,
     effective_due,
     get_setting,
+    institution_timezone,
     join_section_course,
     load_users,
     mfa_required_for,
@@ -156,6 +173,8 @@ from app.models.models import (
     Board,
     BoardColumn,
     BoardMember,
+    CalendarConnection,
+    CalendarSyncRecord,
     Card,
     CardActivity,
     CardComment,
@@ -184,7 +203,9 @@ from app.models.models import (
     GuardianLink,
     Holiday,
     Institution,
+    InstitutionSetting,
     InstructorAssignment,
+    JobRun,
     LessonProgress,
     Message,
     MfaFactor,
@@ -199,6 +220,7 @@ from app.models.models import (
     RecoveryCode,
     RefreshToken,
     RegistrationKey,
+    ReportExport,
     Role,
     Section,
     SsoIdentity,
@@ -208,8 +230,10 @@ from app.models.models import (
     StudyBlock,
     StudyPlan,
     Submission,
+    SupportTicket,
     TAAssignment,
     Term,
+    TicketEvent,
     TimeEntry,
     User,
     UserRole,
@@ -4219,3 +4243,811 @@ def risk_distribution(db: Session, p: Principal) -> list[dict[str, Any]]:
     for risk in h.risk_for_students(db, students).values():
         counts[risk["level"]] += 1
     return [{"level": RISK_LEVEL_UI[k].title(), "count": counts[k], "color": RISK_COLORS[RISK_LEVEL_UI[k]]} for k in RISK_LEVEL_ORDER]
+
+
+# ============================================================
+# FEATURE 23: REPORT EXPORT
+# ============================================================
+
+REPORT_MEDIA = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "pdf": "application/pdf"}
+
+
+def _report_row(r: ReportExport) -> dict[str, Any]:
+    return {"id": r.id, "kind": r.kind, "file_format": r.file_format, "status": r.status, "row_count": r.row_count,
+            "error": r.error, "created_at": r.created_at, "finished_at": r.finished_at}
+
+
+def _require_report_access(db: Session, p: Principal, kind: str, student_id: uuid.UUID | None) -> None:
+    if kind == "student_progress":
+        if student_id is None:
+            raise ValidationFailed("Choose a student for this report.", code="STUDENT_REQUIRED")
+        if not can_export_student(db, p, student_id):
+            raise PermissionDenied("You don't have access to this student's report.")
+    elif not (p.has(REPORT_REQUIRED_CAP[kind]) or (kind == "risk_list" and p.has("student.read_assigned"))):
+        raise PermissionDenied("You don't have access to this report.")
+
+
+def my_reports(db: Session, p: Principal) -> list[dict[str, Any]]:
+    p.require_any("report.export", "report.export_student")
+    rows = db.scalars(select(ReportExport).where(ReportExport.requested_by == p.id).order_by(ReportExport.created_at.desc()).limit(50))
+    return [_report_row(r) for r in rows]
+
+
+def request_report(db: Session, p: Principal, kind: str, file_format: str, scope: h.AnalyticsScope) -> dict[str, Any]:
+    """Record an export request (audited). The file is built right after the request commits (`build_report`)."""
+    p.require_any("report.export", "report.export_student")
+    _require_report_access(db, p, kind, scope.student_id)
+    scope.check()
+    filters = {"date_from": scope.date_from.isoformat(), "date_to": scope.date_to.isoformat(),
+               "section_id": str(scope.section_id) if scope.section_id else None,
+               "student_id": str(scope.student_id) if scope.student_id else None}
+    export = ReportExport(requested_by=p.id, kind=kind, file_format=file_format, filters=filters)
+    db.add(export)
+    db.flush()
+    h.audit(db, p, "export.report_requested", "export", f"{kind} report requested", target_type="report", target_id=export.id,
+            meta={"format": file_format, "filters": filters})
+    return _report_row(export)
+
+
+def build_report(db: Session, export_id: uuid.UUID) -> None:
+    """Build the file for a queued export. Access is re-checked as the requester; failures are recorded on the row."""
+    export = db.scalar(select(ReportExport).where(ReportExport.id == export_id).with_for_update(skip_locked=True))
+    if export is None or export.status != "queued":
+        return
+    user = db.get(User, export.requested_by)
+    assert user is not None
+    p = load_principal(db, user, None)
+    try:
+        f = export.filters
+        scope = h.AnalyticsScope(date.fromisoformat(f["date_from"]), date.fromisoformat(f["date_to"]),
+                                 uuid.UUID(f["section_id"]) if f.get("section_id") else None,
+                                 uuid.UUID(f["student_id"]) if f.get("student_id") else None)
+        _require_report_access(db, p, export.kind, scope.student_id)
+        columns, rows, meta = _report_rows(db, p, export.kind, scope)
+        meta = {"Generated (UTC)": utcnow().strftime("%Y-%m-%d %H:%M"), "Period": f"{scope.date_from} to {scope.date_to}", **meta}
+        title = export.kind.replace("_", " ").capitalize() + " report"
+        data = to_xlsx(title, columns, rows, meta) if export.file_format == "xlsx" else to_pdf(title, columns, rows, meta)
+        name = f"{export.id.hex}.{export.file_format}"
+        providers.save_report_file(name, data)
+        export.status, export.storage_key, export.row_count = "ready", name, len(rows)
+    except PermissionDenied:
+        export.status, export.error = "failed", "Access no longer permitted"
+    except Exception as exc:  # noqa: BLE001 - recorded on the export; the requester sees it in the list
+        h.log.exception("report_generation_failed", extra={"export_id": str(export_id), "kind": export.kind})
+        export.status, export.error = "failed", f"{type(exc).__name__}: {exc}"[:300]
+    export.finished_at = utcnow()
+    db.flush()
+
+
+def _fmt(value: datetime | None) -> str:
+    return value.strftime("%Y-%m-%d %H:%M") if value else ""
+
+
+def _report_rows(db: Session, p: Principal, kind: str, scope: h.AnalyticsScope) -> tuple[list[str], list[list[Any]], dict[str, Any]]:
+    if kind == "student_progress":
+        return _progress_rows(db, p, scope)
+    if kind in ("workload", "department_workload"):
+        sections = h.scoped_sections(db, p, "workload.read", scope.section_id) or h.scoped_sections(db, p, "analytics.read", scope.section_id)
+        tz = zone(institution_timezone(db, p.institution_id))
+        min_weight, major_kinds, _, _ = h.clash_settings(db, p.institution_id)
+        totals: dict[str, list[Any]] = {}
+        for code, title, kind_, weight, hours in db.execute(
+            select(Course.code, Course.title, Assessment.kind, Assessment.weight, Assessment.estimated_effort_hours)
+            .join(Section, Section.course_id == Course.id).join(Assessment, Assessment.section_id == Section.id)
+            .where(Section.id.in_(sections), Assessment.state == "published", Assessment.canceled_at.is_(None),
+                   Assessment.due_at >= h.local_midnight(scope.date_from, tz), Assessment.due_at < h.local_midnight(scope.date_to, tz))
+        ):
+            row = totals.setdefault(code, [code, title, 0, 0, 0.0])
+            row[2] += 1
+            row[3] += 1 if is_major(kind_, float(weight), min_weight, major_kinds) else 0
+            row[4] = round(row[4] + hours, 2)
+        rows = sorted(totals.values(), key=lambda r: -r[4])
+        return ["Course", "Title", "Assessments", "Major", "Estimated hours"], rows, {"Rows": len(rows)}
+    if kind == "deadlines":
+        sections = h.scoped_sections(db, p, "analytics.read", scope.section_id)
+        found = db.execute(join_section_course(select(Course.code, Assessment.title, Assessment.kind, Assessment.due_at,
+                                                      Assessment.weight, Assessment.estimated_effort_hours, Assessment.state))
+                           .where(Section.id.in_(sections), Assessment.canceled_at.is_(None)).order_by(Assessment.due_at)).all()
+        return (["Course", "Assessment", "Type", "Due (UTC)", "Weight %", "Estimated hours", "State"],
+                [[c, t, k, _fmt(d), float(w), e, s] for c, t, k, d, w, e, s in found], {"Rows": len(found)})
+    if kind == "extension_history":  # reasons are excluded on purpose (data minimisation)
+        sections = h.scoped_sections(db, p, "extension.read", scope.section_id)
+        found = db.execute(
+            join_section_course(select(Course.code, Assessment.title, User.full_name, ExtensionRequest.status,
+                                       ExtensionRequest.original_due_at, ExtensionRequest.requested_due_at,
+                                       ExtensionRequest.approved_due_at, ExtensionRequest.created_at, ExtensionRequest.decided_at)
+                                .join(Assessment, Assessment.id == ExtensionRequest.assessment_id))
+            .join(User, User.id == ExtensionRequest.student_id).where(Section.id.in_(sections)).order_by(ExtensionRequest.created_at)
+        ).all()
+        return (["Course", "Assessment", "Student", "Status", "Original due", "Requested", "Approved", "Requested at", "Decided at"],
+                [[c, t, n, s, _fmt(o), _fmt(r), _fmt(a), _fmt(cr), _fmt(de)] for c, t, n, s, o, r, a, cr, de in found],
+                {"Rows": len(found)})
+    if kind == "late_submissions":
+        items = [r for r in h.due_items(db, p, scope, h.scoped_sections(db, p, "submission.read", scope.section_id)) if r["status"] == "late"]
+        names = user_names(db, {r["student_id"] for r in items})
+        return (["Course", "Assessment", "Student", "Effective due", "Submitted"],
+                [[r["course_code"], r["assessment"], names.get(r["student_id"], ""), _fmt(r["effective_due_at"]), _fmt(r["submitted_at"])]
+                 for r in items], {"Rows": len(items)})
+    # risk_list
+    students = h.risk_population(db, p)
+    risks = h.risk_for_students(db, students)
+    rows = [[s.full_name, risks[s.id]["level"], "; ".join(x["text"] for x in risks[s.id]["reasons"]),
+             " ".join(risks[s.id]["support_actions"])] for s in sorted(students, key=lambda u: u.full_name) if risks[s.id]["level"] != "none"]
+    return (["Student", "Level", "Reasons", "Suggested support"], rows,
+            {"Rows": len(rows), "Note": "Rule-based indicators for human review only."})
+
+
+def _progress_rows(db: Session, p: Principal, scope: h.AnalyticsScope) -> tuple[list[str], list[list[Any]], dict[str, Any]]:
+    """One student's progress. Guardians see only the fields their link permits and never study logs."""
+    assert scope.student_id is not None
+    student = db.get(User, scope.student_id)
+    assert student is not None
+    shared = guardian_fields(db, p, student.id)
+    is_guardian = bool(shared) and advisor_level(db, p, student.id) is None and not p.has("report.export")
+    if is_guardian and "deadlines" not in (shared or set()):
+        raise PermissionDenied("The student hasn't shared deadlines with you.")
+    tz = zone(student.timezone)
+    start, end, now = h.local_midnight(scope.date_from, tz), h.local_midnight(scope.date_to, tz), utcnow()
+    items = [i for i in student_work_items(db, [student], start, end)[student.id] if i.source == "assessment" and i.due_at < end]
+    logged: dict[Any, float] = {}
+    if not is_guardian:
+        logged = {aid: (secs or 0) / 3600 for aid, secs in db.execute(
+            select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds))
+            .where(TimeEntry.student_id == student.id, TimeEntry.state == "stopped").group_by(TimeEntry.assessment_id))}
+    show_status = not is_guardian or "submission_status" in (shared or set())
+    columns = ["Course", "Assessment", "Type", "Due"] + (["Status"] if show_status else []) + ([] if is_guardian else ["Estimated hours", "Logged hours"])
+    rows = []
+    for it in sorted(items, key=lambda i: i.due_at):
+        row: list[Any] = [it.course_code, it.title, it.kind, it.due_at.astimezone(tz).strftime("%Y-%m-%d %H:%M")]
+        if show_status:
+            row.append("Submitted" if it.submitted else "Missing" if it.due_at < now else "Upcoming")
+        if not is_guardian:
+            row += [round(float(it.effort_hours or 0), 1), round(logged.get(it.id, 0.0), 1)]
+        rows.append(row)
+    h.audit(db, p, "read.student_progress_report", "read", "Student progress report built", target_type="user", target_id=student.id)
+    return columns, rows, {"Rows": len(rows), "Student": student.full_name}
+
+
+def report_students(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Advisees and linked students the caller may export a progress report for."""
+    p.require_any("report.export", "report.export_student")
+    ids: set[uuid.UUID] = set()
+    if p.has("report.export_student"):
+        ids |= set(db.scalars(select(AdvisorAssignment.student_id).where(AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))))
+        ids |= set(db.scalars(select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active")))
+    users = load_users(db, [i for i in ids if can_export_student(db, p, i)])
+    return sorted(({"id": str(u.id), "name": u.full_name, "studentId": u.external_id or ""} for u in users.values()), key=lambda x: x["name"])
+
+
+def download_report(db: Session, p: Principal, report_id: uuid.UUID) -> tuple[str, str, bytes]:
+    """The caller's own finished report (download audited): (filename, media type, bytes)."""
+    p.require_any("report.export", "report.export_student")
+    export = db.get(ReportExport, report_id)
+    if export is None or export.requested_by != p.id or export.status != "ready" or not export.storage_key:
+        raise NotFound()
+    try:
+        data = providers.load_report_file(export.storage_key)
+    except FileNotFoundError as exc:
+        raise NotFound("The report file has expired. Generate it again.") from exc
+    h.audit(db, p, "export.report_downloaded", "export", f"{export.kind} report downloaded", target_type="report", target_id=export.id)
+    return f"{export.kind}.{export.file_format}", REPORT_MEDIA[export.file_format], data
+
+
+# ============================================================
+# FEATURE 24: CALENDAR SYNCHRONIZATION
+# ============================================================
+
+
+def _connection_row(c: CalendarConnection) -> dict[str, Any]:
+    return {"id": c.id, "provider": c.provider, "status": c.status, "simulated": c.simulated,
+            "last_sync_at": c.last_sync_at, "last_error": c.last_error}
+
+
+def calendar_connections(db: Session, p: Principal) -> list[dict[str, Any]]:
+    return [_connection_row(c) for c in db.scalars(select(CalendarConnection).where(CalendarConnection.user_id == p.id))]
+
+
+def _calendar_owner(p: Principal) -> None:
+    if not p.has_self("self.read"):
+        raise PermissionDenied("Calendar sync is available for students' own deadlines.")
+
+
+def calendar_connect_start(p: Principal, provider: str) -> tuple[str, str]:
+    """Google's consent URL (live sync) and the browser binder for the state cookie."""
+    _calendar_owner(p)
+    if provider != "google" or not providers.google_configured():
+        raise AppError("This calendar provider isn't set up for live sync.", code="CALENDAR_NOT_CONFIGURED", status_code=501)
+    state, _, binder = h.oauth_state("calendar", provider, p.id)
+    return providers.google_calendar_authorization_url(state), binder
+
+
+def calendar_connect(db: Session, p: Principal, provider: str, code: str, state: str | None, binder: str | None) -> dict[str, Any]:
+    """Live Google once configured (code and browser state checked); otherwise a simulated connection."""
+    _calendar_owner(p)
+    connection = db.scalar(select(CalendarConnection).where(CalendarConnection.user_id == p.id, CalendarConnection.provider == provider))
+    if connection is None:
+        connection = CalendarConnection(user_id=p.id, provider=provider)
+        db.add(connection)
+        db.flush()
+    if provider == "google" and providers.google_configured():
+        h.check_oauth_state(state, binder, "calendar", provider, p.id)
+        try:
+            refresh = providers.google_calendar_exchange(code)
+            if connection.simulated:  # simulated event ids mean nothing to Google
+                db.execute(delete(CalendarSyncRecord).where(CalendarSyncRecord.connection_id == connection.id))
+                connection.external_calendar_id = None
+            connection.simulated, connection.access_token_encrypted = False, None
+            connection.refresh_token_encrypted = encrypt(refresh)
+            google = providers.GoogleCalendarProvider()
+            try:
+                connection.external_calendar_id = google.ensure_calendar(connection, p.user.timezone)
+            finally:
+                google.close()
+        except providers.CalendarProviderError as exc:
+            raise AppError(str(exc), code="CALENDAR_CONNECT_FAILED", status_code=400) from exc
+    else:
+        connection.simulated, connection.refresh_token_encrypted = True, None
+        connection.access_token_encrypted = encrypt(code)
+    connection.status, connection.last_error = "active", None
+    h.audit(db, p, "integration.calendar_connected", "access", f"{provider} calendar connected", target_type="calendar_connection",
+            target_id=connection.id)
+    db.flush()
+    return _connection_row(connection)
+
+
+def _own_connection(db: Session, p: Principal, connection_id: uuid.UUID) -> CalendarConnection:
+    connection = db.get(CalendarConnection, connection_id)
+    if connection is None or connection.user_id != p.id:
+        raise NotFound()
+    return connection
+
+
+def _sync_events(db: Session, user: User) -> list[dict[str, Any]]:
+    now = utcnow()
+    events = [{"source_type": "assessment", "source_id": it.id, "title": f"{it.course_code}: {it.title} due",
+               "start": it.due_at - timedelta(minutes=30), "end": it.due_at,
+               "description": f"{it.kind.title()} for {it.course_code}. Weight {it.weight:g}%."}
+              for it in student_work_items(db, [user], now - timedelta(days=30), now + timedelta(days=120))[user.id]
+              if it.source == "assessment"]
+    events += [{"source_type": "study_block", "source_id": b.id, "title": "Study block", "start": b.start_at, "end": b.end_at,
+                "description": "Planned study time."}
+               for b in db.scalars(select(StudyBlock).where(StudyBlock.student_id == user.id, StudyBlock.status == "accepted",
+                                                            StudyBlock.end_at > now))]
+    return events
+
+
+def sync_calendar(db: Session, p: Principal, connection_id: uuid.UUID) -> dict[str, Any]:
+    """Push deadlines and accepted study blocks; each event has its own record, so work done before a provider
+    failure is kept and the failure is reported (not raised)."""
+    connection = _own_connection(db, p, connection_id)
+    stats: dict[str, Any] = {"simulated": connection.simulated, "created": 0, "updated": 0, "canceled": 0}
+    if connection.status != "active":
+        return stats
+    provider = providers.calendar_provider_for(connection)
+    existing = {(r.source_type, r.source_id): r for r in db.scalars(select(CalendarSyncRecord).where(CalendarSyncRecord.connection_id == connection.id))}
+    seen = set()
+    try:
+        for event in _sync_events(db, p.user):
+            key = (event["source_type"], event["source_id"])
+            seen.add(key)
+            digest = hashlib.sha256(f"{event['title']}|{event['start'].isoformat()}|{event['end'].isoformat()}|{event['description']}".encode()).hexdigest()
+            record_ = existing.get(key)
+            if record_ is None:
+                external = provider.create_event(connection, event)
+                db.add(CalendarSyncRecord(connection_id=connection.id, source_type=key[0], source_id=key[1],
+                                          external_event_id=external, content_hash=digest))
+                stats["created"] += 1
+            elif record_.status == "canceled" or record_.content_hash != digest:
+                record_.external_event_id = provider.update_event(connection, record_.external_event_id, event)
+                record_.content_hash, record_.status = digest, "synced"
+                stats["updated"] += 1
+        for key, record_ in existing.items():
+            if key not in seen and record_.status != "canceled":
+                provider.cancel_event(connection, record_.external_event_id)
+                record_.status = "canceled"
+                stats["canceled"] += 1
+        connection.last_error, connection.last_sync_at = None, utcnow()
+    except providers.CalendarProviderError as exc:
+        connection.last_error = str(exc)[:300]
+        if exc.reconnect:
+            connection.status = "error"
+        stats["error"] = connection.last_error
+    finally:
+        provider.close()
+    db.flush()
+    return stats
+
+
+def revoke_calendar(db: Session, p: Principal, connection_id: uuid.UUID) -> dict[str, Any]:
+    connection = _own_connection(db, p, connection_id)
+    provider = providers.calendar_provider_for(connection)
+    try:
+        provider.revoke(connection)
+    finally:
+        provider.close()
+    connection.status, connection.access_token_encrypted, connection.refresh_token_encrypted = "revoked", None, None
+    h.audit(db, p, "integration.calendar_revoked", "access", f"{connection.provider} calendar disconnected",
+            target_type="calendar_connection", target_id=connection.id)
+    return _connection_row(connection)
+
+
+# ============================================================
+# FEATURE 25: AUDIT LOGS AND SYSTEM CONFIGURATION
+# ============================================================
+
+
+def audit_logs(db: Session, p: Principal, limit: int = 300) -> list[dict[str, Any]]:
+    """Full detail for `audit.read`; `audit.read_minimal` sees security and access events without IPs."""
+    full = p.has("audit.read")
+    if not full and not p.has("audit.read_minimal"):
+        raise PermissionDenied()
+    stmt = select(AuditEvent).where(AuditEvent.institution_id == p.institution_id)
+    if not full:
+        stmt = stmt.where(AuditEvent.category.in_(("security", "access")))
+    rows = list(db.scalars(stmt.order_by(AuditEvent.at.desc()).limit(limit)))
+    actors = {r.actor_id for r in rows if r.actor_id}
+    names = user_names(db, actors)
+    keys = role_keys_by_user(db, actors)
+    out = []
+    for r in rows:
+        failed = any(w in r.action for w in ("fail", "denied", "locked", "rejected", "reuse"))
+        warning = any(w in r.action for w in ("reset", "revoke", "escalat", "disable"))
+        role = next((k for k in ROLE_PRECEDENCE if k in keys.get(r.actor_id, set())), "system") if r.actor_id else "system"
+        out.append({"id": str(r.id), "timestamp": iso(r.at), "user": names.get(r.actor_id, "System") if r.actor_id else "System",
+                    "role": role, "action": r.action, "category": r.category,
+                    "resource": f"{r.target_type}:{r.target_id}" if r.target_type else "", "ip": (r.ip or "") if full else "",
+                    "status": "failed" if failed else "warning" if warning else "success", "details": r.summary})
+    return out
+
+
+def settings_rows(db: Session, p: Principal) -> list[dict[str, Any]]:
+    p.require("config.manage")
+    stored = {r.key for r in db.scalars(select(InstitutionSetting).where(InstitutionSetting.institution_id == p.institution_id))}
+    return [{"key": key, "value": get_setting(db, p.institution_id, key), "default": d.default, "description": d.description,
+             "overridden": key in stored} for key, d in SETTINGS_REGISTRY.items()]
+
+
+def update_setting(db: Session, p: Principal, key: str, value: Any) -> dict[str, Any]:
+    p.require("config.manage")
+    new = h.set_setting(db, p, key, value)
+    d = SETTINGS_REGISTRY[key]
+    return {"key": key, "value": new, "default": d.default, "description": d.description, "overridden": True}
+
+
+def reset_setting(db: Session, p: Principal, key: str) -> dict[str, Any]:
+    p.require("config.manage")
+    default = h.reset_setting(db, p, key)
+    return {"key": key, "value": default, "default": default, "description": SETTINGS_REGISTRY[key].description, "overridden": False}
+
+
+def system_thresholds(db: Session, p: Principal) -> list[dict[str, Any]]:
+    p.require("config.manage")
+    out = []
+    for tid, key, sub, name, unit, category in UI_THRESHOLDS:
+        value = get_setting(db, p.institution_id, key)
+        if sub is not None:
+            value = value.get(sub) if isinstance(value, dict) else None
+        out.append({"id": tid, "name": name, "description": SETTINGS_REGISTRY[key].description,
+                    "value": "" if value is None else str(value), "unit": unit, "category": category})
+    return out
+
+
+def update_threshold(db: Session, p: Principal, threshold_id: str, raw: str) -> dict[str, Any]:
+    p.require("config.manage")
+    spec = next((t for t in UI_THRESHOLDS if t[0] == threshold_id), None)
+    if spec is None:
+        raise NotFound()
+    _, key, sub, *_ = spec
+    text = raw.strip()
+    try:
+        parsed: Any = None if text == "" else float(text) if "." in text else int(text)
+    except ValueError as exc:
+        raise ValidationFailed("Enter a number.") from exc
+    if sub is not None:
+        parsed = {**get_setting(db, p.institution_id, key), sub: parsed}
+    h.set_setting(db, p, key, parsed)
+    return next(t for t in system_thresholds(db, p) if t["id"] == threshold_id)
+
+
+def admin_overview(db: Session, p: Principal) -> dict[str, Any]:
+    p.require("user.manage")
+    tz = zone(p.user.timezone)
+    today = utcnow().astimezone(tz).date()
+    created = list(db.scalars(select(User.created_at).where(User.institution_id == p.institution_id)))
+    growth = []
+    for back in range(5, -1, -1):
+        year, month = today.year, today.month - back
+        while month <= 0:
+            year, month = year - 1, month + 12
+        end = datetime(year + (month == 12), month % 12 + 1, 1, tzinfo=tz)
+        growth.append({"month": f"{date(year, month, 1):%b}", "users": sum(1 for c in created if c < end)})
+    per_role = db.execute(select(Role.key, func.count(func.distinct(UserRole.user_id))).join(UserRole, UserRole.role_id == Role.id)
+                          .join(User, User.id == UserRole.user_id).where(User.institution_id == p.institution_id).group_by(Role.key)).all()
+    jobs = db.execute(select(JobRun.job_name, func.max(JobRun.finished_at)).where(JobRun.status == "succeeded").group_by(JobRun.job_name)).all()
+    active = db.scalar(select(func.count()).where(User.institution_id == p.institution_id,
+                                                  User.last_active_at >= utcnow() - timedelta(minutes=15))) or 0
+    open_tickets = db.scalar(select(func.count()).where(SupportTicket.institution_id == p.institution_id,
+                                                        SupportTicket.status.in_(OPEN_TICKET_STATES))) or 0
+    overrides = h.template_overrides(db, p.institution_id)
+    return {
+        "userGrowth": growth,
+        "roleDistribution": [{"name": ROLE_LABELS.get(k, k), "value": n, "color": AVATAR_COLORS[i % len(AVATAR_COLORS)]}
+                             for i, (k, n) in enumerate(sorted(per_role))],
+        "activeNow": active, "totalUsers": len(created), "openTickets": open_tickets,
+        "jobs": [{"job": j, "lastFinishedAt": iso(t)} for j, t in jobs],
+        "notificationTemplates": [{"kind": k, "title": (overrides.get(k) or {}).get("title", TEMPLATES[k]["title"]),
+                                   "body": (overrides.get(k) or {}).get("body", TEMPLATES[k]["body"])} for k in TEMPLATES],
+    }
+
+
+def build_report_in_background(export_id: uuid.UUID) -> None:
+    """Runs after the request that queued the export has committed (own session). The worker sweeps any leftovers."""
+    with h.new_session() as db:
+        build_report(db, export_id)
+        db.commit()
+
+
+# ============================================================
+# FEATURE 26: ROLE DASHBOARDS
+# ============================================================
+
+
+def parent_summary(db: Session, p: Principal) -> dict[str, Any]:
+    """The guardian dashboard for the linked student, limited to the fields the link (and institution) permit.
+    Study logs and risk information are never shared with guardians."""
+    p.require("guardian.read_linked")
+    student_id = db.scalar(select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active"))
+    student = db.get(User, student_id) if student_id else None
+    if student is None:
+        raise NotFound("No active link to a student yet. Ask the student for an invite code.")
+    fields = guardian_fields(db, p, student.id) or set()
+    term = current_term(db, student.institution_id)
+    now = utcnow()
+    items = [i for i in student_work_items(db, [student], now - timedelta(days=120), now + timedelta(days=7))[student.id]
+             if i.source == "assessment"]
+    out: dict[str, Any] = {
+        "student": {"name": student.full_name, "studentId": student.external_id or "", "program": student.department or "",
+                    "semester": term.name if term else "",
+                    "year": f"{term.start_date.year} / {term.start_date.year + 1}" if term else "",
+                    "avatarInitials": student.avatar_initials or initials_of(student.full_name)},
+        "permittedFields": sorted(fields),
+        "privacyNote": "You see only what the student and the institution have authorized. Study logs and risk "
+                       "information are never shared with guardians.",
+        "gpa": None, "gpaTrend": [], "attendance": None, "assignmentsCompleted": None, "assignmentsTotal": None,
+        "courseProgress": [], "upcomingDeadlines": [], "announcements": [], "weeklyActivity": [], "workloadLevel": None,
+    }
+    if "workload_level" in fields:
+        first = week_start(now.astimezone(zone(student.timezone)).date())
+        out["workloadLevel"] = h.week_summary(db, student, first, items)["level"]
+    if "grades" in fields:
+        overall = db.scalar(select(func.avg(Grade.adjusted_score * 100.0 / Assessment.max_marks)).select_from(Grade)
+                            .join(Submission, Submission.id == Grade.submission_id).join(Assessment, Assessment.id == Submission.assessment_id)
+                            .where(Submission.student_id == student.id, Assessment.max_marks > 0))
+        out["gpa"] = gpa_from_percent(float(overall or 0))
+        out["gpaTrend"] = [gpa_from_percent(x) for x in h.period_scores(db, [student.id], 6, 30)[student.id]]
+    if "submission_status" in fields:
+        due = [i for i in items if i.due_at < now]
+        out["assignmentsCompleted"], out["assignmentsTotal"] = sum(1 for i in due if i.submitted), len(due)
+        sections = h.readable_sections(db, load_principal(db, student, None), active_only=True)
+        totals = dict(db.execute(select(Assessment.section_id, func.count()).where(
+            Assessment.section_id.in_([s.id for s in sections]), Assessment.state == "published", Assessment.canceled_at.is_(None))
+            .group_by(Assessment.section_id)).tuples().all())
+        done = dict(db.execute(select(Assessment.section_id, func.count()).select_from(Submission).join(
+            Assessment, Assessment.id == Submission.assessment_id).where(Submission.student_id == student.id)
+            .group_by(Assessment.section_id)).tuples().all())
+        cards = {c["id"]: c for c in h.course_cards(db, load_principal(db, student, None), sections, now)} if "grades" in fields else {}
+        out["courseProgress"] = [
+            {"code": s.course.code, "name": s.course.title, "color": s.course.color,
+             "grade": (cards.get(str(s.id)) or {}).get("grade") or "—",
+             "progress": round(100 * done.get(s.id, 0) / totals[s.id]) if totals.get(s.id) else 0}
+            for s in sections
+        ]
+    if "deadlines" in fields:
+        out["upcomingDeadlines"] = [{"title": i.title, "course": i.course_code, "dueAt": iso(i.due_at), "submitted": i.submitted}
+                                    for i in sorted(items, key=lambda i: i.due_at) if now <= i.due_at < now + timedelta(days=7)]
+        out["announcements"] = announcements(db, load_principal(db, student, None))[:5]
+    return out
+
+
+# ============================================================
+# FEATURE 27: EXAM TIMETABLE
+# ============================================================
+
+
+def _current_term_or_404(db: Session, p: Principal) -> Term:
+    term = current_term(db, p.institution_id)
+    if term is None:
+        raise NotFound("There's no current term. Create one first.")
+    return term
+
+
+def _exam_rows(db: Session, term: Term) -> list[dict[str, Any]]:
+    """Exam-type assessments of the term with their session (if scheduled) and enrolled students."""
+    rows = db.execute(
+        join_section_course(select(Assessment, Course.code, Course.title, ExamSession))
+        .outerjoin(ExamSession, ExamSession.assessment_id == Assessment.id)
+        .where(Course.term_id == term.id, Assessment.kind == "exam", Assessment.canceled_at.is_(None))
+        .order_by(Assessment.due_at)
+    ).all()
+    members: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    if rows:
+        for sid, student in db.execute(select(Enrollment.section_id, Enrollment.student_id).where(
+                Enrollment.section_id.in_({a.section_id for a, *_ in rows}), Enrollment.status == "active")):
+            members[sid].add(student)
+    return [{"assessment": a, "course_code": code, "course_title": title, "session": session, "students": members[a.section_id]}
+            for a, code, title, session in rows]
+
+
+def _exam_clashes(rows: list[dict[str, Any]], tz_name: str) -> list[dict[str, Any]]:
+    """Pairs of scheduled exams sharing students that overlap in time (or fall on the same local day)."""
+    tz = zone(tz_name)
+    scheduled = [r for r in rows if r["session"] is not None]
+    out = []
+    for i, a in enumerate(scheduled):
+        for b in scheduled[i + 1:]:
+            shared = a["students"] & b["students"]
+            if not shared:
+                continue
+            sa, sb = a["session"], b["session"]
+            overlap = sa.starts_at < sb.starts_at + timedelta(minutes=sb.duration_minutes) and \
+                sb.starts_at < sa.starts_at + timedelta(minutes=sa.duration_minutes)
+            if overlap or sa.starts_at.astimezone(tz).date() == sb.starts_at.astimezone(tz).date():
+                out.append({"severity": "overlap" if overlap else "same_day", "a": a, "b": b, "shared": len(shared)})
+    return out
+
+
+def exams(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """The current term's exam timetable, with clashes marked."""
+    p.require("exam.read")
+    term = _current_term_or_404(db, p)
+    tz_name = institution_timezone(db, p.institution_id)
+    tz = zone(tz_name)
+    rows = _exam_rows(db, term)
+    clash_with: dict[uuid.UUID, str] = {}
+    for clash in _exam_clashes(rows, tz_name):
+        clash_with.setdefault(clash["a"]["assessment"].id, clash["b"]["course_code"])
+        clash_with.setdefault(clash["b"]["assessment"].id, clash["a"]["course_code"])
+    invigilators = user_names(db, {uuid.UUID(i) for r in rows if r["session"] for i in r["session"].invigilator_ids})
+    out = []
+    for r in rows:
+        a, session = r["assessment"], r["session"]
+        start = (session.starts_at if session else a.due_at).astimezone(tz)
+        status = ("draft" if session is None else "clash" if a.id in clash_with
+                  else "published" if term.timetable_published_at else "scheduled")
+        out.append({
+            "id": str(a.id), "assessmentId": str(a.id), "courseCode": r["course_code"], "courseName": r["course_title"],
+            "title": a.title, "date": start.date().isoformat(), "startTime": f"{start:%H:%M}",
+            "durationMinutes": session.duration_minutes if session else 120, "room": session.room if session else "",
+            "seats": (session.seats if session and session.seats else len(r["students"])), "enrolled": len(r["students"]),
+            "invigilators": [invigilators[uuid.UUID(i)] for i in (session.invigilator_ids if session else []) if uuid.UUID(i) in invigilators],
+            "status": status, "clashWith": clash_with.get(a.id), "term": term.name,
+        })
+    return out
+
+
+def schedule_exam(db: Session, p: Principal, fields: dict[str, Any]) -> dict[str, Any]:
+    """Schedule (or move) an exam sitting inside the term; invigilators are given by name."""
+    p.require("exam.manage")
+    term = _current_term_or_404(db, p)
+    if term.status == "archived":
+        raise Conflict("This term is archived and read-only.", code="TERM_ARCHIVED")
+    rows = _exam_rows(db, term)
+    if fields["assessment_id"]:
+        row = next((r for r in rows if r["assessment"].id == fields["assessment_id"]), None)
+    else:
+        row = next((r for r in rows if r["course_code"] == fields["course_code"] and r["session"] is None), None)
+    if row is None:
+        raise ValidationFailed("That course has no unscheduled exam this term. Ask the instructor to create one first.",
+                               code="NO_EXAM_ASSESSMENT")
+    tz = zone(institution_timezone(db, p.institution_id))
+    try:
+        starts = datetime.combine(date.fromisoformat(fields["date"]), time.fromisoformat(fields["start_time"]), tzinfo=tz)
+    except ValueError as exc:
+        raise ValidationFailed("Give a valid date and start time.") from exc
+    if not term.start_date <= starts.date() <= term.end_date:
+        raise ValidationFailed("The exam must be inside the term dates.", code="OUTSIDE_TERM")
+    staff = []
+    for name in fields["invigilators"]:
+        person = db.scalar(select(User).where(User.institution_id == p.institution_id, func.lower(User.full_name) == name.strip().lower()))
+        if person is None:
+            raise ValidationFailed(f"No staff member called {name!r}.", code="UNKNOWN_INVIGILATOR")
+        staff.append(str(person.id))
+    a = row["assessment"]
+    session = db.scalar(select(ExamSession).where(ExamSession.assessment_id == a.id).with_for_update())
+    before = session.starts_at.isoformat() if session else None
+    if session is None:
+        session = ExamSession(assessment_id=a.id, term_id=term.id)
+        db.add(session)
+    session.starts_at, session.duration_minutes, session.room = starts, fields["duration_minutes"], fields["room"].strip()
+    session.seats, session.invigilator_ids, session.scheduled_by = fields["seats"], staff, p.id
+    db.flush()
+    h.audit(db, p, "academic.exam_scheduled", "academic", f"Exam session scheduled for '{a.title}'", target_type="assessment",
+            target_id=a.id, meta={"before": before, "after": starts.isoformat(), "room": session.room})
+    return next(x for x in exams(db, p) if x["id"] == str(a.id))
+
+
+def publish_exam_timetable(db: Session, p: Principal, confirm: bool) -> dict[str, Any]:
+    """Publish the term's timetable and notify every student with a scheduled exam. Overlapping clashes must be
+    acknowledged (`confirm`)."""
+    p.require("exam.manage")
+    term = db.scalar(select(Term).where(Term.id == _current_term_or_404(db, p).id).with_for_update())
+    assert term is not None
+    rows = _exam_rows(db, term)
+    if not any(r["session"] for r in rows):
+        raise ValidationFailed("Schedule at least one exam before publishing.", code="NOTHING_TO_PUBLISH")
+    overlaps = sum(1 for c in _exam_clashes(rows, institution_timezone(db, p.institution_id)) if c["severity"] == "overlap")
+    if overlaps and not confirm:
+        raise AppError(f"{overlaps} exam clashes overlap in time for shared students. Resolve them or confirm.",
+                       code="EXAM_CLASHES", status_code=409, details={"overlap_clashes": overlaps})
+    now = utcnow()
+    term.timetable_published_at, term.timetable_published_by = now, p.id
+    students = load_users(db, set().union(*(r["students"] for r in rows if r["session"])))
+    notified = h.notify_many(db, list(students.values()), "exam_timetable_published", {"term": term.name},
+                             f"exam-tt:{term.id}:{now.isoformat()}", data={"term_id": str(term.id)})
+    h.audit(db, p, "academic.exam_timetable_published", "academic", f"Exam timetable published for {term.code}",
+            target_type="term", target_id=term.id, meta={"overlap_clashes": overlaps, "students": len(students)})
+    return {"ok": True, "publishedAt": iso(now), "notified": notified}
+
+
+# ============================================================
+# FEATURE 28: SUPPORT TICKETS
+# ============================================================
+
+
+def _ticket_cards(db: Session, p: Principal, tickets: list[SupportTicket]) -> list[dict[str, Any]]:
+    agent = p.has("support.read")
+    people = {t.requester_id for t in tickets} | {t.assignee_id for t in tickets if t.assignee_id} | \
+        {e.actor_id for t in tickets for e in t.events if e.actor_id}
+    names = user_names(db, people)
+    labels = h.role_labels(db, [t.requester_id for t in tickets])
+    out = []
+    for t in tickets:
+        conversation = [{"author": names.get(t.requester_id, ""), "role": "requester", "text": t.description, "at": iso(t.created_at)}]
+        conversation += [{"author": names.get(e.actor_id, "System") if e.actor_id else "System",
+                          "role": "requester" if e.actor_id == t.requester_id else "support", "text": e.body,
+                          "at": iso(e.created_at), "internal": e.internal}
+                         for e in t.events if e.kind == "comment" and (agent or not e.internal)]
+        escalated = t.priority == "urgent" and t.status in ("open", "in_progress")
+        out.append({
+            "id": str(t.id), "userId": str(t.requester_id), "userName": names.get(t.requester_id, ""),
+            "userRole": labels.get(t.requester_id, ""), "category": UI_TICKET_CATEGORY.get(t.category, "general"),
+            "subject": t.subject, "description": t.description, "priority": UI_TICKET_PRIORITY.get(t.priority, "medium"),
+            "status": "escalated" if escalated else UI_TICKET_STATUS.get(t.status, "open"),
+            "assignee": names.get(t.assignee_id, "Unassigned") if t.assignee_id else "Unassigned",
+            "createdAt": iso(t.created_at), "updatedAt": iso(t.updated_at), "version": t.version, "conversation": conversation,
+        })
+    return out
+
+
+def tickets(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Agents see the institution's queue; everyone else sees their own tickets."""
+    stmt = select(SupportTicket).where(SupportTicket.institution_id == p.institution_id).options(selectinload(SupportTicket.events))
+    if not p.has("support.read"):
+        stmt = stmt.where(SupportTicket.requester_id == p.id)
+    return _ticket_cards(db, p, list(db.scalars(stmt.order_by(SupportTicket.updated_at.desc()).limit(500))))
+
+
+def _ticket(db: Session, p: Principal, ticket_id: uuid.UUID) -> SupportTicket:
+    ticket = db.scalar(select(SupportTicket).where(SupportTicket.id == ticket_id).with_for_update(of=SupportTicket))
+    if ticket is None or ticket.institution_id != p.institution_id or not (ticket.requester_id == p.id or p.has("support.read")):
+        raise NotFound()
+    return ticket
+
+
+def create_ticket(db: Session, p: Principal, subject: str, description: str, category: str, priority: str) -> dict[str, Any]:
+    open_count = db.scalar(select(func.count()).where(SupportTicket.requester_id == p.id, SupportTicket.status.in_(OPEN_TICKET_STATES))) or 0
+    if open_count >= 10:
+        raise TooManyRequests("You already have 10 open tickets. Add to an existing one instead.")
+    ticket = SupportTicket(institution_id=p.institution_id, requester_id=p.id, subject=subject.strip(), description=description.strip(),
+                           category=UI_TICKET_CATEGORY_IN.get(category, "other"), priority=UI_TICKET_PRIORITY_IN.get(priority, "normal"))
+    ticket.events.append(TicketEvent(actor_id=p.id, kind="created", to_value="open"))
+    db.add(ticket)
+    db.flush()
+    return _ticket_cards(db, p, [ticket])[0]
+
+
+def reply_ticket(db: Session, p: Principal, ticket_id: uuid.UUID, text: str, internal: bool) -> dict[str, Any]:
+    """A comment. Internal notes are for agents only; an agent's public reply notifies the requester."""
+    ticket = _ticket(db, p, ticket_id)
+    agent = p.has("support.manage")
+    if internal and not agent:
+        raise PermissionDenied("Only support staff can add internal notes.")
+    if ticket.status == "closed" and not agent:
+        raise Conflict("This ticket is closed. Open a new one if you still need help.", code="TICKET_CLOSED")
+    ticket.events.append(TicketEvent(actor_id=p.id, kind="comment", body=text.strip(), internal=internal))
+    if ticket.requester_id == p.id and ticket.status == "waiting":
+        ticket.events.append(TicketEvent(actor_id=p.id, kind="status", from_value="waiting", to_value="open"))
+        ticket.status = "open"
+    ticket.version += 1
+    db.flush()
+    if agent and not internal and ticket.requester_id != p.id:
+        _notify_requester(db, ticket)
+    return _ticket_cards(db, p, [ticket])[0]
+
+
+def _notify_requester(db: Session, ticket: SupportTicket) -> None:
+    requester = db.get(User, ticket.requester_id)
+    if requester is not None:
+        h.notify(db, requester, "ticket_update", {"subject": ticket.subject, "status": ticket.status.replace("_", " ")},
+                 data={"ticket_id": str(ticket.id)}, idempotency_key=f"ticket:{ticket.id}:v{ticket.version}")
+
+
+def set_ticket_status(db: Session, p: Principal, ticket_id: uuid.UUID, status: str) -> dict[str, Any]:
+    """Agents change any status (escalated = urgent priority); requesters may only reopen or resolve their own."""
+    ticket = _ticket(db, p, ticket_id)
+    agent, own = p.has("support.manage"), ticket.requester_id == p.id
+    if not agent and not (own and status in ("open", "resolved")):
+        raise PermissionDenied()
+    if status == "escalated" and ticket.priority != "urgent":
+        ticket.events.append(TicketEvent(actor_id=p.id, kind="priority", from_value=ticket.priority, to_value="urgent"))
+        ticket.priority = "urgent"
+    new = UI_TICKET_STATUS_IN[status]
+    changed = new != ticket.status
+    if changed:
+        ticket.events.append(TicketEvent(actor_id=p.id, kind="status", from_value=ticket.status, to_value=new))
+        ticket.status = new
+        ticket.resolved_at = utcnow() if new == "resolved" else None
+    ticket.version += 1
+    if changed and not own:
+        _notify_requester(db, ticket)
+    if agent:
+        h.audit(db, p, "support.ticket_updated", "access", f"Ticket updated ({ticket.status})", target_type="support_ticket", target_id=ticket.id)
+    db.flush()
+    return _ticket_cards(db, p, [ticket])[0]
+
+
+def support_user_lookup(db: Session, p: Principal, q: str) -> list[dict[str, Any]]:
+    """Agents find an account by name or email: identity and access only, no academic data. Audited."""
+    p.require_any("support.read", "user.manage")
+    term = q.strip().lower()
+    if len(term) < 2:
+        return []
+    like = f"%{escape_like(term)}%"
+    users = list(db.scalars(select(User).where(User.institution_id == p.institution_id, or_(
+        func.lower(User.full_name).like(like, escape="\\"), func.lower(User.email).like(like, escape="\\")))
+        .order_by(User.full_name).limit(25)))
+    h.audit(db, p, "support.user_lookup", "read", f"Looked up accounts ({len(users)} found)", meta={"q_len": len(term)})
+    with_mfa = set(db.scalars(select(MfaFactor.user_id).where(MfaFactor.user_id.in_([u.id for u in users]), MfaFactor.confirmed_at.is_not(None))))
+    rows = h.users_public(db, users)
+    for row, user in zip(rows, users, strict=True):
+        flags = ui_flags(load_principal(db, user, None))
+        row["permissions"] = sorted(k for k, on in flags.items() if on)
+        row["mfaEnrolled"] = user.id in with_mfa
+    return rows
+
+
+# ============================================================
+# FEATURE 29: ADVISING AND INTERVENTIONS
+# ============================================================
+
+
+def advisees(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """The advisor's students with early-warning detail (trends only where the student allows "detail")."""
+    p.require("student.read_assigned")
+    ids = list(db.scalars(select(AdvisorAssignment.student_id).where(AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))))
+    students = list(load_users(db, ids).values())
+    risks = h.risk_for_students(db, students)
+    out = []
+    for card, student in zip(_risk_cards(db, students, risks), students, strict=True):
+        visibility = student.preferences.advisor_visibility if student.preferences else "aggregate"
+        if visibility != "detail":
+            card.update(gpaTrend=[], performanceTrend=[], workloadStatus="light")
+        card["visibility"] = visibility
+        card["successProbability"] = round(1 - card["riskScore"] / 100, 2)
+        card["priorityScore"] = card["riskScore"] + (10 if card["interventionStatus"] in ("none", "monitoring") else 0)
+        out.append(card)
+    return sorted(out, key=lambda c: -c["priorityScore"])
+
+
+def add_intervention(db: Session, p: Principal, student_id: uuid.UUID, fields: dict[str, Any]) -> dict[str, Any]:
+    p.require("intervention.manage")
+    student, _ = require_assigned(db, p, student_id)
+    intervention = AdvisorIntervention(advisor_id=p.id, student_id=student.id, kind=fields["kind"], summary=fields["summary"].strip(),
+                                       notes=fields["notes"].strip(), follow_up_on=fields["follow_up_on"],
+                                       risk_level_at_time=student_risk(db, student)["level"])
+    db.add(intervention)
+    db.flush()
+    h.audit(db, p, "academic.intervention_recorded", "academic", f"Advisor intervention recorded ({fields['kind']})",
+            target_type="user", target_id=student.id)
+    return {"id": str(intervention.id), "kind": intervention.kind, "summary": intervention.summary,
+            "followUpOn": iso(intervention.follow_up_on)}
