@@ -8,6 +8,7 @@ Sections follow the feature registry. Functions here flush but never commit; the
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import math
 import re
@@ -19,6 +20,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, NoReturn
 
+import numpy as np
+import pandas as pd
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -39,9 +42,11 @@ from app.constants import (
     TEMPLATE_MAX_LEN,
     TEMPLATES,
     TERMINAL_DELIVERY_STATES,
+    TRIAGE_RULES,
+    URGENT_WORDS,
     WEEKDAYS,
 )
-from app.controllers import providers
+from app.controllers import ml, providers
 from app.controllers.formatting import (
     deadlines_clash,
     initials_of,
@@ -93,6 +98,7 @@ from app.models.models import (
     EffortLog,
     EmailVerificationToken,
     Enrollment,
+    ExamSession,
     Grade,
     GuardianInvite,
     GuardianLink,
@@ -104,6 +110,7 @@ from app.models.models import (
     LessonProgress,
     LoginThrottle,
     MfaFactor,
+    ModelVersion,
     Notification,
     NotificationDelivery,
     OtpChallenge,
@@ -1849,3 +1856,285 @@ def risk_population(db: Session, p: Principal, cap: str = "risk.read") -> list[U
         ids |= set(db.scalars(select(AdvisorAssignment.student_id).where(
             AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))))
     return list(load_users(db, list(ids)[:2000]).values())
+
+
+# ============================================================
+# FEATURE 32: MACHINE-LEARNING MODELS - HELPERS
+# ============================================================
+
+PREDICT_ERRORS = (ValueError, KeyError, TypeError, AttributeError, IndexError)
+
+
+def active_model(db: Session, task: str) -> tuple[ModelVersion, dict[str, Any]] | None:
+    """The active version of `task` and its integrity-checked artifact, or None (rule fallback)."""
+    version = db.scalar(select(ModelVersion).where(ModelVersion.task == task, ModelVersion.status == "active")
+                        .order_by(ModelVersion.version.desc()))
+    if version is None:
+        return None
+    try:
+        return version, ml.load(version.artifact_path, version.artifact_sha256)
+    except (OSError, ml.ArtifactIntegrityError) as exc:
+        log.warning("ml_artifact_unavailable", extra={"task": task, "version": version.version, "error_type": type(exc).__name__})
+        return None
+
+
+def model_scores(db: Session, task: str, rows: list[dict[str, Any]], rule: Callable[[dict[str, Any]], float]) -> list[float]:
+    """Scores from the active model (P(positive) for classifiers, predictions for regressors); the rule otherwise."""
+    if not rows:
+        return []
+    loaded = active_model(db, task)
+    if loaded is not None:
+        artifact = loaded[1]
+        frame = pd.DataFrame([{c: r.get(c, np.nan) for c in artifact["features"]} for r in rows])
+        for column in artifact["numeric"]:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce").astype(float)
+        try:
+            estimator = artifact["estimator"]
+            values = estimator.predict_proba(frame)[:, 1] if hasattr(estimator, "predict_proba") else np.clip(estimator.predict(frame), 0, None)
+            return [float(v) for v in values]
+        except PREDICT_ERRORS as exc:
+            log.warning("ml_predict_failed", extra={"task": task, "error_type": type(exc).__name__})
+    return [float(rule(r)) for r in rows]
+
+
+def grading_features(a: Assessment, s: Submission) -> dict[str, Any]:
+    return {"max_marks": float(a.max_marks), "weight": float(a.weight), "answer_length": math.log1p(len(s.body or "")),
+            "has_file": 1.0 if s.file_id else 0.0, "is_late": 1.0 if s.is_late else 0.0,
+            "effort_hours": float(a.estimated_effort_hours), "kind": a.kind, "submission_type": a.submission_type}
+
+
+def grading_rule(f: dict[str, Any]) -> float:
+    return ml.GRADING_BASE_MIN.get(str(f["kind"]), 12.0) * (0.5 + f["max_marks"] / 100) + 6 * f["has_file"]
+
+
+def week_pressure_features(db: Session, student: User, week: date) -> dict[str, Any]:
+    tz = zone(student.timezone)
+    start = local_midnight(week, tz)
+    items = student_work_items(db, [student], start - timedelta(days=1), start + timedelta(days=7))[student.id]
+    in_week = [i for i in items if start <= i.due_at < start + timedelta(days=7)]
+    return {"deadlines": float(len(in_week)), "majors": float(sum(i.major for i in in_week)),
+            "exams": float(sum(i.kind == "exam" for i in in_week)),
+            "scheduled_hours": float(week_summary(db, student, week, items)["hours"]),
+            "courses_with_work": float(len({i.course_code for i in in_week})),
+            "busy_days": float(len({i.due_at.astimezone(tz).date() for i in in_week}))}
+
+
+def week_pressure_rule(f: dict[str, Any]) -> float:
+    return min(1.0, f["scheduled_hours"] / 30 + 0.1 * f["exams"])
+
+
+def exam_calendar(db: Session, institution_id: uuid.UUID, tz: Any, first: date, last: date) -> list[dict[str, Any]]:
+    """Exams between two local dates (scheduled sitting time, else due date) with their enrolled students."""
+    rows = db.execute(join_section_course(select(Assessment, ExamSession.starts_at).outerjoin(
+        ExamSession, ExamSession.assessment_id == Assessment.id)).where(
+        Course.institution_id == institution_id, Assessment.kind == "exam", Assessment.canceled_at.is_(None))).all()
+    members: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    if rows:
+        for sid, student in db.execute(select(Enrollment.section_id, Enrollment.student_id).where(
+                Enrollment.section_id.in_({a.section_id for a, _ in rows}), Enrollment.status == "active")):
+            members[sid].add(student)
+    out = []
+    for a, starts in rows:
+        day = (starts or a.due_at).astimezone(tz).date()
+        if first <= day <= last:
+            out.append({"a": a, "day": day, "starts": starts, "students": members[a.section_id]})
+    return out
+
+
+def exam_slot_features(exam: dict[str, Any], calendar: list[dict[str, Any]], term_end: date | None) -> dict[str, Any]:
+    students, day = exam["students"], exam["day"]
+    n = len(students) or 1
+    others = [e for e in calendar if e["a"].id != exam["a"].id and e["students"] & students]
+    same = set().union(*[e["students"] & students for e in others if e["day"] == day]) if others else set()
+    near = set().union(*[e["students"] & students for e in others if abs((e["day"] - day).days) == 1]) if others else set()
+    week_count = sum(len(e["students"] & students) for e in others if week_start(e["day"]) == week_start(day))
+    return {"same_day_overlap": len(same) / n, "adjacent_day_overlap": len(near) / n, "week_exams": 1 + week_count / n,
+            "week_hours": 0.0, "days_to_term_end": float((term_end - day).days) if term_end else float("nan"),
+            "weekday": ml.WEEKDAYS[day.weekday()]}
+
+
+def triage_suggestion(db: Session, subject: str, description: str) -> dict[str, Any]:
+    """Suggested category and priority for a ticket (staff decide; nothing changes automatically)."""
+    text = f"{subject} {description}".strip()
+    loaded = active_model(db, "triage")
+    if loaded is not None:
+        try:
+            frame = pd.DataFrame([{"text": text[:2000], "length": float(len(text))}])
+            out: dict[str, Any] = {"method": "ml"}
+            for name in ("category", "priority"):
+                estimator = loaded[1]["estimator"][name]
+                proba = estimator.predict_proba(frame)[0]
+                out[name] = str(estimator.classes_[int(np.argmax(proba))])
+            return out
+        except PREDICT_ERRORS:
+            log.warning("ml_predict_failed", extra={"task": "triage"})
+    low = text.lower()
+    scores = {category: sum(w in low for w in words) for category, words in TRIAGE_RULES.items()}
+    category = max(scores, key=lambda c: scores[c]) if max(scores.values()) else "other"
+    return {"category": category, "priority": "urgent" if any(w in low for w in URGENT_WORDS) else "normal",
+            "method": "rule_fallback"}
+
+
+# ---- Model chat: answers questions about a role's prediction card from that card's own data ----
+
+CHAT_MAX_ANSWER = 2400
+CHAT_MAX_LIST = 15
+CHAT_HISTORY = 10
+_CHAT_DROP = {"assignmentId", "submissionId", "studentId", "examId", "ticketId", "fileId", "id", "canGrade", "disclaimer",
+              "waiverReason", "note", "feedback", "marks", "adjustedMarks", "gradedAt"}
+_EXPLAIN = re.compile(r"\b(why|how|explain|work|works|model|method|accura\w*|trust|calculat\w*|estimat\w*|drive\w*|based)\b", re.I)
+_TOP = re.compile(r"\b(first|priorit\w*|top|most|highest|lowest|worst|longest|busiest|urgent|focus|start|riskiest|contact)\b", re.I)
+_AMOUNT = re.compile(r"\bhow (long|many|much|busy|bad|stressful)\b|\b(total|expect\w*)\b", re.I)
+_LIST = re.compile(r"\b(list|all|show|which|compare|every|any)\b", re.I)
+
+
+def _pct(x: Any) -> str:
+    return f"{round(float(x or 0) * 100)}%"
+
+
+def _day(value: Any) -> str:
+    try:
+        return datetime.fromisoformat(str(value)).strftime("%a %d %b")
+    except ValueError:
+        return str(value)
+
+
+@dataclass(frozen=True)
+class ChatSpec:
+    """How to read one role's prediction payload for rule-based answers and suggested questions."""
+
+    items: str | None
+    sort: Callable[[dict[str, Any]], Any]
+    line: Callable[[dict[str, Any]], str]
+    noun: str
+    questions: list[str]
+    note: Callable[[dict[str, Any]], str] | None = None
+
+
+CHAT_SPECS: dict[str, ChatSpec] = {
+    "student": ChatSpec(
+        "assignmentsAtRisk", lambda r: -float(r.get("missRisk") or 0),
+        lambda r: f"{r['title']} ({r['courseCode']}): {_pct(r.get('missRisk'))} miss risk, due {_day(r.get('dueAt'))}",
+        "assignments", ["Which assignment should I start first?", "Why is my miss risk high?", "How many hours a day should I study?"],
+        lambda p: f"Suggested study time: about {p.get('recommendedDailyHours')} h a day."),
+    "instructor": ChatSpec(
+        "gradingQueue", lambda r: (0 if r.get("late") else 1, str(r.get("submittedAt") or "")),
+        lambda r: f"{r['assignmentTitle']} by {r.get('studentName', 'a student')} ({r['courseCode']}): about "
+                  f"{r.get('predictedMinutes')} min{', submitted late' if r.get('late') else ''}",
+        "submissions", ["How long will my grading queue take?", "Which submissions should I mark first?", "How is grading time estimated?"],
+        lambda p: f"Total estimated marking time: about {p.get('totalGradingHours')} h."),
+    "coordinator": ChatSpec(
+        "clashForecast", lambda r: -float(r.get("clashProbability") or 0),
+        lambda r: f"{_day(r.get('date'))}: {_pct(r.get('clashProbability'))} clash chance, {r.get('deadlines')} deadline(s)",
+        "days", ["Which days are most likely to have clashes?", "Are there any high-risk days?", "How does the clash forecast work?"]),
+    "department_head": ChatSpec(
+        "courseForecasts", lambda r: float(r.get("predictedAverage") or 0),
+        lambda r: f"{r['courseCode']} {r.get('courseName', '')}: forecast average {r.get('predictedAverage')}% (now "
+                  f"{r.get('currentAverage')}%), completion {r.get('predictedCompletion')}%",
+        "courses", ["Which course is forecast to do worst?", "Compare the course forecasts", "What drives the forecast?"]),
+    "advisor": ChatSpec(
+        "interventionList", lambda r: -float(r.get("priorityScore") or 0),
+        lambda r: f"{r.get('name', 'An advisee')}: {_pct(r.get('successProbability'))} success chance, {r.get('riskLevel')}"
+                  + (f" ({'; '.join(r.get('reasons') or [])})" if r.get("reasons") else ""),
+        "advisees", ["Who should I contact first?", "Why is this advisee flagged?", "How is the success probability worked out?"],
+        lambda p: f"Average success probability across the list: {_pct(p.get('avgSuccessProbability'))}."),
+    "parent": ChatSpec(
+        None, lambda r: 0.0, lambda r: "", "drivers",
+        ["Is this a stressful week?", "What is driving the stress index?", "How can I help this week?"],
+        lambda p: f"Stress index {p.get('stressIndex')}/100 ({p.get('band')}). Drivers: {(p.get('drivers') or {}).get('weeklyLoad')} h "
+                  f"of planned work, {(p.get('drivers') or {}).get('deadlines')} deadline(s), "
+                  f"{(p.get('drivers') or {}).get('upcomingExams')} upcoming exam(s)."),
+    "registrar": ChatSpec(
+        "slotRisks", lambda r: -float(r.get("conflictRisk") or 0),
+        lambda r: f"{r['courseCode']} exam on {_day(r.get('date'))} at {r.get('startTime')}: {_pct(r.get('conflictRisk'))} conflict risk",
+        "exam slots", ["Which exam slot is most at risk?", "Are any exams likely to clash?", "How is conflict risk calculated?"]),
+    "admin": ChatSpec(
+        "ticketForecast", lambda r: -float(r.get("predictedTickets") or 0),
+        lambda r: f"{_day(r.get('date'))}: about {r.get('predictedTickets')} ticket(s)",
+        "days", ["How many support tickets should we expect?", "Which day will be busiest?", "Is the ticket volume unusual?"],
+        lambda p: f"About {p.get('weeklyTotal')} tickets expected this week"
+                  + (" — unusually high." if p.get("anomaly") else ", within the normal range.")),
+    "support": ChatSpec(
+        "triage", lambda r: -float(r.get("predictedResolutionHours") or 0),
+        lambda r: f"{r.get('subject')}: about {r.get('predictedResolutionHours')} h to resolve, "
+                  f"{_pct(r.get('escalationProbability'))} escalation chance, suggested priority {r.get('suggestedPriority')}",
+        "tickets", ["Which ticket will take longest?", "Which tickets might escalate?", "How are resolution times estimated?"]),
+}
+CHAT_SPECS["teaching_assistant"] = CHAT_SPECS["instructor"]
+
+
+def _chat_rows(role: str, predictions: dict[str, Any]) -> list[dict[str, Any]]:
+    spec = CHAT_SPECS[role]
+    rows = predictions.get(spec.items) if spec.items else None
+    return sorted((r for r in rows or [] if isinstance(r, dict)), key=spec.sort)
+
+
+def rule_answer(role: str, card: dict[str, Any], question: str) -> str:
+    """A plain-language answer built only from the card's own data (no AI)."""
+    spec, predictions, model = CHAT_SPECS[role], card["predictions"], card["model"]
+    rows = _chat_rows(role, predictions)
+    summary = str(predictions.get("summary") or "").strip()
+    note = spec.note(predictions) if spec.note else ""
+    name = re.sub(r" \(rule fallback\)$", "", str(model.get("name") or "prediction"))
+    if _AMOUNT.search(question):
+        lines = [x for x in (summary, note) if x] + ([f"Biggest item: {spec.line(rows[0])}."] if rows else [])
+        return " ".join(lines) or f"The {name} model has no forecast for you right now."
+    if _EXPLAIN.search(question) and not _TOP.search(question):
+        method = (f"a trained {model.get('algorithm')} model (version {model.get('version')})" if model.get("method") == "ml"
+                  else "transparent rules, because no validated trained model is active yet")
+        features = ", ".join(str(f).replace("_", " ") for f in (model.get("features") or [])[:8])
+        parts = [f"These numbers come from the {name} model, which currently uses {method}."]
+        parts += [f"It looks at: {features}."] if features else []
+        parts += [f"Right now: {summary}"] if summary else []
+        parts += [note] if note else []
+        return " ".join([*parts, "It's advisory only and never decides grades, deadlines or eligibility."])
+    if not rows:
+        return " ".join(x for x in (summary, note) if x) or "There's nothing in this model's forecast for you right now."
+    if _TOP.search(question):
+        lines = [f"Top of the list: {spec.line(rows[0])}."]
+        if len(rows) > 1:
+            lines.append("Next: " + "; ".join(spec.line(r) for r in rows[1:3]) + ".")
+        return " ".join([*lines, *([note] if note else [])])
+    shown = rows[:5] if _LIST.search(question) else rows[:3]
+    lead = "Here they are:" if len(shown) == len(rows) else f"The top {len(shown)}:"
+    out = ([summary] if summary else []) + [f"{len(rows)} {spec.noun} in this forecast. {lead}"]
+    out += [f"• {spec.line(r)}" for r in shown] + ([note] if note else [])
+    return "\n".join([*out, "Ask which to do first, or how the model works, for more."])
+
+
+def _chat_clean(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _chat_clean(v) for k, v in value.items() if k not in _CHAT_DROP and v not in (None, "", [], {})}
+    if isinstance(value, list):
+        return [_chat_clean(v) for v in value[:CHAT_MAX_LIST]]
+    return value
+
+
+def chat_system_prompt(role: str, card: dict[str, Any]) -> str:
+    """Grounding prompt: the card's data first, then short numbered rules (small local models follow these best)."""
+    model = card["model"]
+    name = re.sub(r" \(rule fallback\)$", "", str(model.get("name") or "prediction"))
+    predictions = dict(card["predictions"])
+    spec = CHAT_SPECS[role]
+    if spec.items and isinstance(predictions.get(spec.items), list):
+        predictions[spec.items] = [{"rank": i + 1, **r} for i, r in enumerate(_chat_rows(role, predictions))]
+    payload = {"model": {k: model.get(k) for k in ("name", "algorithm", "method", "version", "features", "metrics")},
+               "predictions": _chat_clean(predictions),
+               "total_rows": {k: len(v) for k, v in predictions.items() if isinstance(v, list)}}
+    return (
+        f"You are the assistant for the '{name}' prediction model in WorkloadHub, a university workload planner. "
+        f"The user's role is {role.replace('_', ' ')}. Here is their data:\n\nDATA:\n{json.dumps(payload, default=str)}\n\n"
+        "RULES (follow all of them):\n"
+        "1. Answer only from DATA. If the answer isn't in DATA, say you don't have that information. Never invent numbers, "
+        "names, dates or causes.\n"
+        f"2. Only talk about this {name} forecast. For anything else reply exactly: \"I can only answer questions about "
+        f"your {name} forecast.\"\n"
+        "3. Speak to the user as \"you\", never \"I should\".\n"
+        "4. Values named probability, risk or share are 0-1 fractions: write them as percents (0.05 is 5%).\n"
+        "5. 'rank' 1 is the top priority, then 2, then 3. For \"what next\", give the next rank.\n"
+        "6. You can't change anything (deadlines, grades, tickets, plans). If asked, suggest making a request in "
+        "WorkloadHub (for example an extension request).\n"
+        "7. The forecast is advisory and never decides grades, deadlines, discipline or eligibility. If method is "
+        "'rule_fallback', the numbers come from simple rules, not a trained model.\n"
+        "8. Keep it short: at most 5 sentences or a short list, plain and friendly."
+    )

@@ -17,6 +17,7 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
+import pandas as pd
 from email_validator import EmailNotValidError, validate_email
 from sqlalchemy import cast, delete, func, or_, select, union, update
 from sqlalchemy.dialects.postgresql import JSONB
@@ -37,6 +38,8 @@ from app.constants import (
     MAX_OPEN_EXTENSIONS_PER_USER,
     MAX_OPEN_GUARDIAN_INVITES,
     MENTION,
+    ML_DISCLAIMER,
+    MODEL_TITLES,
     OPEN_EXTENSION_STATES,
     OPEN_TICKET_STATES,
     OTP_EXPIRY_MINUTES,
@@ -46,6 +49,8 @@ from app.constants import (
     RISK_LEVEL_ORDER,
     RISK_LEVEL_SCORE,
     RISK_LEVEL_UI,
+    ROLE_MODEL_TASK,
+    RULE_DISCLAIMER,
     SETTINGS_REGISTRY,
     SIGNUP_KEY_ROLES,
     SSO_SIGNUP_MINUTES,
@@ -68,7 +73,7 @@ from app.constants import (
     WEEKDAYS,
 )
 from app.controllers import controller_helpers as h
-from app.controllers import providers
+from app.controllers import ml, providers
 from app.controllers.formatting import (
     COLUMN_TITLES,
     ROLE_KEY_PREFIX,
@@ -162,6 +167,7 @@ from app.exceptions import (
     TooManyRequests,
     ValidationFailed,
 )
+from app.middleware import enforce
 from app.models.models import (
     AdvisorAssignment,
     AdvisorIntervention,
@@ -211,6 +217,7 @@ from app.models.models import (
     MfaFactor,
     Milestone,
     MilestoneDependency,
+    ModelVersion,
     Notification,
     NotificationDelivery,
     OtpChallenge,
@@ -5051,3 +5058,311 @@ def add_intervention(db: Session, p: Principal, student_id: uuid.UUID, fields: d
             target_type="user", target_id=student.id)
     return {"id": str(intervention.id), "kind": intervention.kind, "summary": intervention.summary,
             "followUpOn": iso(intervention.follow_up_on)}
+
+
+# ============================================================
+# FEATURE 32: MACHINE-LEARNING MODELS
+# ============================================================
+
+
+def _provenance(db: Session, task: str) -> dict[str, Any]:
+    version = db.scalar(select(ModelVersion).where(ModelVersion.task == task, ModelVersion.status == "active")
+                        .order_by(ModelVersion.version.desc()))
+    if version is None:
+        return {"name": MODEL_TITLES[task] + " (rule fallback)", "task": task, "algorithm": "rules", "features": [],
+                "metrics": {}, "trainedAt": None, "version": None, "dataLabel": None, "method": "rule_fallback"}
+    numbers = {k: v for k, v in (version.metrics or {}).items() if isinstance(v, int | float) and not isinstance(v, bool)}
+    return {"name": MODEL_TITLES[task], "task": task, "algorithm": version.algorithm, "features": list(version.feature_names or []),
+            "metrics": numbers, "trainedAt": iso(version.activated_at or version.created_at), "version": version.version,
+            "dataLabel": version.data_label, "method": "ml"}
+
+
+def _band3(p: float) -> str:
+    return "high" if p >= 0.5 else "medium" if p >= 0.25 else "low"
+
+
+def _predict_student(db: Session, p: Principal) -> dict[str, Any]:
+    """Miss risk of each pending assignment, from time left, effort, load, overdue work, progress and attendance."""
+    now, me = utcnow(), p.user
+    cards = my_assignments(db, p)
+    pending = [c for c in cards if c["status"] == "pending" and c["state"] == "published"]
+    overdue = sum(1 for c in cards if c["status"] == "overdue")
+    items = student_work_items(db, [me], now - timedelta(days=8), now + timedelta(days=8), include_submitted=False)[me.id]
+    week = h.week_summary(db, me, now.astimezone(zone(me.timezone)).date(), items)
+    available = (me.preferences.available_hours_per_week if me.preferences else 0) or 20.0
+    logged = dict(db.execute(select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds)).where(
+        TimeEntry.student_id == me.id).group_by(TimeEntry.assessment_id)).tuples().all())
+    present = func.count().filter(AttendanceRecord.status.in_(("present", "late", "excused")))
+    attendance = {sid: 100.0 * ok / total for sid, total, ok in db.execute(select(
+        AttendanceRecord.section_id, func.count(), present).where(AttendanceRecord.student_id == me.id)
+        .group_by(AttendanceRecord.section_id)) if total}
+    kinds = dict(db.execute(select(Assessment.id, Assessment.kind).where(Assessment.id.in_([uuid.UUID(c["id"]) for c in pending]))).tuples().all()) if pending else {}
+    features = [{"days_until": max(0.0, (datetime.fromisoformat(c["dueAt"]) - now).total_seconds() / 86400),
+                 "est_hours": c["estimatedHours"] or 1.0, "weekly_load": float(week["hours"]), "capacity": float(available),
+                 "overdue": float(overdue), "progress": min(1.0, (logged.get(uuid.UUID(c["id"])) or 0) / 3600 / (c["estimatedHours"] or 1.0)),
+                 "attendance": attendance.get(uuid.UUID(c["courseId"]), 85.0), "kind": kinds.get(uuid.UUID(c["id"]), "assignment")}
+                for c in pending]
+    risks = h.model_scores(db, "deadline_miss", features, lambda f: float(ml.deadline_miss_rule(pd.DataFrame([f]))[0]))
+    at_risk = sorted(({"assignmentId": c["id"], "title": c["title"], "courseCode": c["courseCode"], "dueAt": c["dueAt"],
+                       "missRisk": round(r, 3)} for c, r in zip(pending, risks, strict=True)), key=lambda r: -r["missRisk"])
+    overall = round(max((r["missRisk"] for r in sorted(at_risk, key=lambda r: r["dueAt"])[:3]), default=0.0), 3)
+    top = at_risk[0] if at_risk else None
+    return {"overallMissRisk": overall, "riskBand": _band3(overall), "assignmentsAtRisk": at_risk[:8],
+            "recommendedDailyHours": round(float(week["hours"]) / 7, 1),
+            "summary": f"{top['title']} has the highest miss risk ({round(top['missRisk'] * 100)}%). Start it first."
+            if top and top["missRisk"] >= 0.25 else "No upcoming deadline looks likely to be missed."}
+
+
+def _predict_grader(db: Session, p: Principal) -> dict[str, Any]:
+    queue = [g for g in grading_queue(db, p) if g["status"] == "ungraded"][:60]
+    ids = [uuid.UUID(g["submissionId"]) for g in queue]
+    rows = {s.id: (s, a) for s, a in db.execute(select(Submission, Assessment).join(Assessment, Assessment.id == Submission.assessment_id)
+                                                .where(Submission.id.in_(ids)))} if ids else {}
+    minutes = h.model_scores(db, "grading", [h.grading_features(rows[i][1], rows[i][0]) for i in ids], h.grading_rule)
+    items = sorted(({**g, "predictedMinutes": round(m)} for g, m in zip(queue, minutes, strict=True)), key=lambda g: -g["predictedMinutes"])
+    risky = []
+    if p.has("risk.read") or p.has("student.read_assigned"):
+        risky = [{"id": r["id"], "name": r["name"], "riskLevel": r["riskLevel"]} for r in students_at_risk(db, p)
+                 if r["riskLevel"] in ("high", "critical")]
+    total = round(sum(minutes) / 60, 1)
+    return {"gradingQueue": items, "totalGradingHours": total, "atRiskStudents": risky,
+            "summary": f"About {total} h of marking for {len(items)} ungraded submissions." if items else "Nothing waiting to be graded."}
+
+
+def _predict_coordinator(db: Session, p: Principal) -> dict[str, Any]:
+    """Chance each of the next 14 days becomes a clash day for the cohort."""
+    sections = h.coordinated_sections(db, p)
+    tz = zone(p.user.timezone)
+    today = utcnow().astimezone(tz).date()
+    term = current_term(db, p.institution_id)
+    min_weight = float(get_setting(db, p.institution_id, "clash.major_weight_min"))
+    start = h.local_midnight(today, tz)
+    due = [a for a, _ in h.deadlines_in(db, sections, start - timedelta(days=1), start + timedelta(days=15))]
+    days = [today + timedelta(days=k) for k in range(14)]
+    features = []
+    for d in days:
+        same = [a for a in due if a.due_at.astimezone(tz).date() == d]
+        near = [a for a in due if abs((a.due_at.astimezone(tz).date() - d).days) <= 1]
+        features.append({"due_count": float(len(same)), "majors_due": float(sum(float(a.weight) >= min_weight for a in same)),
+                         "exams_due": float(sum(a.kind == "exam" for a in same)),
+                         "total_hours": float(sum(a.estimated_effort_hours for a in near)),
+                         "week_of_term": float((d - term.start_date).days // 7 + 1) if term else 8.0, "weekday": ml.WEEKDAYS[d.weekday()]})
+    chances = h.model_scores(db, "clash_day", features, lambda f: float(ml.clash_day_rule(pd.DataFrame([f]))[0]))
+    forecast = [{"date": d.isoformat(), "clashProbability": round(c, 3), "deadlines": int(f["due_count"]),
+                 "band": "critical" if c >= 0.75 else "high" if c >= 0.5 else "medium" if c >= 0.25 else "low"}
+                for d, f, c in zip(days, features, chances, strict=True)]
+    high = [x for x in forecast if x["band"] in ("high", "critical")]
+    return {"clashForecast": forecast, "highRiskDays": high,
+            "summary": f"{len(high)} day(s) in the next two weeks are likely to overload the cohort." if high
+            else "No high-risk clash days in the next two weeks."}
+
+
+def _predict_head(db: Session, p: Principal) -> dict[str, Any]:
+    """End-of-term average per course in the department."""
+    p.require("analytics.read")
+    rows = department_performance(db, p)
+    sections = {s.course.code: s for s in db.scalars(select(Section).where(Section.id.in_(h.scoped_sections(db, p, "analytics.read")))
+                                                       .options(selectinload(Section.course)))}
+    features = [{"prior_avg": r["avgScore"] or 70.0, "late_rate": 0.0, "missing_rate": 1 - r["completion"] / 100,
+                 "weekly_hours": 9.0, "attendance": 85.0, "class_size": float(len(h.section_students(db, sections[r["code"]].id)))}
+                for r in rows]
+    predicted = h.model_scores(db, "course_performance", features, lambda f: f["prior_avg"])
+    out = sorted(({"courseCode": r["code"], "courseName": r["name"], "predictedAverage": round(v, 1), "currentAverage": round(f["prior_avg"], 1),
+                   "predictedCompletion": round(r["completion"]), "predictedAtRiskShare": round(r["atRisk"] / max(1, f["class_size"]), 3)}
+                  for r, f, v in zip(rows, features, predicted, strict=True)), key=lambda c: c["predictedAverage"])
+    low = out[0] if out else None
+    return {"courseForecasts": out, "summary": f"{low['courseCode']} is forecast lowest at {low['predictedAverage']}% "
+                                               f"(now {low['currentAverage']}%)." if low else "No courses in scope."}
+
+
+def _predict_advisor(db: Session, p: Principal) -> dict[str, Any]:
+    rows = [{"id": r["id"], "name": r["name"], "successProbability": r["successProbability"],
+             "priorityScore": round(min(1.0, r["priorityScore"] / 100), 2), "riskLevel": r["riskLevel"], "reasons": r["reasons"]}
+            for r in advisees(db, p)]
+    urgent = [r for r in rows if r["priorityScore"] >= 0.5]
+    return {"interventionList": rows, "avgSuccessProbability": round(sum(r["successProbability"] for r in rows) / len(rows), 2) if rows else None,
+            "summary": f"{len(urgent)} advisee(s) to contact first." if urgent else "No advisee needs urgent contact."}
+
+
+def _predict_parent(db: Session, p: Principal) -> dict[str, Any]:
+    p.require("guardian.read_linked")
+    student_id = db.scalar(select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active"))
+    student = db.get(User, student_id) if student_id else None
+    if student is None or "workload_level" not in (guardian_fields(db, p, student.id) or set()):
+        return {"stressIndex": None, "band": "low", "drivers": {}, "summary": "The student hasn't shared their workload level."}
+    features = h.week_pressure_features(db, student, week_start(utcnow().astimezone(zone(student.timezone)).date()))
+    index = round(h.model_scores(db, "week_pressure", [features], h.week_pressure_rule)[0] * 100)
+    return {"stressIndex": index, "band": "high" if index >= 66 else "medium" if index >= 40 else "low",
+            "drivers": {"weeklyLoad": round(features["scheduled_hours"], 1), "overdue": 0, "upcomingExams": int(features["exams"]),
+                        "deadlines": int(features["deadlines"])},
+            "summary": "A heavy week: check in about planning." if index >= 66 else "A manageable week."}
+
+
+def _predict_registrar(db: Session, p: Principal) -> dict[str, Any]:
+    p.require("exam.read")
+    tz = zone(institution_timezone(db, p.institution_id))
+    today = utcnow().astimezone(tz).date()
+    calendar = h.exam_calendar(db, p.institution_id, tz, today - timedelta(days=7), today + timedelta(days=75))
+    term = current_term(db, p.institution_id)
+    upcoming = sorted((e for e in calendar if e["day"] >= today), key=lambda e: e["day"])[:12]
+    risks = h.model_scores(db, "exam_slot", [h.exam_slot_features(e, calendar, term.end_date if term else None) for e in upcoming],
+                           lambda f: float(ml.exam_slot_rule(pd.DataFrame([f]))[0]))
+    codes = dict(db.execute(select(Section.id, Course.code).join(Course, Course.id == Section.course_id).where(
+        Section.id.in_({e["a"].section_id for e in upcoming}))).tuples().all()) if upcoming else {}
+    out = sorted(({"examId": str(e["a"].id), "courseCode": codes.get(e["a"].section_id, ""), "date": e["day"].isoformat(),
+                   "startTime": f"{e['starts'].astimezone(tz):%H:%M}" if e["starts"] else "", "conflictRisk": round(r, 3),
+                   "sameDayExams": sum(1 for o in calendar if o["day"] == e["day"] and o["a"].id != e["a"].id and o["students"] & e["students"])}
+                  for e, r in zip(upcoming, risks, strict=True)), key=lambda s: -s["conflictRisk"])
+    risky = [s for s in out if s["conflictRisk"] >= 0.5]
+    return {"slotRisks": out, "summary": f"{len(risky)} exam(s) likely to clash for shared students." if risky else "No exam looks likely to clash."}
+
+
+def _predict_admin(db: Session, p: Principal) -> dict[str, Any]:
+    """Support tickets per day for the next week (recursive one-step forecast) and today's anomaly score."""
+    p.require("user.manage")
+    tz = zone(p.user.timezone)
+    today = utcnow().astimezone(tz).date()
+    counts: dict[date, float] = defaultdict(float)
+    for (created,) in db.execute(select(SupportTicket.created_at).where(
+            SupportTicket.institution_id == p.institution_id, SupportTicket.created_at >= h.local_midnight(today - timedelta(days=14), tz))):
+        counts[created.astimezone(tz).date()] += 1
+    history = {today - timedelta(days=k): counts[today - timedelta(days=k)] for k in range(1, 15)}
+    active = float(db.scalar(select(func.count()).where(User.institution_id == p.institution_id,
+                                                        User.last_active_at >= utcnow() - timedelta(days=1))) or 0)
+    sections = list(db.scalars(select(Section.id).join(Course, Course.id == Section.course_id).where(Course.institution_id == p.institution_id)))
+    upcoming = [a.due_at.astimezone(tz).date() for a, _ in h.deadlines_in(db, sections, h.local_midnight(today, tz),
+                                                                           h.local_midnight(today + timedelta(days=9), tz))] if sections else []
+    first, forecast = min(history), []
+    for k in range(7):
+        d = today + timedelta(days=k)
+        features = {"day_index": float((d - first).days + 700), "deadlines_next_2d": float(sum(d <= x <= d + timedelta(days=1) for x in upcoming)),
+                    "exam_week": 0.0, "active_users": active, "lag_1": history.get(d - timedelta(days=1), 0.0),
+                    "lag_7": history.get(d - timedelta(days=7), 0.0), "weekday": ml.WEEKDAYS[d.weekday()]}
+        history[d] = h.model_scores(db, "ticket_load", [features], lambda f: f["lag_7"])[0]
+        forecast.append({"date": d.isoformat(), "predictedTickets": round(history[d], 1)})
+    past = [history[today - timedelta(days=k)] for k in range(1, 15)]
+    spread = statistics.pstdev(past) or 1.0
+    z = round((counts[today] - statistics.fmean(past)) / spread, 2)
+    total = round(sum(x["predictedTickets"] for x in forecast))
+    return {"ticketForecast": forecast, "weeklyTotal": total, "anomalyZScore": z, "anomaly": abs(z) >= 2,
+            "summary": f"About {total} tickets expected this week."}
+
+
+def _predict_support(db: Session, p: Principal) -> dict[str, Any]:
+    p.require("support.read")
+    open_tickets = list(db.scalars(select(SupportTicket).where(SupportTicket.institution_id == p.institution_id,
+                                                               SupportTicket.status.in_(OPEN_TICKET_STATES)).limit(40)))
+    history = dict(db.execute(select(SupportTicket.requester_id, func.count()).where(
+        SupportTicket.requester_id.in_({t.requester_id for t in open_tickets})).group_by(SupportTicket.requester_id)).tuples().all()) if open_tickets else {}
+    features = [{"words": float(len((t.description or "").split())), "attachments": 0.0, "prior_tickets": float(history.get(t.requester_id, 1) - 1),
+                 "open_queue": float(len(open_tickets)), "hour_created": float(t.created_at.hour),
+                 "category": t.category if t.category in ml.TRIAGE_CATEGORIES else "other",
+                 "priority": t.priority if t.priority in ml.TRIAGE_PRIORITIES else "normal"} for t in open_tickets]
+    base = {"account": 4, "access": 6, "extension_dispute": 30, "deadline": 18, "technical": 14, "other": 10}
+    hours = h.model_scores(db, "resolution_time", features, lambda f: base.get(f["category"], 10))
+    rows = []
+    for t, hrs in zip(open_tickets, hours, strict=True):
+        suggestion = h.triage_suggestion(db, t.subject, t.description)
+        rows.append({"ticketId": str(t.id), "subject": t.subject, "predictedResolutionHours": round(hrs, 1),
+                     "escalationProbability": {"urgent": 0.85, "high": 0.6, "normal": 0.3, "low": 0.1}.get(suggestion["priority"] or t.priority, 0.3),
+                     "suggestedPriority": suggestion["priority"], "suggestedCategory": suggestion["category"]})
+    rows.sort(key=lambda r: -r["escalationProbability"])
+    return {"triage": rows, "summary": f"{len(rows)} open tickets; the slowest is expected to take ~{max(hours):.0f} h." if rows
+            else "The queue is empty."}
+
+
+ROLE_PREDICTORS = {
+    "student": _predict_student, "instructor": _predict_grader, "teaching_assistant": _predict_grader,
+    "coordinator": _predict_coordinator, "department_head": _predict_head, "advisor": _predict_advisor,
+    "parent": _predict_parent, "registrar": _predict_registrar, "admin": _predict_admin, "support": _predict_support,
+}
+
+
+def role_predictions(db: Session, p: Principal, role: str) -> dict[str, Any]:
+    """A role's prediction card: the active model when one is validated and activated, otherwise its rules."""
+    role = "admin" if role == "superadmin" else role
+    if role not in ROLE_PREDICTORS:
+        raise NotFound()
+    held = p.role_keys | ({"admin"} if "superadmin" in p.role_keys else set())
+    if role not in held and not p.has("ml.read"):
+        raise PermissionDenied("This prediction belongs to a role you don't hold.")
+    predictions = ROLE_PREDICTORS[role](db, p)
+    model = _provenance(db, ROLE_MODEL_TASK[role])
+    predictions["disclaimer"] = ML_DISCLAIMER if model["method"] == "ml" else RULE_DISCLAIMER
+    return {"role": role, "generatedAt": iso(utcnow()), "model": model, "predictions": predictions}
+
+
+def ml_models(db: Session, p: Principal) -> list[dict[str, Any]]:
+    """Every model: what it predicts, its active version (if any) and the latest candidate's gate results."""
+    p.require("ml.read")
+    latest = {v.task: v for v in db.scalars(select(ModelVersion).order_by(ModelVersion.task, ModelVersion.version))}
+    out = []
+    for task in ml.TRAINERS:
+        model, newest, role = _provenance(db, task), latest.get(task), ml.ROLE_TASKS[task]
+        out.append({"role": role, "model": MODEL_TITLES[task], "task": task, "algorithm": model["algorithm"],
+                    "features": model["features"], "metrics": model["metrics"], "trainedAt": model["trainedAt"],
+                    "status": "active" if model["method"] == "ml" else "no active model", "activeVersion": model["version"],
+                    "latestVersion": newest.version if newest else None, "latestStatus": newest.status if newest else None,
+                    "gateFailures": list((newest.metrics or {}).get("gate_failures", [])) if newest else [],
+                    "dataLabel": model["dataLabel"], "endpoint": f"/api/v1/app/ml/{role}"})
+    return out
+
+
+def request_retraining(db: Session, p: Principal) -> dict[str, Any]:
+    """Queue a training run for every model (the worker trains; results arrive as candidate versions)."""
+    p.require("ml.manage")
+    now = utcnow()
+    jobs = []
+    for task in ml.TRAINERS:
+        run = JobRun(job_name="train_model", run_key=f"{task}:{now:%Y%m%dT%H%M%S}", status="queued", started_at=now,
+                     detail={"task": task, "actor_id": str(p.id)})
+        db.add(run)
+        db.flush()
+        jobs.append({"task": task, "jobId": str(run.id), "status": "queued"})
+    h.audit(db, p, "ml.training_requested", "config", "Model retraining requested", meta={"tasks": list(ml.TRAINERS)})
+    return {"ok": True, "requestedAt": iso(now), "jobs": jobs}
+
+
+def train_model(db: Session, task: str, actor_id: uuid.UUID | None, rows: int = 3000, seed: int = 7, fast: bool = False) -> ModelVersion:
+    """Train a candidate version on synthetic data (worker job). Activation is a separate, gated decision."""
+    result = ml.TRAINERS[task](ml.SYNTHETIC_FRAMES[task](rows, seed), seed=seed, fast=fast)
+    if task == "triage":
+        importances: dict[str, float] = {}
+        result.metrics["top_terms"] = {k: ml.top_terms(est) for k, est in result.estimator.items()}
+    else:
+        importances = ml.global_importance(result.estimator, result.X_test, result.y_test, ml.SCORING[task], seed)
+    version = (db.scalar(select(func.max(ModelVersion.version)).where(ModelVersion.task == task)) or 0) + 1
+    artifact = {"task": task, "estimator": result.estimator, "features": result.feature_names, "numeric": result.numeric,
+                "categorical": result.categorical, "baseline_values": ml.baselines(result.X_train, result.numeric, result.categorical)}
+    path, digest = ml.save(task, version, artifact)
+    failures = ml.gate_failures(task, result.metrics)
+    model = ModelVersion(task=task, version=version, algorithm=result.algorithm, params=result.params,
+                         metrics={**result.metrics, "gate_failures": failures, "gate_passed": not failures}, cv=result.cv,
+                         feature_names=result.feature_names, importances=importances, baseline=ml.baseline(result.X_train, result.numeric),
+                         training_rows=result.train_rows, test_rows=result.test_rows, data_label=ml.DATA_LABEL, artifact_path=path,
+                         artifact_sha256=digest, status="candidate", trained_by=actor_id, notes=f"seed={seed} rows={rows} fast={fast}")
+    db.add(model)
+    db.flush()
+    return model
+
+
+def model_chat_info(db: Session, p: Principal, role: str) -> dict[str, Any]:
+    card = role_predictions(db, p, role)
+    return {"role": card["role"], "model": card["model"]["name"], "suggestions": h.CHAT_SPECS[card["role"]].questions,
+            "engine": providers.chat_engine_status(), "disclaimer": card["predictions"].get("disclaimer")}
+
+
+def ask_model(db: Session, p: Principal, role: str, messages: list[dict[str, str]]) -> dict[str, Any]:
+    """Answer the last question from the caller's own prediction card: the local model first, rules as fallback."""
+    enforce("model-chat", str(p.id), get_settings().chat_per_minute, 60)
+    card = role_predictions(db, p, role)
+    source, reason, engine_model = "rules", None, None
+    try:
+        text = providers.chat(h.chat_system_prompt(card["role"], card), messages[-h.CHAT_HISTORY:])
+        source = "open_source_model"
+        engine_model = "test" if providers.chat_engine_override else get_settings().chat_model
+    except providers.EngineUnavailable as exc:
+        reason = str(exc) or "unavailable"
+        text = h.rule_answer(card["role"], card, messages[-1]["content"])
+    return {"answer": text[:h.CHAT_MAX_ANSWER], "source": source, "engineModel": engine_model, "fallbackReason": reason,
+            "model": card["model"]["name"], "disclaimer": card["predictions"].get("disclaimer")}

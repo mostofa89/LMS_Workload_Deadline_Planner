@@ -508,3 +508,46 @@ SIGNUP_KEY_ROLES = ("student", *STAFF_SIGNUP_ROLES)
 REGISTRATION_KEY_DAYS = 30
 GUARDIAN_INVITE_DAYS = 7
 MAX_OPEN_GUARDIAN_INVITES = 5
+
+# ============================================================
+# FEATURE 32: MACHINE-LEARNING MODELS
+# ============================================================
+
+# Role -> the model behind its prediction card (super administrators use the admin card).
+ROLE_MODEL_TASK = {
+    "student": "deadline_miss",
+    "instructor": "grading",
+    "teaching_assistant": "grading",
+    "coordinator": "clash_day",
+    "department_head": "course_performance",
+    "advisor": "risk",
+    "parent": "week_pressure",
+    "registrar": "exam_slot",
+    "admin": "ticket_load",
+    "support": "resolution_time",
+}
+MODEL_TITLES = {
+    "deadline_miss": "Deadline-miss risk",
+    "grading": "Grading-time estimator",
+    "clash_day": "Clash-day forecaster",
+    "course_performance": "Course performance forecaster",
+    "risk": "Student success model",
+    "week_pressure": "Workload stress index",
+    "exam_slot": "Exam-slot conflict risk",
+    "ticket_load": "Support-load forecaster",
+    "resolution_time": "Ticket resolution-time estimator",
+    "triage": "Ticket triage",
+}
+ML_DISCLAIMER = (
+    "Advisory only. Trained on synthetic development data; accuracy on real students has not been evaluated. "
+    "It never decides grades, deadlines, discipline or eligibility."
+)
+RULE_DISCLAIMER = "Rule-based fallback (no validated model is active). Advisory only."
+TRIAGE_RULES: dict[str, tuple[str, ...]] = {
+    "account": ("password", "sign in", "login", "two-step", "authenticator", "email"),
+    "access": ("can't see", "missing", "enrol", "permission", "access", "roster"),
+    "extension_dispute": ("extension", "appeal", "rejected", "unfair"),
+    "deadline": ("deadline", "due", "clash", "exam", "overlap", "reschedul"),
+    "technical": ("error", "upload", "crash", "slow", "page", "browser", "file"),
+}
+URGENT_WORDS = ("urgent", "tonight", "in an hour", "tomorrow", "locked out", "can't submit", "right now")
