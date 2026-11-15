@@ -1,34 +1,34 @@
-"""FastAPI application factory. Versioned REST under /api/v1 with generated OpenAPI."""
+"""FastAPI application: settings, logging, error handlers, middleware, the /api/v1 router and ops endpoints.
+
+Run:  uvicorn app.main:app --reload            (development)
+      uvicorn app.main:app --proxy-headers     (behind the reverse proxy)
+"""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import text
 
-from app import database as dbmod
 from app.config import get_settings
+from app.database import get_engine, new_session
 from app.exceptions import install_error_handlers
-from app.middleware import (
-    BodySizeLimitMiddleware,
-    Metrics,
-    OriginCheckMiddleware,
-    RateLimitMiddleware,
-    RequestContextMiddleware,
-    SecurityHeadersMiddleware,
-)
+from app.middleware import Metrics, install_middleware
 from app.utils import configure_logging
+from app.views.views import router
 
 API_PREFIX = "/api/v1"
 
 
-def _routers() -> list[APIRouter]:
-    from views.views import ROUTERS
-
-    return ROUTERS
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    get_engine()
+    yield
+    get_engine().dispose()
 
 
 def create_app() -> FastAPI:
@@ -36,53 +36,33 @@ def create_app() -> FastAPI:
     configure_logging(s.log_level)
     app = FastAPI(
         title=s.app_name,
-        version="1.0.0",
+        version="2.0.0",
+        lifespan=lifespan,
         openapi_url=f"{API_PREFIX}/openapi.json",
         docs_url=f"{API_PREFIX}/docs" if s.env != "production" else None,
         redoc_url=None,
     )
     install_error_handlers(app)
-    # Order: last added = outermost.
-    app.add_middleware(OriginCheckMiddleware)
-    app.add_middleware(RateLimitMiddleware)
-    app.add_middleware(BodySizeLimitMiddleware)
-    app.add_middleware(SecurityHeadersMiddleware)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=s.allowed_origins,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID"],
-        expose_headers=["X-Request-ID", "Retry-After", "Content-Disposition"],
-        max_age=600,
-    )
-    app.add_middleware(RequestContextMiddleware)
+    install_middleware(app)
+    app.include_router(router, prefix=API_PREFIX)
 
-    for r in _routers():
-        app.include_router(r, prefix=API_PREFIX)
-
-    @app.get("/health", tags=["ops"], include_in_schema=False)
+    @app.get("/health", include_in_schema=False)
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/ready", tags=["ops"], include_in_schema=False)
-    @app.get(f"{API_PREFIX}/ready", tags=["ops"], include_in_schema=False)
+    @app.get("/ready", include_in_schema=False)
+    @app.get(f"{API_PREFIX}/ready", include_in_schema=False)
     def ready() -> JSONResponse:
-        checks: dict[str, str] = {}
         try:
-            with dbmod.session_factory()() as db:
+            with new_session() as db:
                 db.execute(text("SELECT 1"))
-            checks["database"] = "ok"
-        except Exception as exc:  # noqa: BLE001
+            database = "ok"
+        except Exception as exc:  # noqa: BLE001 - readiness reports, never raises
             logging.getLogger("app.ready").warning("db_unready", extra={"error_type": type(exc).__name__})
-            checks["database"] = "unavailable"
-        try:
-            dbmod.redis_conn().ping()
-            checks["redis"] = "ok"
-        except Exception:  # noqa: BLE001
-            checks["redis"] = "unavailable"
-        ok = all(v == "ok" for v in checks.values())
-        return JSONResponse({"status": "ready" if ok else "degraded", "checks": checks}, status_code=200 if ok else 503)
+            database = "unavailable"
+        ok = database == "ok"
+        body = {"status": "ready" if ok else "degraded", "checks": {"database": database}}
+        return JSONResponse(body, status_code=200 if ok else 503)
 
     if s.expose_metrics:
 

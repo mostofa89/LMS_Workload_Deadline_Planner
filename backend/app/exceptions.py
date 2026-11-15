@@ -1,48 +1,22 @@
-"""Application errors, the HTTP error envelope and the error factories shared by the controllers."""
+"""Application errors and the single HTTP error envelope the frontend parses:
+
+    {"error": {"code": str, "message": str, "details": Any, "request_id": str}}
+"""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.utils import request_id_ctx
-from controllers.controllers import log
 
-
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
-def invalid_credentials() -> AppError:
-    return AppError(
-        "Email or password is incorrect. Check them and try again.", code="INVALID_CREDENTIALS", status_code=401
-    )
-
-
-# Feature F1 / FR-01 — User Authentication (Owner: Member 1)
-def invalid_code() -> AppError:
-    return AppError(
-        "That code didn't work. Check it and try again, or use a recovery code.",
-        code="INVALID_MFA_CODE",
-        status_code=401,
-    )
-
-
-def _verify_code_rejected() -> AppError:
-    return AppError(
-        "That code is wrong or has expired. Check the latest email or request a new code.",
-        code="VERIFY_CODE_INVALID",
-        status_code=400,
-    )
-
-
-def _signup_rejected() -> AppError:
-    return AppError(
-        "That code isn't valid. Check it with the person who gave it to you.",
-        code="SIGNUP_CODE_INVALID",
-        status_code=400,
-    )
+log = logging.getLogger("app.errors")
 
 
 class AppError(Exception):
@@ -103,9 +77,7 @@ class TooManyRequests(AppError):
     message = "Too many attempts. Wait a moment, then try again."
 
 
-def _body(code: str, message: str, details: Any = None) -> dict[str, Any]:
-    from fastapi.encoders import jsonable_encoder
-
+def error_body(code: str, message: str, details: Any = None) -> dict[str, Any]:
     return {
         "error": {
             "code": code,
@@ -119,11 +91,7 @@ def _body(code: str, message: str, details: Any = None) -> dict[str, Any]:
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
-        return JSONResponse(
-            _body(exc.code, exc.message, exc.details),
-            status_code=exc.status_code,
-            headers=exc.headers,
-        )
+        return JSONResponse(error_body(exc.code, exc.message, exc.details), exc.status_code, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -134,27 +102,20 @@ def install_error_handlers(app: FastAPI) -> None:
             }
             for e in exc.errors()
         ]
-        return JSONResponse(
-            _body("VALIDATION_FAILED", ValidationFailed.message, {"fields": fields}),
-            status_code=422,
-        )
+        return JSONResponse(error_body("VALIDATION_FAILED", ValidationFailed.message, {"fields": fields}), 422)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         code = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED", 413: "PAYLOAD_TOO_LARGE"}.get(
             exc.status_code, "HTTP_ERROR"
         )
-        msg = exc.detail if isinstance(exc.detail, str) else "The request could not be processed."
-        return JSONResponse(_body(code, msg), status_code=exc.status_code)
+        message = exc.detail if isinstance(exc.detail, str) else "The request could not be processed."
+        return JSONResponse(error_body(code, message), exc.status_code)
 
     @app.exception_handler(Exception)
     async def _unhandled(_: Request, exc: Exception) -> JSONResponse:
         log.exception("unhandled_error", extra={"error_type": type(exc).__name__})
-        return JSONResponse(
-            _body(
-                "INTERNAL_ERROR",
-                "Something went wrong on our side. Try again; if it continues, contact support "
-                "and quote the request ID.",
-            ),
-            status_code=500,
+        message = (
+            "Something went wrong on our side. Try again; if it continues, contact support and quote the request ID."
         )
+        return JSONResponse(error_body("INTERNAL_ERROR", message), 500)
