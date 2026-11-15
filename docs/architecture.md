@@ -1,124 +1,119 @@
-# System architecture
+# Backend architecture
 
-V-model level 2 (system design). Code layout: one file per MVC layer (ADR-0011, `mvc-architecture.md`).
-Companion documents: `mvc-architecture.md` (module design), `database.md`,
-`uml.md`, `api.md`, `ml-models.md`, ADRs in `adr/`.
+The backend is one FastAPI application in `backend/app/` plus one background worker process. It was rebuilt
+from scratch in November 2026, frontend first: `frontend/src/lib/api-remote.ts` is the contract, and
+`tests/test_api.py` fails if the frontend calls a path the API doesn't serve.
 
-## Shape: a modular monolith with background workers
+## Layout
 
-One stateless API process type (scales horizontally), Celery workers split by queue, one Celery Beat
-scheduler, PostgreSQL as the system of record, Redis as broker, result backend, pub/sub bus for real-time
-events and rate-limit counters. No service split: there is no throughput, ownership or operational reason for
-one yet (ADR-0001…0004).
-
-```mermaid
-flowchart LR
-  B["Browser SPA<br/>React + TS + Vite"] -->|"HTTPS, same origin<br/>/api/v1 + WebSocket /api/v1/ws"| N["Nginx<br/>static files, proxy,<br/>security headers"]
-  N --> A["API × N<br/>FastAPI + Pydantic v2"]
-  A --> P[("PostgreSQL 16<br/>system of record")]
-  A <--> R[("Redis 7<br/>broker · results ·<br/>pub/sub · rate limits")]
-  W["Celery worker<br/>queue: default"] <--> R
-  M["Celery worker<br/>queue: ml (concurrency 1)"] <--> R
-  BT["Celery Beat<br/>periodic schedule"] --> R
-  W --> P
-  M --> P
-  M --> F[("Model volume<br/>joblib + SHA-256")]
-  A --> F
-  A -.adapters.-> X["Email · SMS · SSO · Calendar · AI<br/>(Simulated unless configured)"]
-  W -.adapters.-> X
+```text
+backend/app/
+  main.py            create_app(): middleware, error handlers, router at /api/v1, /health, /ready, /metrics
+  config.py          Settings (env vars with the LMS_ prefix), production secret checks
+  database.py        Base, UUID primary key and timestamp mixins, engine, sessions, get_db()
+  security.py        Argon2id passwords, JWT, tokens, encryption, TOTP, authenticate() dependency
+  middleware.py      request IDs, JSON access log, body size limit, origin check, rate limits, headers, metrics
+  exceptions.py      AppError family and the error envelope
+  constants.py       fixed values per feature (templates, thresholds, role maps, ML labels)
+  utils.py           time zones, logging, redaction, small text helpers
+  models/models.py   84 SQLAlchemy tables, one FEATURE section each
+  controllers/
+    controllers.py        business logic, FEATURE 01 to FEATURE 32
+    controller_helpers.py shared steps used by several features (audit, notify, sessions, clash checks...)
+    permissions.py        capabilities, built-in roles, Principal, scoped access checks, UI flags, navigation
+    queries.py            reusable read queries (batched, no N+1)
+    formatting.py         pure output formatting (dates, grades, ICS, XLSX, PDF)
+    workload_math.py      pure workload and study-plan arithmetic
+    providers.py          outside services: email, SSO, calendar, chat model, file storage
+    ml.py                 the 10 scikit-learn models: synthetic data, training, gates, artifacts
+  views/
+    views.py         every HTTP endpoint, grouped and tagged by feature ("F01 authentication" ...)
+    view_helpers.py  cookies, CSRF, principal loading, downloads, upload limits
+    schemas.py       Pydantic request and response models (camelCase where the frontend expects it)
+  worker.py          python -m app.worker: periodic and queued jobs
+  seed.py            python -m app.seed roles | bootstrap | demo | more
 ```
 
-| Container (Compose service) | Role | Scaling |
-|---|---|---|
-| `web` | Nginx: serves the built SPA, proxies `/api` (incl. WebSocket upgrade), sets security headers, overwrites `X-Forwarded-For` | 1+ |
-| `api` | FastAPI (REST + WebSocket); stateless | N |
-| `worker` | Celery, `default` queue: notifications, reminders, escalations, exports, scheduled publication, clash pass | N |
-| `worker-ml` | Celery, `ml` queue: model training, nightly risk scoring (CPU-heavy, isolated) | 1+ |
-| `beat` | Celery Beat: the periodic schedule | exactly 1 |
-| `migrate` | One-shot: `alembic upgrade head` then `python -m app.seed roles` | per deploy |
-| `db`, `redis` | PostgreSQL 16, Redis 7 (AOF) | managed services in production |
+Features don't get their own directories. Each central file has numbered `FEATURE nn` sections in the same
+order, so one feature can be read top to bottom across `models.py`, `controllers.py`, `schemas.py` and
+`views.py`. `docs/feature-registry.md` maps each feature to its sections, routes and tests.
 
-All backend containers run as a non-root user, read-only root filesystem, `no-new-privileges`, all Linux
-capabilities dropped; only `web` publishes a port.
+## Dependency rules (no circular imports)
+
+```text
+views ──▶ controllers ──▶ models ──▶ database
+  │            │
+  └────────────┴──▶ foundation: config, security, exceptions, constants, utils, middleware
+```
+
+- The foundation modules never import controllers or views.
+- `controllers.py` imports the helper modules; helper modules never import `controllers.py`.
+- Views hold no business rules. They parse input, call one controller function, commit, and shape the
+  response.
+- Controllers `flush()` and never `commit()`. The view commits once per request, so a request either fully
+  happens or doesn't. The exception is failure bookkeeping (failed sign-ins, throttling), which uses
+  `commit_then_raise` so the record survives the error response.
 
 ## Request path
 
-1. Nginx serves `index.html`/assets; `/api/*` is proxied with `Upgrade` support.
-2. Middleware (outermost first): request ID + access log + metrics → CORS allow-list → security headers →
-   body-size limit → **rate limiting** (per token, per IP, auth burst) → strict Origin check on unsafe methods.
-3. Route (view) → dependency `require(capability)` resolves the **Principal** (JWT verified, session still
-   active, user enabled) and checks capability; resource-level scope is checked in the controller
-   (`can_on_section`, `section_ids_stmt` inside SQL for lists).
-4. Controller runs the use case in one transaction, writes the audit record in the same transaction, queues
-   real-time events and post-commit tasks; the view commits and returns the schema.
-5. After commit: real-time events are published to `lms:user:<id>`; queued tasks (e.g. `lms.deliver_now`) are
-   sent to Celery. On rollback both are discarded.
+1. `RequestContextMiddleware` assigns or echoes `X-Request-ID`, times the request and writes a JSON log line.
+2. `SecurityMiddleware` rejects bodies over `LMS_MAX_REQUEST_MB` (413), checks `Origin` on state-changing
+   requests (403 `ORIGIN_REJECTED`), applies rate limits (429) and adds security headers.
+3. `authenticate()` checks the HS256 access token and that its session is still live, every request.
+4. `get_principal()` loads the user's role grants (capability × scope, with overrides) once per request.
+5. The controller checks access with `Principal.require(...)` and scoped helpers (`require_section`,
+   `require_student`, ...). List queries are filtered in SQL through `section_ids_stmt`, never in Python.
+6. Errors leave as `{"error": {"code", "message", "details", "request_id"}}`.
 
-## Asynchronous work
+Endpoints are plain `def` functions (FastAPI runs them in its thread pool). File uploads are `async` and move
+blocking work to `run_in_threadpool`.
 
-| Task (`lms.*`) | Trigger | Queue | Idempotency |
-|---|---|---|---|
-| `deliver_now` | after commit of a notification with due deliveries | default | rows claimed `FOR UPDATE SKIP LOCKED`; terminal states never re-sent |
-| `process_deliveries` | Beat, every minute (retries, deferred quiet-hours mail) | default | job ledger (`job_runs`) per minute + row locks |
-| `publish_scheduled` | Beat, every minute | default | ledger per minute |
-| `send_reminders` | Beat, every 5 min (7d/3d/24h/2h, extension-aware) | default | ledger per 5-min slot + per-reminder key |
-| `run_escalations`, `scheduled_reports`, `digests`, `nightly_clash_pass`, `retention_cleanup` | Beat (hourly/daily) | default | ledger per period |
-| `advisor_risk_review` | Beat, Mondays | default | ledger per week |
-| `score_risk` | Beat nightly | ml | ledger per day |
-| `train_model` | admin action (`POST /ml/models/train`) | ml | creates a candidate; never activates |
-| `generate_report` | user export request | default | export row status machine |
+## Access control
 
-Celery uses JSON serialization only (no pickle on the wire), `acks_late`, retries with backoff; in
-`LMS_ENV=test` tasks run eagerly. A real-worker test (JOB-02) and the stack smoke test cover the non-eager path.
+Built-in roles (`SYSTEM_ROLES` in `permissions.py`) are sets of capabilities such as `assessment.update`,
+granted at a scope: institution, department, program, section or self. An institution can override a role's
+capabilities, but `ensure_no_escalation` stops anyone from granting governance capabilities they don't hold.
+The frontend's permission flags and navigation are derived from the same capabilities (`ui_flags`,
+`nav_for`), so the UI and the API can't disagree.
 
-## Real time
+## Authentication
 
-`/api/v1/ws`: Origin must be allow-listed (close 4403); the client must send `{"type":"auth","token":…}`
-within 5 s (tokens are never put in the URL); the session is re-validated every 60 s and the socket closes with
-4401 when it ends. Each socket subscribes to its user's Redis channel, so any API replica can deliver any
-event. Events carry only identifiers and text the recipient may already see.
+Argon2id passwords; 15-minute access tokens; rotating refresh tokens in an HttpOnly cookie scoped to
+`/api/v1/auth`, with reuse detection that revokes the whole session family; double-submit CSRF cookie for
+refresh; TOTP and recovery codes (stdlib implementation), email one-time codes; email verification; Google
+and Apple sign-in (OIDC, state plus a binder cookie); progressive delay and lockout after failed sign-ins.
 
-## Security architecture (summary; details in `threat-model.md`)
+## Background work: no broker
 
-Argon2id; JWT access 15 min (memory only in the SPA, never localStorage); refresh 7 days in an HttpOnly,
-Secure, SameSite cookie scoped to `/api/v1/auth`, rotated with reuse detection; CSRF header for cookie
-refresh; Origin check; CORS allow-list; optional TOTP 2FA (mandatory per role by configuration), email OTP,
-recovery codes; email verification for new accounts; failure throttling + lockout; request-volume rate
-limits; capability × scope authorization, default deny, IDOR → 404; audit log with redaction; secrets only from
-the environment, refused in production if weak; security headers (CSP, HSTS, frame denial).
+`python -m app.worker` loops every `LMS_WORKER_TICK_SECONDS` (default 15). Each tick:
 
-## ML subsystem (details in `ml-models.md`)
+- **Periodic jobs** run at most once per period. `run_once(name, key)` inserts a row in `job_runs` with a
+  unique `(job_name, run_key)`, so a second worker, a restart or an overlapping tick can't repeat a period.
 
-`app/controllers/ml.py` holds the framework code (features, synthetic data generator, pipelines, registry,
-explainability, drift); the ML sections of `models.py`/`views.py`/`controllers.py`/`schemas.py` expose it. Artifacts are joblib files whose SHA-256 is stored with the
-model version and verified before every load; paths are confined to `LMS_MODEL_DIR`. Activation is a human
-action that requires the validation gate to pass and an explicit acknowledgement that training data is
-synthetic. With no active model, documented rules answer and responses say so (`source: "rule"`).
+  | Job | Period |
+  | --- | --- |
+  | deadline reminders, scheduled announcements | 5 minutes |
+  | escalation alerts | hourly |
+  | term clash pass, daily digests, retention cleanup | daily |
+  | advisor risk review | ISO week |
 
-## Conventions
+- **Continuous jobs** then run: queued email deliveries (`FOR UPDATE SKIP LOCKED`, exponential backoff),
+  scheduled assessment publishing, any report export still queued after 30 seconds, and queued model
+  training (claimed one at a time with `SKIP LOCKED`).
 
-- **Contracts**: typed request/response models on every route; OpenAPI at `/api/v1/openapi.json`, snapshot
-  in `openapi.json` (CI fails if stale). Breaking changes go to `/api/v2`.
-- **Errors**: `{"error": {code, message, details, request_id}}` with stable codes; internals never leak.
-- **Transactions**: one per use case; audit written in the same transaction; conflicting decisions use row
-  locks (`SELECT … FOR UPDATE`) and optimistic versions (`VERSION_CONFLICT`).
-- **Time**: UTC `timestamptz`; naive datetimes rejected; day boundaries computed in the user's or
-  institution's IANA zone (DST-safe).
-- **Logs**: JSON lines with request ID; never passwords, OTPs, tokens or Authorization headers; path templates
-  only (no query strings).
-- **Config**: secrets from environment; institution policy in `institution_settings` (typed registry, audited).
+Report exports are normally built straight after the request by FastAPI `BackgroundTasks`; the worker only
+sweeps up ones that were left behind. Rate limits are kept in memory per API process (see Known
+limitations in `final-report.md`).
 
-## Frontend architecture
+## Machine learning
 
-React 18 + TypeScript 5.9 + Vite 7; Tailwind CSS v4 with design tokens (`src/index.css`); shadcn/ui-style components
-on Radix primitives; Lucide icons; React Router (lazy routes, `RequireCap` guards mirroring server
-capabilities); TanStack Query for server state; Axios client with in-memory access token, single-flight
-refresh and CSRF header; React Hook Form + Zod; Recharts (with table alternatives); FullCalendar; Framer
-Motion; sonner toasts; `useRealtime` WebSocket hook invalidating queries. Feature folders mirror backend
-modules (`src/features/<feature>/`). See `mvc-architecture.md` §Frontend.
+`ml.py` trains 10 models on synthetic data. A trained version is a candidate until it passes its quality
+gates and is activated; with no active version, each prediction card falls back to a documented rule and
+says so. Artifacts are joblib files whose SHA-256 is checked before loading. The model chat sends a role's
+prediction data to a local Ollama model and falls back to built-in answers. Details: `ml-models.md`.
 
-## Key workflows
+## Observability
 
-Sequence and activity diagrams for sign-in, the extension workflow, asynchronous notification delivery,
-assessment publication and the planner are in `uml.md`. Data model: `database.md` and `er-diagram.svg`
-(74 tables, generated from the SQLAlchemy metadata).
+`/health` (process up), `/ready` (database reachable, 503 otherwise), `/metrics` (Prometheus text: request
+counts and latency by route and status). Logs are JSON lines with the request ID and user ID, and secrets
+are redacted.

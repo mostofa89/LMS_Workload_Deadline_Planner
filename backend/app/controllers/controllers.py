@@ -19,7 +19,7 @@ from typing import Any
 
 import pandas as pd
 from email_validator import EmailNotValidError, validate_email
-from sqlalchemy import cast, delete, func, or_, select, union, update
+from sqlalchemy import ColumnElement, cast, delete, func, or_, select, union, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session, selectinload
 
@@ -277,8 +277,15 @@ def login(db: Session, email: str, password: str, ip: str | None, ua: str | None
     user = user_by_email(db, email)
     if not verify_password(password, user.password_hash if user else None) or user is None or user.status != "active":
         h.register_failure(db, keys, now)
-        h.record(db, "auth.login_failed", category="security", actor_id=user.id if user else None,
-                 institution_id=user.institution_id if user else None, ip=ip, summary="Failed sign-in attempt")
+        h.record(
+            db,
+            "auth.login_failed",
+            category="security",
+            actor_id=user.id if user else None,
+            institution_id=user.institution_id if user else None,
+            ip=ip,
+            summary="Failed sign-in attempt",
+        )
         h.commit_then_raise(db, h.invalid_credentials())
     h.clear_throttle(db, keys)
     if user.password_hash and needs_rehash(user.password_hash):
@@ -321,14 +328,28 @@ def verify_mfa(db: Session, mfa_token: str, method: str, code: str, ip: str | No
     elif method == "recovery_code":
         ok = h.verify_recovery_code(db, user.id, clean, now)
         if ok:
-            h.record(db, "auth.recovery_code_used", category="security", actor_id=user.id,
-                     institution_id=user.institution_id, ip=ip, summary="Recovery code used")
+            h.record(
+                db,
+                "auth.recovery_code_used",
+                category="security",
+                actor_id=user.id,
+                institution_id=user.institution_id,
+                ip=ip,
+                summary="Recovery code used",
+            )
     else:
         ok = h.verify_email_otp(db, user.id, clean, now)
     if not ok:
         h.register_failure(db, keys, now)
-        h.record(db, "auth.mfa_failed", category="security", actor_id=user.id, institution_id=user.institution_id,
-                 ip=ip, summary=f"2FA failed ({method})")
+        h.record(
+            db,
+            "auth.mfa_failed",
+            category="security",
+            actor_id=user.id,
+            institution_id=user.institution_id,
+            ip=ip,
+            summary=f"2FA failed ({method})",
+        )
         h.commit_then_raise(db, h.invalid_code())
     h.clear_throttle(db, keys)
     return h.create_session(db, user, method="password", mfa_verified=True, ip=ip, ua=ua)
@@ -340,12 +361,16 @@ def send_email_otp(db: Session, mfa_token: str) -> None:
     user = user_from_mfa_token(db, mfa_token, "mfa")
     now = utcnow()
     recent = db.scalar(
-        select(OtpChallenge.id).where(OtpChallenge.user_id == user.id, OtpChallenge.created_at > now - timedelta(seconds=30))
+        select(OtpChallenge.id).where(
+            OtpChallenge.user_id == user.id, OtpChallenge.created_at > now - timedelta(seconds=30)
+        )
     )
     if recent:
         raise TooManyRequests("A code was just sent. Wait 30 seconds before asking for another.")
     code = new_numeric_code()
-    challenge = OtpChallenge(user_id=user.id, channel="email", code_hash="", expires_at=now + timedelta(minutes=OTP_EXPIRY_MINUTES))
+    challenge = OtpChallenge(
+        user_id=user.id, channel="email", code_hash="", expires_at=now + timedelta(minutes=OTP_EXPIRY_MINUTES)
+    )
     db.add(challenge)
     db.flush()
     challenge.code_hash = token_digest(f"{challenge.id}:{code}")
@@ -376,12 +401,21 @@ def totp_confirm(db: Session, user: User, code: str, ip: str | None) -> list[str
         h.commit_then_raise(db, h.invalid_code())
     factor.confirmed_at = utcnow()
     codes = h.new_recovery_codes(db, user.id)
-    h.record(db, "auth.mfa_enrolled", category="security", actor_id=user.id, institution_id=user.institution_id,
-             ip=ip, summary="Authenticator app added")
+    h.record(
+        db,
+        "auth.mfa_enrolled",
+        category="security",
+        actor_id=user.id,
+        institution_id=user.institution_id,
+        ip=ip,
+        summary="Authenticator app added",
+    )
     return codes
 
 
-def enrollment_confirm(db: Session, mfa_token: str, code: str, ip: str | None, ua: str | None) -> tuple[list[str], h.TokenPair]:
+def enrollment_confirm(
+    db: Session, mfa_token: str, code: str, ip: str | None, ua: str | None
+) -> tuple[list[str], h.TokenPair]:
     """Mandatory enrolment during sign-in: confirm the authenticator, then sign in with 2FA verified."""
     user = user_from_mfa_token(db, mfa_token, "mfa_enroll")
     codes = totp_confirm(db, user, code, ip)
@@ -391,7 +425,9 @@ def enrollment_confirm(db: Session, mfa_token: str, code: str, ip: str | None, u
 def mfa_status(db: Session, p: Principal) -> dict[str, Any]:
     kinds = {f.kind for f in confirmed_factors(db, p.id)}
     remaining = db.scalar(
-        select(func.count()).select_from(RecoveryCode).where(RecoveryCode.user_id == p.id, RecoveryCode.used_at.is_(None))
+        select(func.count())
+        .select_from(RecoveryCode)
+        .where(RecoveryCode.user_id == p.id, RecoveryCode.used_at.is_(None))
     )
     return {
         "totp_enabled": "totp" in kinds,
@@ -411,9 +447,17 @@ def refresh_session(db: Session, raw: str, ip: str | None) -> h.TokenPair:
     if token.used_at is not None:
         h.revoke_session(session, "refresh_reuse")
         user = db.get(User, session.user_id)
-        h.record(db, "auth.refresh_reuse_detected", category="security", actor_id=session.user_id,
-                 institution_id=user.institution_id if user else None, target_type="session", target_id=session.id,
-                 ip=ip, summary="Refresh token reuse detected; session revoked")
+        h.record(
+            db,
+            "auth.refresh_reuse_detected",
+            category="security",
+            actor_id=session.user_id,
+            institution_id=user.institution_id if user else None,
+            target_type="session",
+            target_id=session.id,
+            ip=ip,
+            summary="Refresh token reuse detected; session revoked",
+        )
         h.commit_then_raise(db, NotAuthenticated())
     user = db.get(User, session.user_id)
     if session.revoked_at is not None or token.expires_at <= now or session.expires_at <= now:
@@ -445,8 +489,16 @@ def list_sessions(db: Session, p: Principal) -> list[dict[str, Any]]:
         .order_by(AuthSession.last_seen_at.desc())
     )
     return [
-        {"id": s.id, "created_at": s.created_at, "last_seen_at": s.last_seen_at, "ip": s.ip, "user_agent": s.user_agent,
-         "auth_method": s.auth_method, "mfa_verified": s.mfa_verified, "current": s.id == p.session_id}
+        {
+            "id": s.id,
+            "created_at": s.created_at,
+            "last_seen_at": s.last_seen_at,
+            "ip": s.ip,
+            "user_agent": s.user_agent,
+            "auth_method": s.auth_method,
+            "mfa_verified": s.mfa_verified,
+            "current": s.id == p.session_id,
+        }
         for s in rows
     ]
 
@@ -456,7 +508,9 @@ def revoke_own_session(db: Session, p: Principal, session_id: uuid.UUID) -> None
     if session is None or session.user_id != p.id:
         raise NotFound()
     h.revoke_session(session, "user_revoked")
-    h.audit(db, p, "auth.session_revoked", "security", "Session signed out", target_type="session", target_id=session_id)
+    h.audit(
+        db, p, "auth.session_revoked", "security", "Session signed out", target_type="session", target_id=session_id
+    )
 
 
 def change_password(db: Session, p: Principal, current: str, new: str) -> None:
@@ -480,22 +534,35 @@ def request_password_reset(db: Session, email: str, ip: str | None) -> None:
         return
     s = get_settings()
     raw = new_token(32)
-    token = PasswordResetToken(user_id=user.id, token_hash=token_digest(raw),
-                               expires_at=now + timedelta(minutes=s.password_reset_minutes))
+    token = PasswordResetToken(
+        user_id=user.id, token_hash=token_digest(raw), expires_at=now + timedelta(minutes=s.password_reset_minutes)
+    )
     db.add(token)
     db.flush()
     link = f"{s.public_app_url}/reset-password#token={raw}"
-    h.send_transactional_email(db, user, "password_reset", {"link": link, "minutes": s.password_reset_minutes},
-                               key=f"reset:{token.id}")
-    h.record(db, "auth.password_reset_requested", category="security", actor_id=user.id,
-             institution_id=user.institution_id, ip=ip, summary="Password reset requested")
+    h.send_transactional_email(
+        db, user, "password_reset", {"link": link, "minutes": s.password_reset_minutes}, key=f"reset:{token.id}"
+    )
+    h.record(
+        db,
+        "auth.password_reset_requested",
+        category="security",
+        actor_id=user.id,
+        institution_id=user.institution_id,
+        ip=ip,
+        summary="Password reset requested",
+    )
 
 
 def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | None) -> None:
     now = utcnow()
-    token = db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == token_digest(raw)).with_for_update())
+    token = db.scalar(
+        select(PasswordResetToken).where(PasswordResetToken.token_hash == token_digest(raw)).with_for_update()
+    )
     if token is None or token.used_at is not None or token.expires_at <= now:
-        raise AppError("This reset link is invalid or has expired. Request a new one.", code="RESET_LINK_INVALID", status_code=400)
+        raise AppError(
+            "This reset link is invalid or has expired. Request a new one.", code="RESET_LINK_INVALID", status_code=400
+        )
     user = db.get(User, token.user_id)
     assert user is not None
     problems = password_problems(new_password, user.email)
@@ -509,8 +576,15 @@ def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | N
     user.password_hash, user.password_changed_at = hash_password(new_password), now
     user.email_verified_at = user.email_verified_at or now  # the inbox link proves control of the address
     h.revoke_all_sessions(db, user.id, "password_reset")
-    h.record(db, "auth.password_reset_completed", category="security", actor_id=user.id,
-             institution_id=user.institution_id, ip=ip, summary="Password reset; all sessions signed out")
+    h.record(
+        db,
+        "auth.password_reset_completed",
+        category="security",
+        actor_id=user.id,
+        institution_id=user.institution_id,
+        ip=ip,
+        summary="Password reset; all sessions signed out",
+    )
 
 
 def resend_email_verification(db: Session, email: str) -> None:
@@ -525,7 +599,13 @@ def confirm_email_link(db: Session, raw: str, new_password: str | None, ip: str 
         select(EmailVerificationToken).where(EmailVerificationToken.token_hash == token_digest(raw)).with_for_update()
     )
     user = db.get(User, token.user_id) if token else None
-    if token is None or user is None or token.used_at is not None or token.expires_at <= now or user.email != token.email:
+    if (
+        token is None
+        or user is None
+        or token.used_at is not None
+        or token.expires_at <= now
+        or user.email != token.email
+    ):
         message = "This confirmation link is invalid or has expired. Request a new one."
         raise AppError(message, code="VERIFY_LINK_INVALID", status_code=400)
     return _complete_email_verification(db, token, user, new_password, ip)
@@ -543,8 +623,10 @@ def confirm_email_code(db: Session, email: str, code: str, new_password: str | N
         token = db.scalar(
             select(EmailVerificationToken)
             .where(
-                EmailVerificationToken.user_id == user.id, EmailVerificationToken.email == email,
-                EmailVerificationToken.used_at.is_(None), EmailVerificationToken.expires_at > now,
+                EmailVerificationToken.user_id == user.id,
+                EmailVerificationToken.email == email,
+                EmailVerificationToken.used_at.is_(None),
+                EmailVerificationToken.expires_at > now,
                 EmailVerificationToken.code_hash.is_not(None),
             )
             .order_by(EmailVerificationToken.created_at.desc())
@@ -579,8 +661,15 @@ def _complete_email_verification(
         user.password_hash, user.password_changed_at = hash_password(new_password), now
     token.used_at, user.email_verified_at = now, now
     h.activate_invited_guardian_links(db, user)
-    h.record(db, "auth.email_verified", category="security", actor_id=user.id, institution_id=user.institution_id,
-             ip=ip, summary="Email address confirmed")
+    h.record(
+        db,
+        "auth.email_verified",
+        category="security",
+        actor_id=user.id,
+        institution_id=user.institution_id,
+        ip=ip,
+        summary="Email address confirmed",
+    )
     return user
 
 
@@ -604,8 +693,15 @@ def demo_sign_in(db: Session, role: str, ip: str | None, ua: str | None) -> h.To
     if user is None:
         raise NotFound("The demo data isn't loaded. Run: python -m app.seed demo")
     pair = h.create_session(db, user, method="demo", mfa_verified=True, ip=ip, ua=ua)
-    h.record(db, "security.demo_sign_in", category="security", actor_id=user.id, institution_id=user.institution_id,
-             ip=ip, summary=f"Demo sign-in as {role}")
+    h.record(
+        db,
+        "security.demo_sign_in",
+        category="security",
+        actor_id=user.id,
+        institution_id=user.institution_id,
+        ip=ip,
+        summary=f"Demo sign-in as {role}",
+    )
     return pair
 
 
@@ -671,7 +767,9 @@ def sso_sign_in(
 
 def list_users(db: Session, p: Principal) -> list[dict[str, Any]]:
     p.require("user.manage")
-    users = list(db.scalars(select(User).where(User.institution_id == p.institution_id).order_by(User.full_name).limit(2000)))
+    users = list(
+        db.scalars(select(User).where(User.institution_id == p.institution_id).order_by(User.full_name).limit(2000))
+    )
     return h.users_public(db, users)
 
 
@@ -685,8 +783,16 @@ def set_user_status(db: Session, p: Principal, user_id: uuid.UUID, status: str, 
     user.status = status
     if status == "disabled":
         h.revoke_all_sessions(db, user.id, "account_disabled")
-    h.audit(db, p, f"access.user_{status}", "access", f"Account {status}", target_type="user", target_id=user.id,
-            meta={"reason": reason})
+    h.audit(
+        db,
+        p,
+        f"access.user_{status}",
+        "access",
+        f"Account {status}",
+        target_type="user",
+        target_id=user.id,
+        meta={"reason": reason},
+    )
     return h.users_public(db, [user])[0]
 
 
@@ -705,8 +811,12 @@ def role_permissions(db: Session, p: Principal, role_key: str) -> dict[str, Any]
     _system_role_key(p, role_key)
     caps, overrides = _role_caps(db, p.institution_id, role_key)
     return {
-        "role": role_key, "roleName": ROLE_LABELS[role_key], "permissions": ui_flags_for_caps(caps),
-        "keys": list(UI_PERMISSIONS), "capabilities": sorted(caps), "overrides": overrides,
+        "role": role_key,
+        "roleName": ROLE_LABELS[role_key],
+        "permissions": ui_flags_for_caps(caps),
+        "keys": list(UI_PERMISSIONS),
+        "capabilities": sorted(caps),
+        "overrides": overrides,
     }
 
 
@@ -714,8 +824,11 @@ def role_permission_rows(db: Session, p: Principal) -> list[dict[str, Any]]:
     p.require("role.manage")
     overrides = role_overrides(db, p.institution_id)
     return [
-        {"role": key, "roleName": ROLE_LABELS[key],
-         "permissions": ui_flags_for_caps(apply_overrides(set(caps), overrides.get(key)))}
+        {
+            "role": key,
+            "roleName": ROLE_LABELS[key],
+            "permissions": ui_flags_for_caps(apply_overrides(set(caps), overrides.get(key))),
+        }
         for key, (_, _, caps) in SYSTEM_ROLES.items()
     ]
 
@@ -751,9 +864,16 @@ def update_role_permissions(db: Session, p: Principal, role_key: str, flags: dic
             db.add(row)
         row.overrides = dict.fromkeys(caps - base, True) | dict.fromkeys(base - caps, False)
         row.updated_by = p.id
-        h.audit(db, p, "access.role_permissions_changed", "access", f"Changed {ROLE_LABELS[role_key]} permissions",
-                target_type="role", target_id=role_key,
-                meta={"added": sorted(added), "removed": sorted(removed), "previous_overrides": previous})
+        h.audit(
+            db,
+            p,
+            "access.role_permissions_changed",
+            "access",
+            f"Changed {ROLE_LABELS[role_key]} permissions",
+            target_type="role",
+            target_id=role_key,
+            meta={"added": sorted(added), "removed": sorted(removed), "previous_overrides": previous},
+        )
         db.flush()
     return role_permissions(db, p, role_key)
 
@@ -763,8 +883,16 @@ def reset_role_permissions(db: Session, p: Principal, role_key: str) -> dict[str
     row = db.get(PermissionOverride, (p.institution_id, role_key))
     if row is not None:
         ensure_no_escalation(p, {c for c, on in row.overrides.items() if not on}, role_key)
-        h.audit(db, p, "access.role_permissions_reset", "access", f"Reset {ROLE_LABELS[role_key]} permissions",
-                target_type="role", target_id=role_key, meta={"previous_overrides": dict(row.overrides)})
+        h.audit(
+            db,
+            p,
+            "access.role_permissions_reset",
+            "access",
+            f"Reset {ROLE_LABELS[role_key]} permissions",
+            target_type="role",
+            target_id=role_key,
+            meta={"previous_overrides": dict(row.overrides)},
+        )
         db.delete(row)
         db.flush()
     return role_permissions(db, p, role_key)
@@ -793,17 +921,27 @@ def super_admin_overview(db: Session, p: Principal) -> dict[str, Any]:
         )
     )
     admins = [
-        {"userId": str(u.id), "name": u.full_name, "email": u.email, "role": r.key, "status": u.status,
-         "mfa": u.id in with_mfa, "lastLoginAt": iso(u.last_login_at), "grantedAt": iso(grant.created_at),
-         "isYou": u.id == p.id}
+        {
+            "userId": str(u.id),
+            "name": u.full_name,
+            "email": u.email,
+            "role": r.key,
+            "status": u.status,
+            "mfa": u.id in with_mfa,
+            "lastLoginAt": iso(u.last_login_at),
+            "grantedAt": iso(grant.created_at),
+            "isYou": u.id == p.id,
+        }
         for grant, u, r in grants
     ]
     routine = ("auth.login", "auth.refresh", "auth.logout", "security.demo_sign_in")
     events = [
-        e for e in db.scalars(
+        e
+        for e in db.scalars(
             select(AuditEvent)
             .where(
-                AuditEvent.institution_id == p.institution_id, AuditEvent.at >= utcnow() - timedelta(days=7),
+                AuditEvent.institution_id == p.institution_id,
+                AuditEvent.at >= utcnow() - timedelta(days=7),
                 AuditEvent.category.in_(("access", "config", "security")),
             )
             .order_by(AuditEvent.at.desc())
@@ -811,7 +949,9 @@ def super_admin_overview(db: Session, p: Principal) -> dict[str, Any]:
         )
         if not e.action.startswith(routine)
     ]
-    names = dict(db.execute(select(User.id, User.full_name).where(User.id.in_({e.actor_id for e in events}))).tuples().all())
+    names = dict(
+        db.execute(select(User.id, User.full_name).where(User.id.in_({e.actor_id for e in events}))).tuples().all()
+    )
     return {
         "kpis": {
             "superadmins": sum(1 for a in admins if a["role"] == "superadmin"),
@@ -821,8 +961,14 @@ def super_admin_overview(db: Session, p: Principal) -> dict[str, Any]:
         },
         "administrators": admins,
         "recentChanges": [
-            {"id": str(e.id), "at": iso(e.at), "action": e.action, "category": e.category, "summary": e.summary,
-             "actor": names.get(e.actor_id, "System") if e.actor_id else "System"}
+            {
+                "id": str(e.id),
+                "at": iso(e.at),
+                "action": e.action,
+                "category": e.category,
+                "summary": e.summary,
+                "actor": names.get(e.actor_id, "System") if e.actor_id else "System",
+            }
             for e in events[:25]
         ],
     }
@@ -898,10 +1044,13 @@ def signup_options(db: Session) -> dict[str, Any]:
     institutions = db.scalars(select(Institution).order_by(Institution.name).limit(100))
     return {
         "institutions": [
-            {"id": i.id, "name": i.name,
-             "students_open": bool(get_setting(db, i.id, "signup.students_open")),
-             "guardians_open": bool(get_setting(db, i.id, "signup.guardians_open")),
-             "email_domains": list(get_setting(db, i.id, "signup.allowed_email_domains"))}
+            {
+                "id": i.id,
+                "name": i.name,
+                "students_open": bool(get_setting(db, i.id, "signup.students_open")),
+                "guardians_open": bool(get_setting(db, i.id, "signup.guardians_open")),
+                "email_domains": list(get_setting(db, i.id, "signup.allowed_email_domains")),
+            }
             for i in institutions
         ],
         "staff_roles": list(STAFF_SIGNUP_ROLES),
@@ -966,8 +1115,9 @@ def signup(
         if sso is not None:  # the provider proved ownership, so saying so reveals nothing
             raise ValidationFailed("An account with this email already exists. Sign in instead.", code="ACCOUNT_EXISTS")
         ctx = {"app": get_settings().app_name, "link": get_settings().public_app_url + "/login"}
-        h.send_transactional_email(db, existing, "signup_existing_account", ctx,
-                                   key=f"signup-existing:{existing.id}:{now:%Y%m%d%H}")
+        h.send_transactional_email(
+            db, existing, "signup_existing_account", ctx, key=f"signup-existing:{existing.id}:{now:%Y%m%d%H}"
+        )
         return None
 
     user = User(institution_id=institution, email=email, full_name=full_name, timezone=timezone or "UTC")
@@ -983,10 +1133,22 @@ def signup(
     _grant_self_service_role(db, user, account_type, key_row, now)
     if invite is not None:
         h.link_from_invite(db, user, invite, now)
-    h.record(db, "access.self_signup", category="access", actor_id=user.id, institution_id=institution,
-             target_type="user", target_id=user.id, ip=ip, summary=f"Self sign-up ({account_type})",
-             meta={"account_type": account_type, "registration_key_id": str(key_row.id) if key_row else None,
-                   "sso_provider": sso[0] if sso else None})
+    h.record(
+        db,
+        "access.self_signup",
+        category="access",
+        actor_id=user.id,
+        institution_id=institution,
+        target_type="user",
+        target_id=user.id,
+        ip=ip,
+        summary=f"Self sign-up ({account_type})",
+        meta={
+            "account_type": account_type,
+            "registration_key_id": str(key_row.id) if key_row else None,
+            "sso_provider": sso[0] if sso else None,
+        },
+    )
     if sso is None:
         h.issue_email_verification(db, user)
     return user
@@ -1024,14 +1186,18 @@ def _check_student_signup(db: Session, key_institution: uuid.UUID, chosen: uuid.
     if chosen is None:
         raise ValidationFailed("Choose your institution.", code="INSTITUTION_REQUIRED")
     if chosen != key_institution or not get_setting(db, key_institution, "signup.students_open"):
-        raise PermissionDenied("This student signup key is not valid for the selected institution.", code="SIGNUP_CLOSED")
+        raise PermissionDenied(
+            "This student signup key is not valid for the selected institution.", code="SIGNUP_CLOSED"
+        )
     domains = [d.lower().lstrip("@") for d in get_setting(db, key_institution, "signup.allowed_email_domains")]
     if domains and email.rsplit("@", 1)[-1] not in domains:
         message = "Use your institution email address (" + ", ".join("@" + d for d in domains) + ")."
         raise ValidationFailed(message, code="EMAIL_DOMAIN_NOT_ALLOWED")
 
 
-def _grant_self_service_role(db: Session, user: User, account_type: str, key_row: RegistrationKey | None, now: Any) -> None:
+def _grant_self_service_role(
+    db: Session, user: User, account_type: str, key_row: RegistrationKey | None, now: Any
+) -> None:
     if key_row is not None:
         role_key, scope_type, scope_id = key_row.role_key, key_row.scope_type, key_row.scope_id
         key_row.uses += 1
@@ -1048,9 +1214,18 @@ def _grant_self_service_role(db: Session, user: User, account_type: str, key_row
 
 
 def sso_signup(
-    db: Session, *, signup_token: str, account_type: str, full_name: str, timezone: str,
-    institution_id: uuid.UUID | None, registration_key: str | None, role_key: str | None,
-    guardian_code: str | None, ip: str | None, ua: str | None,
+    db: Session,
+    *,
+    signup_token: str,
+    account_type: str,
+    full_name: str,
+    timezone: str,
+    institution_id: uuid.UUID | None,
+    registration_key: str | None,
+    role_key: str | None,
+    guardian_code: str | None,
+    ip: str | None,
+    ua: str | None,
 ) -> h.LoginOutcome:
     """Finish signing up with a provider identity; the email comes from the provider, not the form."""
     claims = decode_jwt(signup_token, "sso_signup")
@@ -1059,9 +1234,18 @@ def sso_signup(
         raise AppError(message, code="SSO_SIGNUP_EXPIRED", status_code=400)
     provider = str(claims["prv"])
     user = signup(
-        db, account_type=account_type, full_name=full_name, email=str(claims["email"]), password=None,
-        timezone=timezone, institution_id=institution_id, registration_key=registration_key, role_key=role_key,
-        guardian_code=guardian_code, ip=ip, sso=(provider, str(claims["sid"])),
+        db,
+        account_type=account_type,
+        full_name=full_name,
+        email=str(claims["email"]),
+        password=None,
+        timezone=timezone,
+        institution_id=institution_id,
+        registration_key=registration_key,
+        role_key=role_key,
+        guardian_code=guardian_code,
+        ip=ip,
+        sso=(provider, str(claims["sid"])),
     )
     assert user is not None  # the SSO path creates the user or raises
     return _second_factor_or_session(db, user, f"sso:{provider}", ip, ua)
@@ -1071,22 +1255,38 @@ def _key_out(k: RegistrationKey, names: dict[uuid.UUID, str], raw: str | None = 
     now = utcnow()
     status = "revoked" if k.revoked_at or k.expires_at <= now else "used" if k.uses >= k.max_uses else "unused"
     return {
-        "id": str(k.id), "key": raw or f"••••{k.key_hint}", "role": k.role_key, "note": k.label,
-        "createdAt": iso(k.created_at), "expiresAt": iso(k.expires_at), "status": status, "uses": k.uses,
-        "maxUses": k.max_uses, "createdBy": names.get(k.created_by) if k.created_by else None, "shownOnce": raw is not None,
+        "id": str(k.id),
+        "key": raw or f"••••{k.key_hint}",
+        "role": k.role_key,
+        "note": k.label,
+        "createdAt": iso(k.created_at),
+        "expiresAt": iso(k.expires_at),
+        "status": status,
+        "uses": k.uses,
+        "maxUses": k.max_uses,
+        "createdBy": names.get(k.created_by) if k.created_by else None,
+        "shownOnce": raw is not None,
     }
 
 
 def registration_keys(db: Session, p: Principal) -> list[dict[str, Any]]:
     p.require("user.manage")
-    keys = list(db.scalars(
-        select(RegistrationKey).where(RegistrationKey.institution_id == p.institution_id).order_by(RegistrationKey.created_at.desc())
-    ))
-    names = dict(db.execute(select(User.id, User.full_name).where(User.id.in_({k.created_by for k in keys}))).tuples().all())
+    keys = list(
+        db.scalars(
+            select(RegistrationKey)
+            .where(RegistrationKey.institution_id == p.institution_id)
+            .order_by(RegistrationKey.created_at.desc())
+        )
+    )
+    names = dict(
+        db.execute(select(User.id, User.full_name).where(User.id.in_({k.created_by for k in keys}))).tuples().all()
+    )
     return [_key_out(k, names) for k in keys]
 
 
-def create_registration_key(db: Session, p: Principal, role_key: str, note: str, max_uses: int, days: int) -> dict[str, Any]:
+def create_registration_key(
+    db: Session, p: Principal, role_key: str, note: str, max_uses: int, days: int
+) -> dict[str, Any]:
     """An institution-wide signup key for one role. The raw key is shown once and never stored."""
     p.require("user.manage")
     if role_key not in SIGNUP_KEY_ROLES:
@@ -1095,15 +1295,29 @@ def create_registration_key(db: Session, p: Principal, role_key: str, note: str,
     ensure_no_escalation(p, {c.capability for c in role.capabilities}, role.key)
     raw = ROLE_KEY_PREFIX.get(role_key, "KEY") + "-" + human_code(6)
     key = RegistrationKey(
-        institution_id=p.institution_id, role_key=role.key, scope_type="institution", scope_id=None,
+        institution_id=p.institution_id,
+        role_key=role.key,
+        scope_type="institution",
+        scope_id=None,
         label=note.strip()[:120] or f"{ROLE_LABELS.get(role_key, role_key)} sign-up",
-        key_hash=token_digest("regkey:" + normalize_code_text(raw)), key_hint=raw[-4:], max_uses=max_uses,
-        expires_at=utcnow() + timedelta(days=days), created_by=p.id,
+        key_hash=token_digest("regkey:" + normalize_code_text(raw)),
+        key_hint=raw[-4:],
+        max_uses=max_uses,
+        expires_at=utcnow() + timedelta(days=days),
+        created_by=p.id,
     )
     db.add(key)
     db.flush()
-    h.audit(db, p, "access.registration_key_issued", "access", f"Registration key issued for {role.key}",
-            target_type="registration_key", target_id=key.id, meta={"role": role.key, "max_uses": max_uses, "days": days})
+    h.audit(
+        db,
+        p,
+        "access.registration_key_issued",
+        "access",
+        f"Registration key issued for {role.key}",
+        target_type="registration_key",
+        target_id=key.id,
+        meta={"role": role.key, "max_uses": max_uses, "days": days},
+    )
     return _key_out(key, {p.id: p.user.full_name}, raw)
 
 
@@ -1119,8 +1333,15 @@ def revoke_registration_key(db: Session, p: Principal, key_id: uuid.UUID) -> dic
     key = _own_key(db, p, key_id)
     if key.revoked_at is None:
         key.revoked_at = utcnow()
-        h.audit(db, p, "access.registration_key_revoked", "access", "Registration key revoked",
-                target_type="registration_key", target_id=key.id)
+        h.audit(
+            db,
+            p,
+            "access.registration_key_revoked",
+            "access",
+            "Registration key revoked",
+            target_type="registration_key",
+            target_id=key.id,
+        )
     names = dict(db.execute(select(User.id, User.full_name).where(User.id == key.created_by)).tuples().all())
     return _key_out(key, names)
 
@@ -1129,33 +1350,55 @@ def delete_registration_key(db: Session, p: Principal, key_id: uuid.UUID) -> dic
     key = _own_key(db, p, key_id)
     if _key_out(key, {})["status"] == "unused":
         raise Conflict("Revoke the key before deleting it.", code="KEY_ACTIVE")
-    h.audit(db, p, "access.registration_key_deleted", "access", f"Deleted key ••••{key.key_hint}",
-            target_type="registration_key", target_id=key.id)
+    h.audit(
+        db,
+        p,
+        "access.registration_key_deleted",
+        "access",
+        f"Deleted key ••••{key.key_hint}",
+        target_type="registration_key",
+        target_id=key.id,
+    )
     db.delete(key)
     return {"deleted": True}
 
 
 def _invite_out(invite: GuardianInvite, student: User, raw: str | None = None) -> dict[str, Any]:
     status = (
-        "revoked" if invite.revoked_at else "accepted" if invite.used_at
-        else "expired" if invite.expires_at <= utcnow() else "sent"
+        "revoked"
+        if invite.revoked_at
+        else "accepted"
+        if invite.used_at
+        else "expired"
+        if invite.expires_at <= utcnow()
+        else "sent"
     )
     return {
-        "id": str(invite.id), "guardianEmail": invite.guardian_email, "studentName": student.full_name,
-        "relation": invite.relation, "code": raw or f"••••{invite.code_hint}", "status": status,
-        "invitedAt": iso(invite.created_at), "expiresAt": iso(invite.expires_at),
-        "permittedFields": list(invite.permitted_fields), "shownOnce": raw is not None,
+        "id": str(invite.id),
+        "guardianEmail": invite.guardian_email,
+        "studentName": student.full_name,
+        "relation": invite.relation,
+        "code": raw or f"••••{invite.code_hint}",
+        "status": status,
+        "invitedAt": iso(invite.created_at),
+        "expiresAt": iso(invite.expires_at),
+        "permittedFields": list(invite.permitted_fields),
+        "shownOnce": raw is not None,
     }
 
 
 def family_invites(db: Session, p: Principal) -> list[dict[str, Any]]:
     if "student" not in p.role_keys:
         return []
-    rows = db.scalars(select(GuardianInvite).where(GuardianInvite.student_id == p.id).order_by(GuardianInvite.created_at.desc()))
+    rows = db.scalars(
+        select(GuardianInvite).where(GuardianInvite.student_id == p.id).order_by(GuardianInvite.created_at.desc())
+    )
     return [_invite_out(i, p.user) for i in rows]
 
 
-def create_family_invite(db: Session, p: Principal, guardian_email: str, relation: str, fields: list[str] | None) -> dict[str, Any]:
+def create_family_invite(
+    db: Session, p: Principal, guardian_email: str, relation: str, fields: list[str] | None
+) -> dict[str, Any]:
     """A student creates a single-use code for a parent or guardian (shown once)."""
     if "student" not in p.role_keys:
         raise PermissionDenied("Only students can invite a parent or guardian.")
@@ -1165,25 +1408,45 @@ def create_family_invite(db: Session, p: Principal, guardian_email: str, relatio
         message = "Choose what they may see from: " + ", ".join(sorted(ceiling)) + "."
         raise ValidationFailed(message, code="FIELD_NOT_PERMITTED")
     now = utcnow()
-    open_count = db.scalar(
-        select(func.count()).select_from(GuardianInvite).where(
-            GuardianInvite.student_id == p.id, GuardianInvite.used_at.is_(None),
-            GuardianInvite.revoked_at.is_(None), GuardianInvite.expires_at > now,
+    open_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(GuardianInvite)
+            .where(
+                GuardianInvite.student_id == p.id,
+                GuardianInvite.used_at.is_(None),
+                GuardianInvite.revoked_at.is_(None),
+                GuardianInvite.expires_at > now,
+            )
         )
-    ) or 0
+        or 0
+    )
     if open_count >= MAX_OPEN_GUARDIAN_INVITES:
         message = f"You already have {MAX_OPEN_GUARDIAN_INVITES} unused codes. Revoke one first."
         raise Conflict(message, code="TOO_MANY_INVITES")
     raw = human_code(3)
     invite = GuardianInvite(
-        student_id=p.id, code_hash=token_digest("guardian:" + normalize_code_text(raw)), code_hint=raw[-4:],
-        guardian_email=normalize_email(guardian_email) if guardian_email.strip() else "", relation=relation.strip()[:40],
-        permitted_fields=sorted(set(fields)), notify=True, expires_at=now + timedelta(days=GUARDIAN_INVITE_DAYS),
+        student_id=p.id,
+        code_hash=token_digest("guardian:" + normalize_code_text(raw)),
+        code_hint=raw[-4:],
+        guardian_email=normalize_email(guardian_email) if guardian_email.strip() else "",
+        relation=relation.strip()[:40],
+        permitted_fields=sorted(set(fields)),
+        notify=True,
+        expires_at=now + timedelta(days=GUARDIAN_INVITE_DAYS),
     )
     db.add(invite)
     db.flush()
-    h.audit(db, p, "access.guardian_invite_created", "access", "Student created a guardian invite code",
-            target_type="guardian_invite", target_id=invite.id, meta={"fields": invite.permitted_fields})
+    h.audit(
+        db,
+        p,
+        "access.guardian_invite_created",
+        "access",
+        "Student created a guardian invite code",
+        target_type="guardian_invite",
+        target_id=invite.id,
+        meta={"fields": invite.permitted_fields},
+    )
     return _invite_out(invite, p.user, raw)
 
 
@@ -1202,7 +1465,9 @@ def revoke_family_invite(db: Session, p: Principal, invite_id: uuid.UUID) -> dic
 
 
 def departments(db: Session, p: Principal) -> list[Department]:
-    return list(db.scalars(select(Department).where(Department.institution_id == p.institution_id).order_by(Department.code)))
+    return list(
+        db.scalars(select(Department).where(Department.institution_id == p.institution_id).order_by(Department.code))
+    )
 
 
 def cohorts(db: Session, p: Principal) -> list[Cohort]:
@@ -1210,7 +1475,9 @@ def cohorts(db: Session, p: Principal) -> list[Cohort]:
 
 
 def terms(db: Session, p: Principal) -> list[Term]:
-    return list(db.scalars(select(Term).where(Term.institution_id == p.institution_id).order_by(Term.start_date.desc())))
+    return list(
+        db.scalars(select(Term).where(Term.institution_id == p.institution_id).order_by(Term.start_date.desc()))
+    )
 
 
 def _own_term(db: Session, p: Principal, term_id: uuid.UUID) -> Term:
@@ -1227,7 +1494,9 @@ def create_term(db: Session, p: Principal, fields: dict[str, Any]) -> Term:
     term = Term(institution_id=p.institution_id, **fields)
     db.add(term)
     db.flush()
-    h.audit(db, p, "academic.term_created", "academic", f"Term {term.code} created", target_type="term", target_id=term.id)
+    h.audit(
+        db, p, "academic.term_created", "academic", f"Term {term.code} created", target_type="term", target_id=term.id
+    )
     return term
 
 
@@ -1241,8 +1510,16 @@ def update_term(db: Session, p: Principal, term_id: uuid.UUID, changes: dict[str
     before = {k: str(getattr(term, k)) for k in changes}
     for key, value in changes.items():
         setattr(term, key, value)
-    h.audit(db, p, "academic.term_updated", "academic", f"Term {term.code} updated", target_type="term",
-            target_id=term.id, meta={"before": before, "after": {k: str(v) for k, v in changes.items()}})
+    h.audit(
+        db,
+        p,
+        "academic.term_updated",
+        "academic",
+        f"Term {term.code} updated",
+        target_type="term",
+        target_id=term.id,
+        meta={"before": before, "after": {k: str(v) for k, v in changes.items()}},
+    )
     return term
 
 
@@ -1254,8 +1531,15 @@ def archive_term(db: Session, p: Principal, term_id: uuid.UUID) -> Term:
         raise Conflict("This term is already archived.")
     term.status = "archived"
     count = db.execute(update(Course).where(Course.term_id == term.id).values(status="archived")).rowcount  # type: ignore[attr-defined]
-    h.audit(db, p, "academic.term_archived", "academic", f"Term {term.code} archived ({count} courses)",
-            target_type="term", target_id=term.id)
+    h.audit(
+        db,
+        p,
+        "academic.term_archived",
+        "academic",
+        f"Term {term.code} archived ({count} courses)",
+        target_type="term",
+        target_id=term.id,
+    )
     return term
 
 
@@ -1266,8 +1550,15 @@ def create_holiday(db: Session, p: Principal, day: date, name: str) -> Holiday:
     holiday = Holiday(institution_id=p.institution_id, day=day, name=name)
     db.add(holiday)
     db.flush()
-    h.audit(db, p, "config.holiday_added", "config", f"Holiday {day.isoformat()} ({name}) added",
-            target_type="holiday", target_id=holiday.id)
+    h.audit(
+        db,
+        p,
+        "config.holiday_added",
+        "config",
+        f"Holiday {day.isoformat()} ({name}) added",
+        target_type="holiday",
+        target_id=holiday.id,
+    )
     return holiday
 
 
@@ -1276,8 +1567,15 @@ def delete_holiday(db: Session, p: Principal, holiday_id: uuid.UUID) -> None:
     holiday = db.get(Holiday, holiday_id)
     if holiday is None or holiday.institution_id != p.institution_id:
         raise NotFound()
-    h.audit(db, p, "config.holiday_removed", "config", f"Holiday {holiday.day.isoformat()} ({holiday.name}) removed",
-            target_type="holiday", target_id=holiday.id)
+    h.audit(
+        db,
+        p,
+        "config.holiday_removed",
+        "config",
+        f"Holiday {holiday.day.isoformat()} ({holiday.name}) removed",
+        target_type="holiday",
+        target_id=holiday.id,
+    )
     db.delete(holiday)
 
 
@@ -1297,8 +1595,15 @@ def terms_overview(db: Session, p: Principal) -> dict[str, Any]:
     return {
         "currentTerm": current.name if current else "",
         "terms": [
-            {"id": str(t.id), "code": t.code, "name": t.name, "start": t.start_date.isoformat(),
-             "end": t.end_date.isoformat(), "weeks": round((t.end_date - t.start_date).days / 7), "status": status(t)}
+            {
+                "id": str(t.id),
+                "code": t.code,
+                "name": t.name,
+                "start": t.start_date.isoformat(),
+                "end": t.end_date.isoformat(),
+                "weeks": round((t.end_date - t.start_date).days / 7),
+                "status": status(t),
+            }
             for t in terms(db, p)
         ],
         "holidays": [
@@ -1315,9 +1620,12 @@ def semester(db: Session, p: Principal) -> dict[str, Any]:
     total = max(1, round((term.end_date - term.start_date).days / 7))
     elapsed = (utcnow().date() - term.start_date).days // 7 + 1
     return {
-        "current": term.name, "academicYear": f"{term.start_date.year} / {term.start_date.year + 1}",
-        "weeksElapsed": max(0, min(total, elapsed)), "weeksTotal": total,
-        "startDate": term.start_date.isoformat(), "endDate": term.end_date.isoformat(),
+        "current": term.name,
+        "academicYear": f"{term.start_date.year} / {term.start_date.year + 1}",
+        "weeksElapsed": max(0, min(total, elapsed)),
+        "weeksTotal": total,
+        "startDate": term.start_date.isoformat(),
+        "endDate": term.end_date.isoformat(),
     }
 
 
@@ -1342,8 +1650,14 @@ def managed_courses(db: Session, p: Principal) -> list[dict[str, Any]]:
 
 def _course_record(course: Course, sections: list[dict[str, Any]]) -> dict[str, Any]:
     return {
-        "id": course.id, "code": course.code, "title": course.title, "credits": float(course.credits),
-        "department_id": course.department_id, "term_id": course.term_id, "status": course.status, "sections": sections,
+        "id": course.id,
+        "code": course.code,
+        "title": course.title,
+        "credits": float(course.credits),
+        "department_id": course.department_id,
+        "term_id": course.term_id,
+        "status": course.status,
+        "sections": sections,
     }
 
 
@@ -1361,13 +1675,26 @@ def create_course(db: Session, p: Principal, fields: dict[str, Any]) -> dict[str
     course = Course(institution_id=p.institution_id, **fields)
     db.add(course)
     db.flush()
-    h.audit(db, p, "academic.course_created", "academic", f"Course {course.code} created", target_type="course",
-            target_id=course.id)
+    h.audit(
+        db,
+        p,
+        "academic.course_created",
+        "academic",
+        f"Course {course.code} created",
+        target_type="course",
+        target_id=course.id,
+    )
     return _course_record(course, [])
 
 
-def create_section(db: Session, p: Principal, course_id: uuid.UUID, code: str, cohort_id: uuid.UUID | None,
-                   schedule: list[dict[str, Any]]) -> dict[str, Any]:
+def create_section(
+    db: Session,
+    p: Principal,
+    course_id: uuid.UUID,
+    code: str,
+    cohort_id: uuid.UUID | None,
+    schedule: list[dict[str, Any]],
+) -> dict[str, Any]:
     course = db.get(Course, course_id)
     if course is None or course.institution_id != p.institution_id:
         raise NotFound()
@@ -1378,8 +1705,15 @@ def create_section(db: Session, p: Principal, course_id: uuid.UUID, code: str, c
     section = Section(course_id=course.id, code=code, cohort_id=cohort_id, schedule=schedule)
     db.add(section)
     db.flush()
-    h.audit(db, p, "academic.section_created", "academic", f"Section {course.code}-{code} created",
-            target_type="section", target_id=section.id)
+    h.audit(
+        db,
+        p,
+        "academic.section_created",
+        "academic",
+        f"Section {course.code}-{code} created",
+        target_type="section",
+        target_id=section.id,
+    )
     return h.section_record(section, p)
 
 
@@ -1391,8 +1725,10 @@ def section_roster(db: Session, p: Principal, section_id: uuid.UUID) -> list[dic
     ):
         raise PermissionDenied()
     rows = db.execute(
-        select(Enrollment, User).join(User, User.id == Enrollment.student_id)
-        .where(Enrollment.section_id == section_id).order_by(User.full_name)
+        select(Enrollment, User)
+        .join(User, User.id == Enrollment.student_id)
+        .where(Enrollment.section_id == section_id)
+        .order_by(User.full_name)
     )
     return [{"student_id": u.id, "full_name": u.full_name, "email": u.email, "status": e.status} for e, u in rows]
 
@@ -1415,7 +1751,9 @@ def _student_by_email(db: Session, p: Principal, email: str) -> User:
 
 
 def _enroll(db: Session, p: Principal, section: Section, student: User, source: str) -> Enrollment:
-    enrollment = db.scalar(select(Enrollment).where(Enrollment.section_id == section.id, Enrollment.student_id == student.id))
+    enrollment = db.scalar(
+        select(Enrollment).where(Enrollment.section_id == section.id, Enrollment.student_id == student.id)
+    )
     if enrollment is None:
         enrollment = Enrollment(section_id=section.id, student_id=student.id, source=source)
         db.add(enrollment)
@@ -1423,8 +1761,16 @@ def _enroll(db: Session, p: Principal, section: Section, student: User, source: 
         raise Conflict("This student is already enrolled.", code="ALREADY_ENROLLED")
     enrollment.status = "active"
     db.flush()
-    h.audit(db, p, "academic.enrolled", "academic", "Student enrolled", target_type="section", target_id=section.id,
-            meta={"student_id": str(student.id), "source": source})
+    h.audit(
+        db,
+        p,
+        "academic.enrolled",
+        "academic",
+        "Student enrolled",
+        target_type="section",
+        target_id=section.id,
+        meta={"student_id": str(student.id), "source": source},
+    )
     return enrollment
 
 
@@ -1436,13 +1782,24 @@ def enroll_by_email(db: Session, p: Principal, section_id: uuid.UUID, email: str
 
 def drop_student(db: Session, p: Principal, section_id: uuid.UUID, student_id: uuid.UUID) -> None:
     section = _managed_section(db, p, section_id)
-    enrollment = db.scalar(select(Enrollment).where(
-        Enrollment.section_id == section.id, Enrollment.student_id == student_id, Enrollment.status == "active"))
+    enrollment = db.scalar(
+        select(Enrollment).where(
+            Enrollment.section_id == section.id, Enrollment.student_id == student_id, Enrollment.status == "active"
+        )
+    )
     if enrollment is None:
         raise NotFound("This student isn't enrolled in the section.")
     enrollment.status = "dropped"
-    h.audit(db, p, "academic.dropped", "academic", "Student dropped", target_type="section", target_id=section.id,
-            meta={"student_id": str(student_id)})
+    h.audit(
+        db,
+        p,
+        "academic.dropped",
+        "academic",
+        "Student dropped",
+        target_type="section",
+        target_id=section.id,
+        meta={"student_id": str(student_id)},
+    )
 
 
 def import_roster(db: Session, p: Principal, section_id: uuid.UUID, content: bytes, dry_run: bool) -> dict[str, Any]:
@@ -1466,14 +1823,23 @@ def import_roster(db: Session, p: Principal, section_id: uuid.UUID, content: byt
         try:
             email = validate_email(value, check_deliverability=False).normalized.lower()
         except EmailNotValidError:
-            errors.append({"row": line, "value": value[:100], "error": "Email is empty." if not value else "Not a valid email address."})
+            errors.append(
+                {
+                    "row": line,
+                    "value": value[:100],
+                    "error": "Email is empty." if not value else "Not a valid email address.",
+                }
+            )
             continue
         if email in seen:
             errors.append({"row": line, "value": email, "error": "Duplicate of an earlier row."})
             continue
         seen.add(email)
         emails.append((line, email))
-    users = {u.email: u for u in db.scalars(select(User).where(User.email.in_(list(seen)), User.institution_id == p.institution_id))}
+    users = {
+        u.email: u
+        for u in db.scalars(select(User).where(User.email.in_(list(seen)), User.institution_id == p.institution_id))
+    }
     students = {uid for uid, keys in role_keys_by_user(db, [u.id for u in users.values()]).items() if "student" in keys}
     current = {e.student_id: e for e in db.scalars(select(Enrollment).where(Enrollment.section_id == section.id))}
     to_enroll, already = [], 0
@@ -1494,10 +1860,23 @@ def import_roster(db: Session, p: Principal, section_id: uuid.UUID, content: byt
                 current[student_id].status, current[student_id].source = "active", "csv"
             else:
                 db.add(Enrollment(section_id=section.id, student_id=student_id, source="csv"))
-        h.audit(db, p, "academic.roster_imported", "academic", f"CSV import: {len(to_enroll)} enrolled",
-                target_type="section", target_id=section.id, meta={"rows": len(rows), "enrolled": len(to_enroll)})
-    return {"applied": applied, "total_rows": len(rows), "enrolled": len(to_enroll) if applied else 0,
-            "already_enrolled": already, "errors": errors}
+        h.audit(
+            db,
+            p,
+            "academic.roster_imported",
+            "academic",
+            f"CSV import: {len(to_enroll)} enrolled",
+            target_type="section",
+            target_id=section.id,
+            meta={"rows": len(rows), "enrolled": len(to_enroll)},
+        )
+    return {
+        "applied": applied,
+        "total_rows": len(rows),
+        "enrolled": len(to_enroll) if applied else 0,
+        "already_enrolled": already,
+        "errors": errors,
+    }
 
 
 def _staff_section(db: Session, p: Principal, section_id: uuid.UUID) -> tuple[Section, bool]:
@@ -1517,20 +1896,29 @@ def section_staff(db: Session, p: Principal, section_id: uuid.UUID) -> list[dict
     if not can_read_section(db, p, section_ctx(db, section_id), "course.read"):
         raise PermissionDenied()
     rows = db.execute(
-        select(UserRole, User, Role).join(User, User.id == UserRole.user_id).join(Role, Role.id == UserRole.role_id)
+        select(UserRole, User, Role)
+        .join(User, User.id == UserRole.user_id)
+        .join(Role, Role.id == UserRole.role_id)
         .where(UserRole.scope_type == "section", UserRole.scope_id == section_id)
     )
-    return [{"user_id": u.id, "full_name": u.full_name, "role_key": r.key, "granted_capabilities": g.granted_capabilities}
-            for g, u, r in rows]
+    return [
+        {"user_id": u.id, "full_name": u.full_name, "role_key": r.key, "granted_capabilities": g.granted_capabilities}
+        for g, u, r in rows
+    ]
 
 
-def set_section_staff(db: Session, p: Principal, section_id: uuid.UUID, email: str, role_key: str,
-                      granted: list[str] | None) -> dict[str, Any]:
+def set_section_staff(
+    db: Session, p: Principal, section_id: uuid.UUID, email: str, role_key: str, granted: list[str] | None
+) -> dict[str, Any]:
     """Assign an instructor (course managers only) or a TA (optionally narrowed capabilities)."""
     section, manages = _staff_section(db, p, section_id)
     if role_key == "instructor" and not manages:
         raise PermissionDenied("Only administrators can assign instructors.")
-    if role_key == "teaching_assistant" and granted is not None and not set(granted) <= set(SYSTEM_ROLES["teaching_assistant"][2]):
+    if (
+        role_key == "teaching_assistant"
+        and granted is not None
+        and not set(granted) <= set(SYSTEM_ROLES["teaching_assistant"][2])
+    ):
         raise ValidationFailed("Teaching assistants can only receive TA capabilities.")
     user = user_by_email(db, email)
     if user is None or user.institution_id != p.institution_id:
@@ -1538,8 +1926,14 @@ def set_section_staff(db: Session, p: Principal, section_id: uuid.UUID, email: s
     if user.id == p.id:
         raise PermissionDenied("You can't change your own access.")
     role = h.get_role(db, p.institution_id, role_key)
-    grant = db.scalar(select(UserRole).where(
-        UserRole.user_id == user.id, UserRole.role_id == role.id, UserRole.scope_type == "section", UserRole.scope_id == section.id))
+    grant = db.scalar(
+        select(UserRole).where(
+            UserRole.user_id == user.id,
+            UserRole.role_id == role.id,
+            UserRole.scope_type == "section",
+            UserRole.scope_id == section.id,
+        )
+    )
     before = grant.granted_capabilities if grant else None
     if grant is None:
         grant = UserRole(user_id=user.id, role_id=role.id, scope_type="section", scope_id=section.id, created_by=p.id)
@@ -1547,10 +1941,22 @@ def set_section_staff(db: Session, p: Principal, section_id: uuid.UUID, email: s
     grant.granted_capabilities = granted if role_key == "teaching_assistant" else None
     db.flush()
     h.sync_teaching_assignment(db, grant, role_key, p.id)
-    h.audit(db, p, "access.section_staff_set", "access", f"{role_key} assigned to section", target_type="user",
-            target_id=user.id, meta={"section_id": str(section.id), "before": before, "after": grant.granted_capabilities})
-    return {"user_id": user.id, "full_name": user.full_name, "role_key": role_key,
-            "granted_capabilities": grant.granted_capabilities}
+    h.audit(
+        db,
+        p,
+        "access.section_staff_set",
+        "access",
+        f"{role_key} assigned to section",
+        target_type="user",
+        target_id=user.id,
+        meta={"section_id": str(section.id), "before": before, "after": grant.granted_capabilities},
+    )
+    return {
+        "user_id": user.id,
+        "full_name": user.full_name,
+        "role_key": role_key,
+        "granted_capabilities": grant.granted_capabilities,
+    }
 
 
 def remove_section_staff(db: Session, p: Principal, section_id: uuid.UUID, user_id: uuid.UUID, role_key: str) -> None:
@@ -1560,14 +1966,28 @@ def remove_section_staff(db: Session, p: Principal, section_id: uuid.UUID, user_
     if user_id == p.id:
         raise PermissionDenied("You can't change your own access.")
     role = h.get_role(db, p.institution_id, role_key)
-    grant = db.scalar(select(UserRole).where(
-        UserRole.user_id == user_id, UserRole.role_id == role.id, UserRole.scope_type == "section", UserRole.scope_id == section.id))
+    grant = db.scalar(
+        select(UserRole).where(
+            UserRole.user_id == user_id,
+            UserRole.role_id == role.id,
+            UserRole.scope_type == "section",
+            UserRole.scope_id == section.id,
+        )
+    )
     if grant is None:
         raise NotFound()
     db.delete(grant)
     h.drop_teaching_assignment(db, user_id, role_key, section.id)
-    h.audit(db, p, "access.section_staff_removed", "access", f"{role_key} removed from section", target_type="user",
-            target_id=user_id, meta={"section_id": str(section.id)})
+    h.audit(
+        db,
+        p,
+        "access.section_staff_removed",
+        "access",
+        f"{role_key} removed from section",
+        target_type="user",
+        target_id=user_id,
+        meta={"section_id": str(section.id)},
+    )
 
 
 def my_courses(db: Session, p: Principal) -> list[dict[str, Any]]:
@@ -1583,12 +2003,19 @@ def course_catalog(db: Session, p: Principal) -> list[dict[str, Any]]:
     """Every open section of the current terms, for students choosing courses."""
     if not h.is_student(db, p.id):
         raise PermissionDenied("Only students can browse the enrollment catalog.")
-    sections = list(db.scalars(
-        select(Section).join(Course, Course.id == Section.course_id).join(Term, Term.id == Course.term_id)
-        .where(Course.institution_id == p.institution_id, Course.status == "active", Term.status == "active")
-        .options(selectinload(Section.course).selectinload(Course.term), selectinload(Section.course).selectinload(Course.department))
-        .order_by(Course.code, Section.code)
-    ))
+    sections = list(
+        db.scalars(
+            select(Section)
+            .join(Course, Course.id == Section.course_id)
+            .join(Term, Term.id == Course.term_id)
+            .where(Course.institution_id == p.institution_id, Course.status == "active", Term.status == "active")
+            .options(
+                selectinload(Section.course).selectinload(Course.term),
+                selectinload(Section.course).selectinload(Course.department),
+            )
+            .order_by(Course.code, Section.code)
+        )
+    )
     mine = set(db.scalars(enrolled_section_ids_stmt(p.id)))
     return [{**card, "enrolled": uuid.UUID(card["id"]) in mine} for card in h.course_cards(db, p, sections, utcnow())]
 
@@ -1608,18 +2035,31 @@ def course_modules(db: Session, p: Principal, section_id: uuid.UUID) -> list[dic
     section = h.section_or_404(db, p, section_id)
     done = set(db.scalars(select(LessonProgress.lesson_id).where(LessonProgress.student_id == p.id)))
     modules = db.scalars(
-        select(CourseModule).where(CourseModule.course_id == section.course_id)
-        .options(selectinload(CourseModule.lessons)).order_by(CourseModule.position)
+        select(CourseModule)
+        .where(CourseModule.course_id == section.course_id)
+        .options(selectinload(CourseModule.lessons))
+        .order_by(CourseModule.position)
     )
     out = []
     for module in modules:
         lessons = [
-            {"id": str(x.id), "title": x.title, "duration": _lesson_duration(x.duration_minutes), "type": x.kind,
-             "completed": x.id in done}
+            {
+                "id": str(x.id),
+                "title": x.title,
+                "duration": _lesson_duration(x.duration_minutes),
+                "type": x.kind,
+                "completed": x.id in done,
+            }
             for x in module.lessons
         ]
-        out.append({"id": str(module.id), "title": module.title, "lessons": lessons,
-                    "completed": bool(lessons) and all(x["completed"] for x in lessons)})
+        out.append(
+            {
+                "id": str(module.id),
+                "title": module.title,
+                "lessons": lessons,
+                "completed": bool(lessons) and all(x["completed"] for x in lessons),
+            }
+        )
     return out
 
 
@@ -1632,8 +2072,11 @@ def complete_lesson(db: Session, p: Principal, lesson_id: uuid.UUID, done: bool)
     if lesson is None:
         raise NotFound()
     enrolled = db.scalar(
-        select(Enrollment.id).join(Section, Section.id == Enrollment.section_id)
-        .where(Section.course_id == lesson.module.course_id, Enrollment.student_id == p.id, Enrollment.status == "active")
+        select(Enrollment.id)
+        .join(Section, Section.id == Enrollment.section_id)
+        .where(
+            Section.course_id == lesson.module.course_id, Enrollment.student_id == p.id, Enrollment.status == "active"
+        )
     )
     if not (p.has_self("self.read") and enrolled):
         raise PermissionDenied()
@@ -1653,10 +2096,22 @@ def complete_lesson(db: Session, p: Principal, lesson_id: uuid.UUID, done: bool)
 def assessment_detail(db: Session, a: Assessment) -> dict[str, Any]:
     course = h.assessment_course(db, a)
     return {
-        "id": a.id, "section_id": a.section_id, "course_code": course.code, "course_title": course.title,
-        "kind": a.kind, "title": a.title, "description": a.description, "release_at": a.release_at, "due_at": a.due_at,
-        "weight": float(a.weight), "max_marks": float(a.max_marks), "estimated_effort_hours": float(a.estimated_effort_hours),
-        "difficulty": a.difficulty, "state": a.state, "publish_at": a.publish_at, "version": a.version,
+        "id": a.id,
+        "section_id": a.section_id,
+        "course_code": course.code,
+        "course_title": course.title,
+        "kind": a.kind,
+        "title": a.title,
+        "description": a.description,
+        "release_at": a.release_at,
+        "due_at": a.due_at,
+        "weight": float(a.weight),
+        "max_marks": float(a.max_marks),
+        "estimated_effort_hours": float(a.estimated_effort_hours),
+        "difficulty": a.difficulty,
+        "state": a.state,
+        "publish_at": a.publish_at,
+        "version": a.version,
         "late_policy": h.late_policy_dict(a),
     }
 
@@ -1665,7 +2120,9 @@ def get_assessment(db: Session, p: Principal, assessment_id: uuid.UUID) -> dict[
     return assessment_detail(db, h.assessment_or_404(db, p, assessment_id))
 
 
-def create_assessment(db: Session, p: Principal, fields: dict[str, Any], late_policy: dict[str, Any] | None) -> Assessment:
+def create_assessment(
+    db: Session, p: Principal, fields: dict[str, Any], late_policy: dict[str, Any] | None
+) -> Assessment:
     """A draft assessment in a section the caller may create assessments in."""
     require_section(db, p, "assessment.create", fields["section_id"])
     section = db.get(Section, fields["section_id"])
@@ -1678,14 +2135,27 @@ def create_assessment(db: Session, p: Principal, fields: dict[str, Any], late_po
     h.apply_late_policy(a, late_policy)
     db.flush()
     db.add(WorkloadEstimate(assessment_id=a.id, source="instructor", hours=a.estimated_effort_hours, created_by=p.id))
-    h.audit(db, p, "academic.assessment_created", "academic", f"Assessment '{a.title}' created",
-            target_type="assessment", target_id=a.id)
+    h.audit(
+        db,
+        p,
+        "academic.assessment_created",
+        "academic",
+        f"Assessment '{a.title}' created",
+        target_type="assessment",
+        target_id=a.id,
+    )
     return a
 
 
 def update_assessment(
-    db: Session, p: Principal, assessment_id: uuid.UUID, expected_version: int, changes: dict[str, Any],
-    late_policy: dict[str, Any] | None, confirm_reschedule: bool, confirm_warnings: bool,
+    db: Session,
+    p: Principal,
+    assessment_id: uuid.UUID,
+    expected_version: int,
+    changes: dict[str, Any],
+    late_policy: dict[str, Any] | None,
+    confirm_reschedule: bool,
+    confirm_warnings: bool,
 ) -> dict[str, Any]:
     """Edit with optimistic concurrency (`expected_version`). Moving a published due date needs confirmation,
     re-checks clashes/overload and notifies every enrolled student."""
@@ -1694,7 +2164,9 @@ def update_assessment(
     db.refresh(a, with_for_update={"of": Assessment})
     ensure_writable(db, db.get(Section, a.section_id))  # type: ignore[arg-type]
     if expected_version != a.version:
-        raise Conflict("Someone else changed this assessment. Reload it and apply your edits again.", code="VERSION_CONFLICT")
+        raise Conflict(
+            "Someone else changed this assessment. Reload it and apply your edits again.", code="VERSION_CONFLICT"
+        )
     new_due = changes.get("due_at")
     rescheduling = new_due is not None and new_due != a.due_at and a.state in ("published", "scheduled")
     release = changes.get("release_at", a.release_at)
@@ -1702,15 +2174,26 @@ def update_assessment(
         raise ValidationFailed("The release date must be before the due date.")
     if rescheduling:
         if not confirm_reschedule:
-            raise AppError("Students will be notified of the new due date. Confirm to reschedule.",
-                           code="RESCHEDULE_CONFIRMATION_REQUIRED", status_code=409,
-                           details={"old_due_at": a.due_at.isoformat(), "new_due_at": new_due.isoformat()})
+            raise AppError(
+                "Students will be notified of the new due date. Confirm to reschedule.",
+                code="RESCHEDULE_CONFIRMATION_REQUIRED",
+                status_code=409,
+                details={"old_due_at": iso(a.due_at), "new_due_at": iso(new_due)},
+            )
         warnings = h.prepublish_warnings(db, a, new_due)
         if warnings and not confirm_warnings:
-            raise AppError("The new date clashes or overloads students. Review the warnings.", code="PUBLISH_WARNINGS",
-                           status_code=409, details={"warnings": warnings, "suggestions": h.suggest_dates(db, a)})
+            raise AppError(
+                "The new date clashes or overloads students. Review the warnings.",
+                code="PUBLISH_WARNINGS",
+                status_code=409,
+                details={"warnings": warnings, "suggestions": h.suggest_dates(db, a)},
+            )
     if "estimated_effort_hours" in changes and changes["estimated_effort_hours"] != a.estimated_effort_hours:
-        db.add(WorkloadEstimate(assessment_id=a.id, source="instructor", hours=changes["estimated_effort_hours"], created_by=p.id))
+        db.add(
+            WorkloadEstimate(
+                assessment_id=a.id, source="instructor", hours=changes["estimated_effort_hours"], created_by=p.id
+            )
+        )
     due = changes.pop("due_at", None)
     for key, value in changes.items():
         setattr(a, key, value)
@@ -1721,8 +2204,16 @@ def update_assessment(
         if due is not None:
             a.due_at = due
         a.version += 1
-        h.audit(db, p, "academic.assessment_updated", "academic", f"Assessment '{a.title}' edited",
-                target_type="assessment", target_id=a.id, meta={"fields": sorted([*changes, *(["due_at"] if due else [])])})
+        h.audit(
+            db,
+            p,
+            "academic.assessment_updated",
+            "academic",
+            f"Assessment '{a.title}' edited",
+            target_type="assessment",
+            target_id=a.id,
+            meta={"fields": sorted([*changes, *(["due_at"] if due else [])])},
+        )
     db.flush()
     return assessment_detail(db, a)
 
@@ -1733,15 +2224,34 @@ def _reschedule(db: Session, p: Principal, a: Assessment, new_due: datetime) -> 
     a.version += 1
     course = h.assessment_course(db, a)
     for student in h.active_students(db, a.section_id):
-        h.notify(db, student, "assessment_rescheduled",
-                 {"title": a.title, "course": course.code, "old_when": format_when(old_due, student.timezone),
-                  "when": format_when(new_due, student.timezone)},
-                 data={"assessment_id": str(a.id)}, idempotency_key=f"resched:{a.id}:{a.version}:{student.id}")
-    h.audit(db, p, "academic.assessment_rescheduled", "academic", f"Due date changed for '{a.title}'",
-            target_type="assessment", target_id=a.id, meta={"old_due_at": old_due.isoformat(), "new_due_at": new_due.isoformat()})
+        h.notify(
+            db,
+            student,
+            "assessment_rescheduled",
+            {
+                "title": a.title,
+                "course": course.code,
+                "old_when": format_when(old_due, student.timezone),
+                "when": format_when(new_due, student.timezone),
+            },
+            data={"assessment_id": str(a.id)},
+            idempotency_key=f"resched:{a.id}:{a.version}:{student.id}",
+        )
+    h.audit(
+        db,
+        p,
+        "academic.assessment_rescheduled",
+        "academic",
+        f"Due date changed for '{a.title}'",
+        target_type="assessment",
+        target_id=a.id,
+        meta={"old_due_at": old_due.isoformat(), "new_due_at": iso(new_due)},
+    )
 
 
-def publish_assessment(db: Session, p: Principal, assessment_id: uuid.UUID, publish_at: datetime | None, confirm: bool) -> tuple[Assessment, list[dict[str, Any]]]:
+def publish_assessment(
+    db: Session, p: Principal, assessment_id: uuid.UUID, publish_at: datetime | None, confirm: bool
+) -> tuple[Assessment, list[dict[str, Any]]]:
     """Publish now or schedule. Clash/overload warnings must be acknowledged (`confirm`)."""
     a = h.assessment_or_404(db, p, assessment_id)
     require_section(db, p, "assessment.publish", a.section_id)
@@ -1751,17 +2261,29 @@ def publish_assessment(db: Session, p: Principal, assessment_id: uuid.UUID, publ
         raise Conflict(f"This assessment is already {a.state}.", code="INVALID_STATE")
     warnings = h.prepublish_warnings(db, a)
     if warnings and not confirm:
-        raise AppError("Publishing this date clashes or overloads students. Review the warnings, pick another date, "
-                       "or publish anyway.", code="PUBLISH_WARNINGS", status_code=409,
-                       details={"warnings": warnings, "suggestions": h.suggest_dates(db, a)})
+        raise AppError(
+            "Publishing this date clashes or overloads students. Review the warnings, pick another date, "
+            "or publish anyway.",
+            code="PUBLISH_WARNINGS",
+            status_code=409,
+            details={"warnings": warnings, "suggestions": h.suggest_dates(db, a)},
+        )
     now = utcnow()
     if publish_at and publish_at > now:
         a.state, a.publish_at = "scheduled", publish_at
     else:
         _publish_now(db, a, now)
     action = "academic.assessment_published" if a.state == "published" else "academic.assessment_scheduled"
-    h.audit(db, p, action, "academic", f"'{a.title}' {a.state}", target_type="assessment", target_id=a.id,
-            meta={"warnings_acknowledged": [w["code"] for w in warnings]})
+    h.audit(
+        db,
+        p,
+        action,
+        "academic",
+        f"'{a.title}' {a.state}",
+        target_type="assessment",
+        target_id=a.id,
+        meta={"warnings_acknowledged": [w["code"] for w in warnings]},
+    )
     return a, warnings
 
 
@@ -1769,16 +2291,22 @@ def _publish_now(db: Session, a: Assessment, now: datetime) -> None:
     a.state, a.published_at = "published", now
     course = h.assessment_course(db, a)
     for student in h.active_students(db, a.section_id):
-        h.notify(db, student, "assessment_published",
-                 {"title": a.title, "kind": a.kind, "course": course.code, "when": format_when(a.due_at, student.timezone)},
-                 data={"assessment_id": str(a.id)}, idempotency_key=f"published:{a.id}:{student.id}")
+        h.notify(
+            db,
+            student,
+            "assessment_published",
+            {"title": a.title, "kind": a.kind, "course": course.code, "when": format_when(a.due_at, student.timezone)},
+            data={"assessment_id": str(a.id)},
+            idempotency_key=f"published:{a.id}:{student.id}",
+        )
 
 
 def publish_scheduled(db: Session, now: datetime | None = None) -> int:
     """Worker job: publish assessments whose publish_at has passed (rows locked, so two workers can't both)."""
     now = now or utcnow()
     due = db.scalars(
-        select(Assessment).where(Assessment.state == "scheduled", Assessment.publish_at <= now)
+        select(Assessment)
+        .where(Assessment.state == "scheduled", Assessment.publish_at <= now)
         .with_for_update(skip_locked=True, of=Assessment)
     ).all()
     for a in due:
@@ -1792,8 +2320,16 @@ def cancel_assessment(db: Session, p: Principal, assessment_id: uuid.UUID, reaso
     if a.state != "canceled":
         a.state, a.canceled_at = "canceled", utcnow()
         a.version += 1
-        h.audit(db, p, "academic.assessment_canceled", "academic", f"'{a.title}' canceled", target_type="assessment",
-                target_id=a.id, meta={"reason": reason})
+        h.audit(
+            db,
+            p,
+            "academic.assessment_canceled",
+            "academic",
+            f"'{a.title}' canceled",
+            target_type="assessment",
+            target_id=a.id,
+            meta={"reason": reason},
+        )
     return assessment_detail(db, a)
 
 
@@ -1803,10 +2339,19 @@ def _assessment_card(a: Assessment, section: Section, submissions: int, students
     else:
         status = "scheduled" if a.state == "scheduled" else "draft"
     return {
-        "id": str(a.id), "courseId": str(section.id), "courseCode": section.course.code, "title": a.title,
-        "type": UI_KIND.get(a.kind, a.kind), "dueAt": iso(a.due_at), "estimatedHours": float(a.estimated_effort_hours),
-        "maxMarks": float(a.max_marks), "weightage": float(a.weight), "submissionsCount": submissions,
-        "totalStudents": students, "status": status, "latePolicy": h.late_policy_label(a),
+        "id": str(a.id),
+        "courseId": str(section.id),
+        "courseCode": section.course.code,
+        "title": a.title,
+        "type": UI_KIND.get(a.kind, a.kind),
+        "dueAt": iso(a.due_at),
+        "estimatedHours": float(a.estimated_effort_hours),
+        "maxMarks": float(a.max_marks),
+        "weightage": float(a.weight),
+        "submissionsCount": submissions,
+        "totalStudents": students,
+        "status": status,
+        "latePolicy": h.late_policy_label(a),
     }
 
 
@@ -1816,15 +2361,35 @@ def staff_assessments(db: Session, p: Principal) -> list[dict[str, Any]]:
     if not sections:
         return []
     rows = db.execute(
-        select(Assessment, Section).join(Section, Section.id == Assessment.section_id)
+        select(Assessment, Section)
+        .join(Section, Section.id == Assessment.section_id)
         .where(Assessment.section_id.in_(sections), Assessment.canceled_at.is_(None))
-        .options(selectinload(Section.course)).order_by(Assessment.due_at)
+        .options(selectinload(Section.course))
+        .order_by(Assessment.due_at)
     ).all()
     ids = [a.id for a, _ in rows]
-    submissions = dict(db.execute(select(Submission.assessment_id, func.count()).where(Submission.assessment_id.in_(ids))
-                                  .group_by(Submission.assessment_id)).tuples().all()) if ids else {}
-    students = dict(db.execute(select(Enrollment.section_id, func.count()).where(
-        Enrollment.section_id.in_(sections), Enrollment.status == "active").group_by(Enrollment.section_id)).tuples().all())
+    submissions = (
+        dict(
+            db.execute(
+                select(Submission.assessment_id, func.count())
+                .where(Submission.assessment_id.in_(ids))
+                .group_by(Submission.assessment_id)
+            )
+            .tuples()
+            .all()
+        )
+        if ids
+        else {}
+    )
+    students = dict(
+        db.execute(
+            select(Enrollment.section_id, func.count())
+            .where(Enrollment.section_id.in_(sections), Enrollment.status == "active")
+            .group_by(Enrollment.section_id)
+        )
+        .tuples()
+        .all()
+    )
     now = utcnow()
     return [_assessment_card(a, s, submissions.get(a.id, 0), students.get(s.id, 0), now) for a, s in rows]
 
@@ -1834,9 +2399,14 @@ def create_assessment_from_ui(db: Session, p: Principal, body: dict[str, Any]) -
     if body["late_policy"] not in h.UI_LATE_POLICIES:
         raise ValidationFailed("Choose one of the listed late policies.", code="UNKNOWN_LATE_POLICY")
     fields = {
-        "section_id": body["course_id"], "kind": UI_KIND_IN.get(body["type"], body["type"]), "title": body["title"],
-        "description": body["description"], "due_at": body["due_at"], "weight": body["weightage"],
-        "max_marks": body["max_marks"], "estimated_effort_hours": body["estimated_hours"],
+        "section_id": body["course_id"],
+        "kind": UI_KIND_IN.get(body["type"], body["type"]),
+        "title": body["title"],
+        "description": body["description"],
+        "due_at": body["due_at"],
+        "weight": body["weightage"],
+        "max_marks": body["max_marks"],
+        "estimated_effort_hours": body["estimated_hours"],
     }
     a = create_assessment(db, p, fields, h.UI_LATE_POLICIES[body["late_policy"]])
     warnings: list[dict[str, Any]] = []
@@ -1855,9 +2425,11 @@ def _visible_assessment_rows(db: Session, p: Principal) -> list[tuple[Assessment
         return []
     staff = set(db.scalars(section_ids_stmt(p, "assessment.read")))
     rows = db.execute(
-        select(Assessment, Section).join(Section, Section.id == Assessment.section_id)
+        select(Assessment, Section)
+        .join(Section, Section.id == Assessment.section_id)
         .where(Assessment.section_id.in_(readable), Assessment.canceled_at.is_(None))
-        .options(selectinload(Section.course)).order_by(Assessment.due_at)
+        .options(selectinload(Section.course))
+        .order_by(Assessment.due_at)
     ).all()
     return [(a, s) for a, s in rows if a.state == "published" or s.id in staff]
 
@@ -1869,35 +2441,65 @@ def _assignment_cards(db: Session, p: Principal, rows: list[tuple[Assessment, Se
     ids = [a.id for a, _ in rows]
     overrides = {aid: due for (_, aid), due in overrides_for(db, [p.id], ids).items()}
     subs = {aid: s for (_, aid), s in submissions_for(db, [p.id], ids).items()}
-    extended = dict(db.execute(select(ExtensionRequest.assessment_id, ExtensionRequest.approved_due_at).where(
-        ExtensionRequest.student_id == p.id, ExtensionRequest.assessment_id.in_(ids),
-        ExtensionRequest.status == "approved")).tuples().all())
+    extended = dict(
+        db.execute(
+            select(ExtensionRequest.assessment_id, ExtensionRequest.approved_due_at).where(
+                ExtensionRequest.student_id == p.id,
+                ExtensionRequest.assessment_id.in_(ids),
+                ExtensionRequest.status == "approved",
+            )
+        )
+        .tuples()
+        .all()
+    )
     now, out = utcnow(), []
     for a, section in rows:
         course, sub = section.course, subs.get(a.id)
         due = max(a.due_at, overrides[a.id]) if a.id in overrides else a.due_at
         lines = [ln.strip(" -•*\t") for ln in (a.description or "").splitlines() if ln.strip()]
-        status = ("graded" if sub.grade is not None else "submitted") if sub else ("overdue" if due < now else "pending")
+        status = (
+            ("graded" if sub.grade is not None else "submitted") if sub else ("overdue" if due < now else "pending")
+        )
         card: dict[str, Any] = {
-            "id": str(a.id), "courseId": str(section.id), "courseCode": course.code, "courseName": course.title,
-            "courseColor": course.color, "title": a.title, "type": UI_KIND.get(a.kind, a.kind), "kind": a.kind,
-            "state": a.state, "description": lines[0] if lines else "", "instructions": lines[1:], "attachments": [],
-            "maxMarks": float(a.max_marks), "weightage": float(a.weight), "estimatedHours": float(a.estimated_effort_hours),
-            "publishedAt": iso(a.published_at or a.release_at or a.created_at), "dueAt": iso(due), "status": status,
+            "id": str(a.id),
+            "courseId": str(section.id),
+            "courseCode": course.code,
+            "courseName": course.title,
+            "courseColor": course.color,
+            "title": a.title,
+            "type": UI_KIND.get(a.kind, a.kind),
+            "kind": a.kind,
+            "state": a.state,
+            "description": lines[0] if lines else "",
+            "instructions": lines[1:],
+            "attachments": [],
+            "maxMarks": float(a.max_marks),
+            "weightage": float(a.weight),
+            "estimatedHours": float(a.estimated_effort_hours),
+            "publishedAt": iso(a.published_at or a.release_at or a.created_at),
+            "dueAt": iso(due),
+            "status": status,
             "priority": priority_of(float(a.weight), due, sub is not None, now),
             "difficulty": difficulty_of(a.difficulty, float(a.estimated_effort_hours)),
-            "latePolicy": h.late_policy_label(a), "submissionType": a.submission_type,
+            "latePolicy": h.late_policy_label(a),
+            "submissionType": a.submission_type,
         }
         if a.id in extended:
             card["extendedDeadline"] = iso(extended[a.id])
         if sub is not None:
             late_hours = (sub.submitted_at - sub.effective_due_at).total_seconds() / 3600
-            card.update(submissionId=str(sub.id), submittedAt=iso(sub.submitted_at),
-                        lateByHours=max(0, round(late_hours, 1)) if sub.is_late else 0,
-                        penaltyApplied=0 if sub.waived else float(sub.penalty_percent))
+            card.update(
+                submissionId=str(sub.id),
+                submittedAt=iso(sub.submitted_at),
+                lateByHours=max(0, round(late_hours, 1)) if sub.is_late else 0,
+                penaltyApplied=0 if sub.waived else float(sub.penalty_percent),
+            )
             if sub.grade is not None:
-                card.update(grade=float(sub.grade.raw_score), adjustedMarks=float(sub.grade.adjusted_score),
-                            feedback=sub.grade.feedback)
+                card.update(
+                    grade=float(sub.grade.raw_score),
+                    adjustedMarks=float(sub.grade.adjusted_score),
+                    feedback=sub.grade.feedback,
+                )
         out.append(card)
     return out
 
@@ -1923,11 +2525,20 @@ def calendar_events(db: Session, p: Principal) -> list[dict[str, Any]]:
     blocks, and - for guardians - a linked student's deadlines when the student shares them."""
     now = utcnow()
     events = [
-        {"id": f"a-{x['id']}", "title": x["title"], "type": x["type"] if x["type"] != "study_session" else "assignment",
-         "courseId": x["courseId"], "courseCode": x["courseCode"], "courseColor": x["courseColor"], "start": x["dueAt"],
-         "allDay": False, "status": event_status(datetime.fromisoformat(x["dueAt"]), x["status"] in ("submitted", "graded"), now),
-         "description": x["description"]}
-        for x in my_assignments(db, p) if x["state"] == "published"
+        {
+            "id": f"a-{x['id']}",
+            "title": x["title"],
+            "type": x["type"] if x["type"] != "study_session" else "assignment",
+            "courseId": x["courseId"],
+            "courseCode": x["courseCode"],
+            "courseColor": x["courseColor"],
+            "start": x["dueAt"],
+            "allDay": False,
+            "status": event_status(datetime.fromisoformat(x["dueAt"]), x["status"] in ("submitted", "graded"), now),
+            "description": x["description"],
+        }
+        for x in my_assignments(db, p)
+        if x["state"] == "published"
     ]
     events += _exam_events(db, p, now) + _study_block_events(db, p, now) + _guardian_events(db, p, now)
     return sorted(events, key=lambda e: e["start"] or "")
@@ -1935,17 +2546,28 @@ def calendar_events(db: Session, p: Principal) -> list[dict[str, Any]]:
 
 def _exam_events(db: Session, p: Principal, now: datetime) -> list[dict[str, Any]]:
     stmt = (
-        select(ExamSession, Assessment, Section).join(Assessment, Assessment.id == ExamSession.assessment_id)
-        .join(Section, Section.id == Assessment.section_id).where(Assessment.institution_id == p.institution_id)
+        select(ExamSession, Assessment, Section)
+        .join(Assessment, Assessment.id == ExamSession.assessment_id)
+        .join(Section, Section.id == Assessment.section_id)
+        .where(Assessment.institution_id == p.institution_id)
         .options(selectinload(Section.course))
     )
     if not p.has("exam.read"):
         stmt = stmt.where(Assessment.section_id.in_(readable_section_ids_stmt(p, "assessment.read")))
     return [
-        {"id": f"x-{es.id}", "title": f"{sec.course.code} {a.title}", "type": "exam", "courseId": str(sec.id),
-         "courseCode": sec.course.code, "courseColor": sec.course.color, "start": iso(es.starts_at),
-         "end": iso(es.starts_at + timedelta(minutes=es.duration_minutes)), "allDay": False,
-         "status": "upcoming" if es.starts_at > now else "submitted", "location": es.room}
+        {
+            "id": f"x-{es.id}",
+            "title": f"{sec.course.code} {a.title}",
+            "type": "exam",
+            "courseId": str(sec.id),
+            "courseCode": sec.course.code,
+            "courseColor": sec.course.color,
+            "start": iso(es.starts_at),
+            "end": iso(es.starts_at + timedelta(minutes=es.duration_minutes)),
+            "allDay": False,
+            "status": "upcoming" if es.starts_at > now else "submitted",
+            "location": es.room,
+        }
         for es, a, sec in db.execute(stmt)
     ]
 
@@ -1954,16 +2576,25 @@ def _study_block_events(db: Session, p: Principal, now: datetime) -> list[dict[s
     if not p.has("studyplan.manage"):
         return []
     rows = db.execute(
-        select(StudyBlock, Assessment, Section).outerjoin(Assessment, Assessment.id == StudyBlock.assessment_id)
+        select(StudyBlock, Assessment, Section)
+        .outerjoin(Assessment, Assessment.id == StudyBlock.assessment_id)
         .outerjoin(Section, Section.id == Assessment.section_id)
         .where(StudyBlock.student_id == p.id, StudyBlock.end_at >= now - timedelta(days=14))
         .options(selectinload(Section.course))
     )
     return [
-        {"id": f"s-{b.id}", "title": f"Study: {a.title}" if a else "Study block", "type": "study_session",
-         "courseId": str(sec.id) if sec else "", "courseCode": sec.course.code if sec else "",
-         "courseColor": sec.course.color if sec else "#64748b", "start": iso(b.start_at), "end": iso(b.end_at),
-         "allDay": False, "status": "upcoming"}
+        {
+            "id": f"s-{b.id}",
+            "title": f"Study: {a.title}" if a else "Study block",
+            "type": "study_session",
+            "courseId": str(sec.id) if sec else "",
+            "courseCode": sec.course.code if sec else "",
+            "courseColor": sec.course.color if sec else "#64748b",
+            "start": iso(b.start_at),
+            "end": iso(b.end_at),
+            "allDay": False,
+            "status": "upcoming",
+        }
         for b, a, sec in rows
     ]
 
@@ -1971,28 +2602,49 @@ def _study_block_events(db: Session, p: Principal, now: datetime) -> list[dict[s
 def _guardian_events(db: Session, p: Principal, now: datetime) -> list[dict[str, Any]]:
     if not p.has("guardian.read_linked"):
         return []
-    student_ids = list(db.scalars(select(GuardianLink.student_id).where(
-        GuardianLink.guardian_id == p.id, GuardianLink.status == "active")))
+    student_ids = list(
+        db.scalars(
+            select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active")
+        )
+    )
     out = []
     for student in load_users(db, student_ids).values():
         fields = guardian_fields(db, p, student.id)
         if not fields or "deadlines" not in fields:
             continue
         items = student_work_items(db, [student], now - timedelta(days=30), now + timedelta(days=120))[student.id]
-        colors = dict(db.execute(select(Course.code, Course.color).where(
-            Course.code.in_({i.course_code for i in items}), Course.institution_id == student.institution_id)).tuples().all())
+        colors = dict(
+            db.execute(
+                select(Course.code, Course.color).where(
+                    Course.code.in_({i.course_code for i in items}), Course.institution_id == student.institution_id
+                )
+            )
+            .tuples()
+            .all()
+        )
         for it in items:
             if it.source != "assessment":
                 continue
             # Submission status is a separate guardian field; without it the event stays neutral.
-            status = event_status(it.due_at, it.submitted, now) if "submission_status" in fields else (
-                "upcoming" if it.due_at > now else "submitted")
-            out.append({
-                "id": f"g-{student.id.hex[:8]}-{it.id}", "title": f"{student.full_name.split(' ')[0]}: {it.title}",
-                "type": UI_KIND.get(it.kind, it.kind), "courseId": str(it.course_id), "courseCode": it.course_code,
-                "courseColor": colors.get(it.course_code, "#64748b"), "start": iso(it.due_at), "allDay": False,
-                "status": status, "description": f"Deadline for {student.full_name}",
-            })
+            status = (
+                event_status(it.due_at, it.submitted, now)
+                if "submission_status" in fields
+                else ("upcoming" if it.due_at > now else "submitted")
+            )
+            out.append(
+                {
+                    "id": f"g-{student.id.hex[:8]}-{it.id}",
+                    "title": f"{student.full_name.split(' ')[0]}: {it.title}",
+                    "type": UI_KIND.get(it.kind, it.kind),
+                    "courseId": str(it.course_id),
+                    "courseCode": it.course_code,
+                    "courseColor": colors.get(it.course_code, "#64748b"),
+                    "start": iso(it.due_at),
+                    "allDay": False,
+                    "status": status,
+                    "description": f"Deadline for {student.full_name}",
+                }
+            )
     return out
 
 
@@ -2005,8 +2657,15 @@ def calendar_ics(db: Session, p: Principal) -> str:
         if start < now - timedelta(days=7) or e["type"] == "study_session":
             continue
         end = datetime.fromisoformat(e["end"]) if e.get("end") else start + timedelta(minutes=30)
-        events.append({"uid": f"{e['id']}@workloadhub", "title": f"{e['courseCode']} {e['title']}".strip(),
-                       "description": e.get("description") or "", "start": start, "end": end})
+        events.append(
+            {
+                "uid": f"{e['id']}@workloadhub",
+                "title": f"{e['courseCode']} {e['title']}".strip(),
+                "description": e.get("description") or "",
+                "start": start,
+                "end": end,
+            }
+        )
     return build_ics(events)
 
 
@@ -2015,19 +2674,41 @@ def calendar_ics(db: Session, p: Principal) -> str:
 # ============================================================
 
 
-def _extension_event(req: ExtensionRequest, actor: Principal | None, role: str, action: str, comment: str = "",
-                     due: datetime | None = None) -> None:
-    req.events.append(ExtensionEvent(actor_id=actor.id if actor else None, actor_role=role, action=action,
-                                     comment=comment, due_at=due, at=utcnow()))
+def _extension_event(
+    req: ExtensionRequest,
+    actor: Principal | None,
+    role: str,
+    action: str,
+    comment: str = "",
+    due: datetime | None = None,
+) -> None:
+    req.events.append(
+        ExtensionEvent(
+            actor_id=actor.id if actor else None,
+            actor_role=role,
+            action=action,
+            comment=comment,
+            due_at=due,
+            at=utcnow(),
+        )
+    )
 
 
 def extension_cards(db: Session, rows: list[ExtensionRequest]) -> list[dict[str, Any]]:
     """The web UI's `ExtensionRequest` shape, batched (events are loaded with each request)."""
     if not rows:
         return []
-    assessments = {a.id: a for a in db.scalars(select(Assessment).where(Assessment.id.in_({r.assessment_id for r in rows})))}
-    sections = {s.id: s for s in db.scalars(select(Section).where(Section.id.in_({a.section_id for a in assessments.values()}))
-                                            .options(selectinload(Section.course)))}
+    assessments = {
+        a.id: a for a in db.scalars(select(Assessment).where(Assessment.id.in_({r.assessment_id for r in rows})))
+    }
+    sections = {
+        s.id: s
+        for s in db.scalars(
+            select(Section)
+            .where(Section.id.in_({a.section_id for a in assessments.values()}))
+            .options(selectinload(Section.course))
+        )
+    }
     actor_ids = {e.actor_id for r in rows for e in r.events} | {r.student_id for r in rows}
     names = user_names(db, actor_ids)
     file_ids = [uuid.UUID(f) for r in rows for f in (r.file_ids or [])]
@@ -2038,22 +2719,46 @@ def extension_cards(db: Session, rows: list[ExtensionRequest]) -> list[dict[str,
         section = sections.get(a.section_id) if a else None
         doc = next((files[uuid.UUID(f)] for f in (r.file_ids or []) if uuid.UUID(f) in files), None)
         decision = next((e for e in reversed(r.events) if e.action in ("approved", "rejected", "countered")), None)
-        out.append({
-            "id": str(r.id), "assignmentId": str(r.assessment_id), "assignmentTitle": a.title if a else "",
-            "courseId": str(section.id) if section else "", "courseCode": section.course.code if section else "",
-            "studentId": str(r.student_id), "studentName": names.get(r.student_id, ""),
-            "originalDeadline": iso(r.original_due_at), "requestedDeadline": iso(r.requested_due_at),
-            "approvedDeadline": iso(r.approved_due_at or r.counter_due_at), "reason": r.reason,
-            "supportingDocument": {"name": doc.original_name, "size": file_size(doc.size_bytes)} if doc else None,
-            "status": UI_EXTENSION_STATUS.get(r.status, r.status), "stage": r.status, "submittedAt": iso(r.created_at),
-            "reviewedBy": names.get(decision.actor_id) if decision and decision.actor_id else None,
-            "reviewedAt": iso(r.decided_at),
-            "comments": [{"author": names.get(e.actor_id, "System") if e.actor_id else "System", "role": e.actor_role,
-                          "text": e.comment, "at": iso(e.at)} for e in r.events if e.comment],
-            "penaltyWaived": r.status == "approved",
-            "history": [{"event": e.action.replace("_", " "), "at": iso(e.at),
-                         "actor": names.get(e.actor_id, "System") if e.actor_id else "System"} for e in r.events],
-        })
+        out.append(
+            {
+                "id": str(r.id),
+                "assignmentId": str(r.assessment_id),
+                "assignmentTitle": a.title if a else "",
+                "courseId": str(section.id) if section else "",
+                "courseCode": section.course.code if section else "",
+                "studentId": str(r.student_id),
+                "studentName": names.get(r.student_id, ""),
+                "originalDeadline": iso(r.original_due_at),
+                "requestedDeadline": iso(r.requested_due_at),
+                "approvedDeadline": iso(r.approved_due_at or r.counter_due_at),
+                "reason": r.reason,
+                "supportingDocument": {"name": doc.original_name, "size": file_size(doc.size_bytes)} if doc else None,
+                "status": UI_EXTENSION_STATUS.get(r.status, r.status),
+                "stage": r.status,
+                "submittedAt": iso(r.created_at),
+                "reviewedBy": names.get(decision.actor_id) if decision and decision.actor_id else None,
+                "reviewedAt": iso(r.decided_at),
+                "comments": [
+                    {
+                        "author": names.get(e.actor_id, "System") if e.actor_id else "System",
+                        "role": e.actor_role,
+                        "text": e.comment,
+                        "at": iso(e.at),
+                    }
+                    for e in r.events
+                    if e.comment
+                ],
+                "penaltyWaived": r.status == "approved",
+                "history": [
+                    {
+                        "event": e.action.replace("_", " "),
+                        "at": iso(e.at),
+                        "actor": names.get(e.actor_id, "System") if e.actor_id else "System",
+                    }
+                    for e in r.events
+                ],
+            }
+        )
     return out
 
 
@@ -2065,28 +2770,44 @@ def list_extensions(db: Session, p: Principal) -> list[dict[str, Any]]:
     condition = ExtensionRequest.student_id == p.id
     if staff:
         condition = or_(condition, Assessment.section_id.in_(staff))
-    rows = list(db.scalars(
-        select(ExtensionRequest).join(Assessment, Assessment.id == ExtensionRequest.assessment_id)
-        .where(condition, Assessment.institution_id == p.institution_id)
-        .order_by(ExtensionRequest.created_at.desc()).limit(500)
-    ))
+    rows = list(
+        db.scalars(
+            select(ExtensionRequest)
+            .join(Assessment, Assessment.id == ExtensionRequest.assessment_id)
+            .where(condition, Assessment.institution_id == p.institution_id)
+            .order_by(ExtensionRequest.created_at.desc())
+            .limit(500)
+        )
+    )
     return extension_cards(db, rows)
 
 
-def request_extension(db: Session, p: Principal, assessment_id: uuid.UUID, reason: str, requested_due: datetime,
-                      file_ids: list[uuid.UUID]) -> dict[str, Any]:
+def request_extension(
+    db: Session, p: Principal, assessment_id: uuid.UUID, reason: str, requested_due: datetime, file_ids: list[uuid.UUID]
+) -> dict[str, Any]:
     """A student asks for a later date. Long requests also need the course coordinator."""
     a = h.assessment_or_404(db, p, assessment_id)
     if not (p.has_self("extension.request") and is_enrolled(db, p.id, a.section_id)):
         raise PermissionDenied()
     if a.state != "published" or a.canceled_at is not None:
         raise Conflict("You can only request extensions for published assessments.")
-    open_count = db.scalar(select(func.count()).select_from(ExtensionRequest).where(
-        ExtensionRequest.student_id == p.id, ExtensionRequest.status.in_(OPEN_EXTENSION_STATES))) or 0
+    open_count = (
+        db.scalar(
+            select(func.count())
+            .select_from(ExtensionRequest)
+            .where(ExtensionRequest.student_id == p.id, ExtensionRequest.status.in_(OPEN_EXTENSION_STATES))
+        )
+        or 0
+    )
     if open_count >= MAX_OPEN_EXTENSIONS_PER_USER:
         raise Conflict("You have too many open extension requests. Wait for decisions first.", code="TOO_MANY_OPEN")
-    if db.scalar(select(ExtensionRequest.id).where(ExtensionRequest.assessment_id == a.id,
-                 ExtensionRequest.student_id == p.id, ExtensionRequest.status.in_(OPEN_EXTENSION_STATES))):
+    if db.scalar(
+        select(ExtensionRequest.id).where(
+            ExtensionRequest.assessment_id == a.id,
+            ExtensionRequest.student_id == p.id,
+            ExtensionRequest.status.in_(OPEN_EXTENSION_STATES),
+        )
+    ):
         raise Conflict("You already have an open extension request for this assessment.", code="EXTENSION_ALREADY_OPEN")
     for file_id in file_ids:
         stored = db.get(StoredFile, file_id)
@@ -2099,8 +2820,12 @@ def request_extension(db: Session, p: Principal, assessment_id: uuid.UUID, reaso
         raise ValidationFailed("Extensions can be at most 60 days.", code="DATE_TOO_FAR")
     threshold = int(get_setting(db, p.institution_id, "extensions.coordinator_threshold_days"))
     req = ExtensionRequest(
-        assessment_id=a.id, student_id=p.id, reason=reason.strip(), original_due_at=current,
-        requested_due_at=requested_due, status="requested",
+        assessment_id=a.id,
+        student_id=p.id,
+        reason=reason.strip(),
+        original_due_at=current,
+        requested_due_at=requested_due,
+        status="requested",
         requires_coordinator=(requested_due - a.due_at) > timedelta(days=threshold),
         notify_advisor=bool(get_setting(db, p.institution_id, "extensions.notify_advisor")),
         file_ids=[str(f) for f in file_ids],
@@ -2111,22 +2836,47 @@ def request_extension(db: Session, p: Principal, assessment_id: uuid.UUID, reaso
     course = h.assessment_course(db, a)
     recipients = h.section_instructors(db, a.section_id)
     if req.notify_advisor:
-        recipients += list(db.scalars(select(User).join(AdvisorAssignment, AdvisorAssignment.advisor_id == User.id)
-                                      .where(AdvisorAssignment.student_id == p.id, AdvisorAssignment.active.is_(True))))
+        recipients += list(
+            db.scalars(
+                select(User)
+                .join(AdvisorAssignment, AdvisorAssignment.advisor_id == User.id)
+                .where(AdvisorAssignment.student_id == p.id, AdvisorAssignment.active.is_(True))
+            )
+        )
     for r in recipients:
-        h.notify(db, r, "extension_requested",
-                 {"student": p.user.full_name, "title": a.title, "course": course.code,
-                  "when": format_when(requested_due, r.timezone)},
-                 data={"extension_id": str(req.id)}, idempotency_key=f"extreq:{req.id}:{r.id}")
-    h.audit(db, p, "academic.extension_requested", "academic", "Extension requested", target_type="extension", target_id=req.id)
+        h.notify(
+            db,
+            r,
+            "extension_requested",
+            {
+                "student": p.user.full_name,
+                "title": a.title,
+                "course": course.code,
+                "when": format_when(requested_due, r.timezone),
+            },
+            data={"extension_id": str(req.id)},
+            idempotency_key=f"extreq:{req.id}:{r.id}",
+        )
+    h.audit(
+        db,
+        p,
+        "academic.extension_requested",
+        "academic",
+        "Extension requested",
+        target_type="extension",
+        target_id=req.id,
+    )
     return extension_cards(db, [req])[0]
 
 
 def _finalize_extension(db: Session, actor: Principal, req: ExtensionRequest, due: datetime) -> None:
     """Approval writes the student's due-date override, which also moves the late-penalty calculation."""
     req.status, req.approved_due_at, req.decided_at = "approved", due, utcnow()
-    override = db.scalar(select(DueDateOverride).where(
-        DueDateOverride.assessment_id == req.assessment_id, DueDateOverride.student_id == req.student_id))
+    override = db.scalar(
+        select(DueDateOverride).where(
+            DueDateOverride.assessment_id == req.assessment_id, DueDateOverride.student_id == req.student_id
+        )
+    )
     if override is None:
         override = DueDateOverride(assessment_id=req.assessment_id, student_id=req.student_id)
         db.add(override)
@@ -2135,15 +2885,18 @@ def _finalize_extension(db: Session, actor: Principal, req: ExtensionRequest, du
 
 def _locked_extension(db: Session, request_id: uuid.UUID) -> ExtensionRequest:
     """Row lock: two reviewers deciding at once are serialised and the second sees the first decision."""
-    req = db.scalar(select(ExtensionRequest).where(ExtensionRequest.id == request_id).with_for_update(of=ExtensionRequest))
+    req = db.scalar(
+        select(ExtensionRequest).where(ExtensionRequest.id == request_id).with_for_update(of=ExtensionRequest)
+    )
     if req is None:
         raise NotFound()
     db.refresh(req)
     return req
 
 
-def review_extension(db: Session, p: Principal, request_id: uuid.UUID, decision: str, comment: str,
-                     counter_due: datetime | None) -> dict[str, Any]:
+def review_extension(
+    db: Session, p: Principal, request_id: uuid.UUID, decision: str, comment: str, counter_due: datetime | None
+) -> dict[str, Any]:
     """Instructor (then, for long requests, coordinator) approves, rejects or offers another date."""
     req = _locked_extension(db, request_id)
     a = db.get(Assessment, req.assessment_id)
@@ -2179,12 +2932,28 @@ def review_extension(db: Session, p: Principal, request_id: uuid.UUID, decision:
         _extension_event(req, p, role, "approved", comment, req.requested_due_at)
     if req.status in ("approved", "rejected", "countered"):
         student = db.get(User, req.student_id)
-        label = {"approved": "approved", "rejected": "not approved", "countered": "answered with a new date"}[req.status]
+        label = {"approved": "approved", "rejected": "not approved", "countered": "answered with a new date"}[
+            req.status
+        ]
         if student is not None:
-            h.notify(db, student, "extension_decision", {"title": a.title, "decision_label": label, "comment": comment},
-                     data={"extension_id": str(req.id)}, idempotency_key=f"extdec:{req.id}:{len(req.events)}")
-    h.audit(db, p, f"academic.extension_{req.status}", "academic", f"Extension {req.status} by {role}",
-            target_type="extension", target_id=req.id, meta={"comment": comment[:300]})
+            h.notify(
+                db,
+                student,
+                "extension_decision",
+                {"title": a.title, "decision_label": label, "comment": comment},
+                data={"extension_id": str(req.id)},
+                idempotency_key=f"extdec:{req.id}:{len(req.events)}",
+            )
+    h.audit(
+        db,
+        p,
+        f"academic.extension_{req.status}",
+        "academic",
+        f"Extension {req.status} by {role}",
+        target_type="extension",
+        target_id=req.id,
+        meta={"comment": comment[:300]},
+    )
     db.flush()
     return extension_cards(db, [req])[0]
 
@@ -2197,13 +2966,22 @@ def withdraw_extension(db: Session, p: Principal, request_id: uuid.UUID) -> dict
         raise Conflict("Only open requests can be withdrawn.", code="INVALID_STATE")
     req.status, req.decided_at = "withdrawn", utcnow()
     _extension_event(req, p, "student", "withdrawn")
-    h.audit(db, p, "academic.extension_withdrawn", "academic", "Extension request withdrawn", target_type="extension",
-            target_id=req.id)
+    h.audit(
+        db,
+        p,
+        "academic.extension_withdrawn",
+        "academic",
+        "Extension request withdrawn",
+        target_type="extension",
+        target_id=req.id,
+    )
     db.flush()
     return extension_cards(db, [req])[0]
 
 
-def advise_extension(db: Session, p: Principal, request_id: uuid.UUID, recommendation: str, comment: str) -> dict[str, Any]:
+def advise_extension(
+    db: Session, p: Principal, request_id: uuid.UUID, recommendation: str, comment: str
+) -> dict[str, Any]:
     """An advisor (assigned student) or the help desk (disputed request) records a review; they never decide.
     The reviewing instructors and coordinators are notified."""
     req = db.get(ExtensionRequest, request_id)
@@ -2214,8 +2992,16 @@ def advise_extension(db: Session, p: Principal, request_id: uuid.UUID, recommend
         raise ValidationFailed("Add a comment of at least 5 characters.", code="COMMENT_REQUIRED")
     role = "advisor" if advisor_level(db, p, req.student_id) is not None else "support"
     _extension_event(req, p, role, "reviewed", f"[{recommendation}] {comment[:2000]}")
-    h.audit(db, p, "academic.extension_reviewed", "academic", f"Extension request reviewed by {role}",
-            target_type="extension", target_id=req.id, meta={"recommendation": recommendation})
+    h.audit(
+        db,
+        p,
+        "academic.extension_reviewed",
+        "academic",
+        f"Extension request reviewed by {role}",
+        target_type="extension",
+        target_id=req.id,
+        meta={"recommendation": recommendation},
+    )
     a = db.get(Assessment, req.assessment_id)
     student = db.get(User, req.student_id)
     if a is not None:
@@ -2223,25 +3009,45 @@ def advise_extension(db: Session, p: Principal, request_id: uuid.UUID, recommend
         if req.requires_coordinator or req.status == "pending_coordinator":
             reviewers += h.section_coordinators(db, a.section_id)
         label = {"support": "supports the request", "oppose": "does not support the request", "info": "added context"}
-        ctx = {"title": a.title, "course": h.assessment_course(db, a).code,
-               "student": student.full_name if student else "A student", "reviewer": p.user.full_name,
-               "role": "Academic advisor" if role == "advisor" else "Help desk", "recommendation": label[recommendation]}
+        ctx = {
+            "title": a.title,
+            "course": h.assessment_course(db, a).code,
+            "student": student.full_name if student else "A student",
+            "reviewer": p.user.full_name,
+            "role": "Academic advisor" if role == "advisor" else "Help desk",
+            "recommendation": label[recommendation],
+        }
         for r in {u.id: u for u in reviewers}.values():
-            h.notify(db, r, "extension_reviewed", ctx, data={"extension_id": str(req.id)},
-                     idempotency_key=f"ext-review:{req.id}:{p.id}:{len(req.events)}")
+            h.notify(
+                db,
+                r,
+                "extension_reviewed",
+                ctx,
+                data={"extension_id": str(req.id)},
+                idempotency_key=f"ext-review:{req.id}:{p.id}:{len(req.events)}",
+            )
     db.flush()
     return extension_cards(db, [req])[0]
 
 
 def advisee_extensions(db: Session, p: Principal) -> list[dict[str, Any]]:
     p.require("student.read_assigned")
-    ids = list(db.scalars(select(AdvisorAssignment.student_id).where(
-        AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))))
+    ids = list(
+        db.scalars(
+            select(AdvisorAssignment.student_id).where(
+                AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True)
+            )
+        )
+    )
     if not ids:
         return []
-    rows = list(db.scalars(select(ExtensionRequest).where(
-        ExtensionRequest.student_id.in_(ids), ExtensionRequest.status.in_(OPEN_EXTENSION_STATES))
-        .order_by(ExtensionRequest.created_at.desc())))
+    rows = list(
+        db.scalars(
+            select(ExtensionRequest)
+            .where(ExtensionRequest.student_id.in_(ids), ExtensionRequest.status.in_(OPEN_EXTENSION_STATES))
+            .order_by(ExtensionRequest.created_at.desc())
+        )
+    )
     return extension_cards(db, rows)
 
 
@@ -2249,11 +3055,15 @@ def support_disputes(db: Session, p: Principal) -> list[dict[str, Any]]:
     """Disputed extension decisions for the help desk. Viewing is audited."""
     p.require("extension.review")
     p.require("support.read")
-    rows = list(db.scalars(
-        select(ExtensionRequest).join(User, User.id == ExtensionRequest.student_id)
-        .where(User.institution_id == p.institution_id, ExtensionRequest.disputed.is_(True))
-        .order_by(ExtensionRequest.created_at.desc()).limit(100)
-    ))
+    rows = list(
+        db.scalars(
+            select(ExtensionRequest)
+            .join(User, User.id == ExtensionRequest.student_id)
+            .where(User.institution_id == p.institution_id, ExtensionRequest.disputed.is_(True))
+            .order_by(ExtensionRequest.created_at.desc())
+            .limit(100)
+        )
+    )
     h.audit(db, p, "read.extension_disputes", "read", "Help desk viewed disputed extensions", meta={"count": len(rows)})
     return extension_cards(db, rows)
 
@@ -2274,7 +3084,9 @@ def download_file(db: Session, p: Principal, file_id: uuid.UUID) -> tuple[Stored
     return stored, h.read_upload(stored)
 
 
-def submit_assignment(db: Session, p: Principal, assessment_id: uuid.UUID, note: str, file_id: uuid.UUID | None) -> dict[str, Any]:
+def submit_assignment(
+    db: Session, p: Principal, assessment_id: uuid.UUID, note: str, file_id: uuid.UUID | None
+) -> dict[str, Any]:
     """Submit (or resubmit before the due date). The late policy decides acceptance and penalty."""
     a = h.assessment_or_404(db, p, assessment_id)
     if not (p.has_self("submission.create") and is_enrolled(db, p.id, a.section_id)):
@@ -2293,9 +3105,14 @@ def submit_assignment(db: Session, p: Principal, assessment_id: uuid.UUID, note:
     due = effective_due(db, a, p.id)
     result = h.evaluate_late(h.policy_for(db, a), due, now)
     if not result.accepted:
-        raise AppError(f"{result.reason} If you have a reason, request an extension.", code="LATE_NOT_ACCEPTED", status_code=409)
-    sub = db.scalar(select(Submission).where(Submission.assessment_id == a.id, Submission.student_id == p.id)
-                    .with_for_update(of=Submission))
+        raise AppError(
+            f"{result.reason} If you have a reason, request an extension.", code="LATE_NOT_ACCEPTED", status_code=409
+        )
+    sub = db.scalar(
+        select(Submission)
+        .where(Submission.assessment_id == a.id, Submission.student_id == p.id)
+        .with_for_update(of=Submission)
+    )
     if sub is not None:
         if sub.grade is not None or now > due:
             raise Conflict("You've already submitted, and resubmission is closed.", code="RESUBMISSION_CLOSED")
@@ -2305,9 +3122,16 @@ def submit_assignment(db: Session, p: Principal, assessment_id: uuid.UUID, note:
     sub.submitted_at, sub.body, sub.file_id, sub.effective_due_at = now, note, file_id, due
     sub.is_late, sub.late_days, sub.penalty_percent = result.is_late, result.late_days, result.penalty_percent
     db.flush()
-    h.audit(db, p, "academic.submitted", "academic", "Late submission" if result.is_late else "Submission received",
-            target_type="assessment", target_id=a.id,
-            meta={"late_days": result.late_days, "penalty_percent": result.penalty_percent})
+    h.audit(
+        db,
+        p,
+        "academic.submitted",
+        "academic",
+        "Late submission" if result.is_late else "Submission received",
+        target_type="assessment",
+        target_id=a.id,
+        meta={"late_days": result.late_days, "penalty_percent": result.penalty_percent},
+    )
     return _submission_cards(db, [sub])[0]
 
 
@@ -2318,15 +3142,23 @@ def _submission_cards(db: Session, subs: list[Submission]) -> list[dict[str, Any
     out = []
     for s in subs:
         f = files.get(s.file_id) if s.file_id else None
-        out.append({
-            "id": str(s.id), "assignmentId": str(s.assessment_id), "studentId": str(s.student_id),
-            "studentName": names.get(s.student_id, ""), "submittedAt": iso(s.submitted_at),
-            "fileName": f.original_name if f else "Text submission", "fileSize": file_size(f.size_bytes) if f else "",
-            "fileId": str(f.id) if f else None, "note": s.body or None,
-            "status": "graded" if s.grade is not None else "late" if s.is_late else "submitted",
-            "grade": float(s.grade.adjusted_score) if s.grade is not None else None,
-            "feedback": s.grade.feedback if s.grade is not None else None, "onTime": not s.is_late,
-        })
+        out.append(
+            {
+                "id": str(s.id),
+                "assignmentId": str(s.assessment_id),
+                "studentId": str(s.student_id),
+                "studentName": names.get(s.student_id, ""),
+                "submittedAt": iso(s.submitted_at),
+                "fileName": f.original_name if f else "Text submission",
+                "fileSize": file_size(f.size_bytes) if f else "",
+                "fileId": str(f.id) if f else None,
+                "note": s.body or None,
+                "status": "graded" if s.grade is not None else "late" if s.is_late else "submitted",
+                "grade": float(s.grade.adjusted_score) if s.grade is not None else None,
+                "feedback": s.grade.feedback if s.grade is not None else None,
+                "onTime": not s.is_late,
+            }
+        )
     return out
 
 
@@ -2335,15 +3167,21 @@ def list_submissions(db: Session, p: Principal) -> list[dict[str, Any]]:
     condition = Submission.student_id == p.id
     if staff:
         condition = or_(condition, Assessment.section_id.in_(staff))
-    subs = list(db.scalars(
-        select(Submission).join(Assessment, Assessment.id == Submission.assessment_id)
-        .where(condition, Assessment.institution_id == p.institution_id)
-        .order_by(Submission.submitted_at.desc()).limit(1000)
-    ))
+    subs = list(
+        db.scalars(
+            select(Submission)
+            .join(Assessment, Assessment.id == Submission.assessment_id)
+            .where(condition, Assessment.institution_id == p.institution_id)
+            .order_by(Submission.submitted_at.desc())
+            .limit(1000)
+        )
+    )
     return _submission_cards(db, subs)
 
 
-def _queue_cards(db: Session, rows: list[tuple[Submission, Assessment, str]], gradable: set[uuid.UUID]) -> list[dict[str, Any]]:
+def _queue_cards(
+    db: Session, rows: list[tuple[Submission, Assessment, str]], gradable: set[uuid.UUID]
+) -> list[dict[str, Any]]:
     names = user_names(db, {s.student_id for s, _, _ in rows})
     file_ids = [s.file_id for s, _, _ in rows if s.file_id]
     files = {f.id: f for f in db.scalars(select(StoredFile).where(StoredFile.id.in_(file_ids)))} if file_ids else {}
@@ -2351,18 +3189,33 @@ def _queue_cards(db: Session, rows: list[tuple[Submission, Assessment, str]], gr
     for s, a, code in rows:
         f, g = files.get(s.file_id) if s.file_id else None, s.grade
         late_hours = (s.submitted_at - s.effective_due_at).total_seconds() / 3600
-        out.append({
-            "submissionId": str(s.id), "assignmentId": str(a.id), "assignmentTitle": a.title, "courseCode": code,
-            "studentId": str(s.student_id), "studentName": names.get(s.student_id, ""), "submittedAt": iso(s.submitted_at),
-            "dueAt": iso(s.effective_due_at), "late": s.is_late, "lateByHours": max(0, round(late_hours, 1)) if s.is_late else 0,
-            "penalty": 0 if s.waived else float(s.penalty_percent), "waived": bool(s.waived),
-            "waiverReason": s.waiver_reason if s.waived else None, "maxMarks": float(a.max_marks),
-            "fileName": f.original_name if f else "Text submission", "fileId": str(f.id) if f else None,
-            "note": s.body or None, "status": "graded" if g is not None else "ungraded",
-            "marks": float(g.raw_score) if g else None, "adjustedMarks": float(g.adjusted_score) if g else None,
-            "feedback": g.feedback if g else None, "gradedAt": iso(g.graded_at) if g else None,
-            "canGrade": a.section_id in gradable,
-        })
+        out.append(
+            {
+                "submissionId": str(s.id),
+                "assignmentId": str(a.id),
+                "assignmentTitle": a.title,
+                "courseCode": code,
+                "studentId": str(s.student_id),
+                "studentName": names.get(s.student_id, ""),
+                "submittedAt": iso(s.submitted_at),
+                "dueAt": iso(s.effective_due_at),
+                "late": s.is_late,
+                "lateByHours": max(0, round(late_hours, 1)) if s.is_late else 0,
+                "penalty": 0 if s.waived else float(s.penalty_percent),
+                "waived": bool(s.waived),
+                "waiverReason": s.waiver_reason if s.waived else None,
+                "maxMarks": float(a.max_marks),
+                "fileName": f.original_name if f else "Text submission",
+                "fileId": str(f.id) if f else None,
+                "note": s.body or None,
+                "status": "graded" if g is not None else "ungraded",
+                "marks": float(g.raw_score) if g else None,
+                "adjustedMarks": float(g.adjusted_score) if g else None,
+                "feedback": g.feedback if g else None,
+                "gradedAt": iso(g.graded_at) if g else None,
+                "canGrade": a.section_id in gradable,
+            }
+        )
     return out
 
 
@@ -2372,8 +3225,12 @@ def grading_queue(db: Session, p: Principal) -> list[dict[str, Any]]:
         return []
     gradable = set(db.scalars(section_ids_stmt(p, "submission.grade")))
     rows = db.execute(
-        join_section_course(select(Submission, Assessment, Course.code).join(Assessment, Assessment.id == Submission.assessment_id))
-        .where(Assessment.section_id.in_(sections)).order_by(Submission.submitted_at).limit(1000)
+        join_section_course(
+            select(Submission, Assessment, Course.code).join(Assessment, Assessment.id == Submission.assessment_id)
+        )
+        .where(Assessment.section_id.in_(sections))
+        .order_by(Submission.submitted_at)
+        .limit(1000)
     ).all()
     return _queue_cards(db, [tuple(r) for r in rows], gradable)  # type: ignore[misc]
 
@@ -2392,7 +3249,9 @@ def grade_submission(db: Session, p: Principal, submission_id: uuid.UUID, raw: f
     now, first = utcnow(), sub.grade is None
     adjusted = h.adjusted_score(raw, sub.penalty_percent, sub.waived)
     if sub.grade is None:
-        sub.grade = Grade(submission_id=sub.id, raw_score=raw, adjusted_score=adjusted, feedback=feedback, graded_at=now)
+        sub.grade = Grade(
+            submission_id=sub.id, raw_score=raw, adjusted_score=adjusted, feedback=feedback, graded_at=now
+        )
     else:
         sub.grade.raw_score, sub.grade.adjusted_score, sub.grade.version = raw, adjusted, sub.grade.version + 1
         sub.grade.feedback = feedback or sub.grade.feedback
@@ -2405,8 +3264,16 @@ def grade_submission(db: Session, p: Principal, submission_id: uuid.UUID, raw: f
         ctx = {"title": a.title, "course": course.code}
         h.notify(db, student, "grade_posted", ctx, data={"assessment_id": str(a.id)}, idempotency_key=f"grade:{sub.id}")
         h.notify_guardians(db, student, "grade_posted", ctx, "grades", key=f"grade:{sub.id}")
-    h.audit(db, p, "academic.graded", "academic", "Grade recorded" if first else "Grade updated", target_type="submission",
-            target_id=sub.id, meta={"raw": raw, "adjusted": adjusted})
+    h.audit(
+        db,
+        p,
+        "academic.graded",
+        "academic",
+        "Grade recorded" if first else "Grade updated",
+        target_type="submission",
+        target_id=sub.id,
+        meta={"raw": raw, "adjusted": adjusted},
+    )
     db.flush()
     return _queue_cards(db, [(sub, a, course.code)], {a.section_id})[0]
 
@@ -2423,8 +3290,16 @@ def waive_penalty(db: Session, p: Principal, submission_id: uuid.UUID, reason: s
     sub.waived, sub.waiver_reason, sub.waived_by = True, reason.strip(), p.id
     if sub.grade is not None:
         sub.grade.adjusted_score = sub.grade.raw_score
-    h.audit(db, p, "academic.penalty_waived", "academic", "Late penalty waived", target_type="submission",
-            target_id=sub.id, meta={"reason": reason, "penalty_percent": sub.penalty_percent})
+    h.audit(
+        db,
+        p,
+        "academic.penalty_waived",
+        "academic",
+        "Late penalty waived",
+        target_type="submission",
+        target_id=sub.id,
+        meta={"reason": reason, "penalty_percent": sub.penalty_percent},
+    )
     return {"id": str(sub.id), "waived": True}
 
 
@@ -2437,8 +3312,16 @@ def set_late_policy(db: Session, p: Principal, assessment_id: uuid.UUID, values:
     before = h.late_policy_dict(a)
     h.apply_late_policy(a, values)
     a.version += 1
-    h.audit(db, p, "academic.late_policy_changed", "academic", "Late policy changed", target_type="assessment",
-            target_id=a.id, meta={"before": before, "after": values})
+    h.audit(
+        db,
+        p,
+        "academic.late_policy_changed",
+        "academic",
+        "Late policy changed",
+        target_type="assessment",
+        target_id=a.id,
+        meta={"before": before, "after": values},
+    )
     db.flush()
     return assessment_detail(db, a)
 
@@ -2447,12 +3330,22 @@ def late_submissions(db: Session, p: Principal, assessment_id: uuid.UUID) -> lis
     a = h.assessment_or_404(db, p, assessment_id)
     require_section(db, p, "penalty.waive", a.section_id)
     rows = db.execute(
-        select(Submission, User.full_name).join(User, User.id == Submission.student_id)
-        .where(Submission.assessment_id == a.id, Submission.is_late.is_(True)).order_by(Submission.submitted_at)
+        select(Submission, User.full_name)
+        .join(User, User.id == Submission.student_id)
+        .where(Submission.assessment_id == a.id, Submission.is_late.is_(True))
+        .order_by(Submission.submitted_at)
     )
-    return [{"submissionId": str(s.id), "studentName": name, "submittedAt": iso(s.submitted_at),
-             "penaltyPercent": float(s.penalty_percent or 0), "waived": bool(s.waived), "waiverReason": s.waiver_reason or ""}
-            for s, name in rows]
+    return [
+        {
+            "submissionId": str(s.id),
+            "studentName": name,
+            "submittedAt": iso(s.submitted_at),
+            "penaltyPercent": float(s.penalty_percent or 0),
+            "waived": bool(s.waived),
+            "waiverReason": s.waiver_reason or "",
+        }
+        for s, name in rows
+    ]
 
 
 # ============================================================
@@ -2466,23 +3359,42 @@ def milestones(db: Session, p: Principal, assessment_id: uuid.UUID) -> list[dict
     ids = [m.id for m in a.milestones]
     deps: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
     if ids:
-        for m, d in db.execute(select(MilestoneDependency.milestone_id, MilestoneDependency.depends_on_id)
-                               .where(MilestoneDependency.milestone_id.in_(ids))):
+        for m, d in db.execute(
+            select(MilestoneDependency.milestone_id, MilestoneDependency.depends_on_id).where(
+                MilestoneDependency.milestone_id.in_(ids)
+            )
+        ):
             deps[m].append(d)
     by_id = {m.id: m for m in a.milestones}
     return [
-        {"id": m.id, "title": m.title, "deliverable": m.deliverable, "due_at": m.due_at, "weight": m.weight,
-         "progress": m.progress, "position": m.position, "depends_on": deps[m.id],
-         "warnings": [f"Due before its dependency '{by_id[d].title}'." for d in deps[m.id]
-                      if d in by_id and by_id[d].due_at > m.due_at]}
+        {
+            "id": m.id,
+            "title": m.title,
+            "deliverable": m.deliverable,
+            "due_at": m.due_at,
+            "weight": m.weight,
+            "progress": m.progress,
+            "position": m.position,
+            "depends_on": deps[m.id],
+            "warnings": [
+                f"Due before its dependency '{by_id[d].title}'."
+                for d in deps[m.id]
+                if d in by_id and by_id[d].due_at > m.due_at
+            ],
+        }
         for m in sorted(a.milestones, key=lambda m: (m.due_at, m.position))
     ]
 
 
-def _depends_cycle(db: Session, milestone_id: uuid.UUID, depends_on: list[uuid.UUID], siblings: list[uuid.UUID]) -> bool:
+def _depends_cycle(
+    db: Session, milestone_id: uuid.UUID, depends_on: list[uuid.UUID], siblings: list[uuid.UUID]
+) -> bool:
     graph: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
-    for m, d in db.execute(select(MilestoneDependency.milestone_id, MilestoneDependency.depends_on_id)
-                           .where(MilestoneDependency.milestone_id.in_(siblings))):
+    for m, d in db.execute(
+        select(MilestoneDependency.milestone_id, MilestoneDependency.depends_on_id).where(
+            MilestoneDependency.milestone_id.in_(siblings)
+        )
+    ):
         graph[m].add(d)
     graph[milestone_id] = set(depends_on)
     seen: set[uuid.UUID] = set()
@@ -2497,8 +3409,14 @@ def _depends_cycle(db: Session, milestone_id: uuid.UUID, depends_on: list[uuid.U
     return False
 
 
-def save_milestone(db: Session, p: Principal, fields: dict[str, Any], *, assessment_id: uuid.UUID | None = None,
-                   milestone_id: uuid.UUID | None = None) -> list[dict[str, Any]]:
+def save_milestone(
+    db: Session,
+    p: Principal,
+    fields: dict[str, Any],
+    *,
+    assessment_id: uuid.UUID | None = None,
+    milestone_id: uuid.UUID | None = None,
+) -> list[dict[str, Any]]:
     """Create (assessment_id) or edit (milestone_id) a project milestone; dependencies may not form a loop."""
     milestone = db.get(Milestone, milestone_id) if milestone_id else None
     if milestone_id and milestone is None:
@@ -2523,8 +3441,15 @@ def save_milestone(db: Session, p: Principal, fields: dict[str, Any], *, assessm
         raise ValidationFailed("These dependencies would create a loop.", code="DEPENDENCY_CYCLE")
     db.execute(delete(MilestoneDependency).where(MilestoneDependency.milestone_id == milestone.id))
     db.add_all(MilestoneDependency(milestone_id=milestone.id, depends_on_id=d) for d in depends_on)
-    h.audit(db, p, "academic.milestone_saved", "academic", f"Milestone '{milestone.title}' saved",
-            target_type="assessment", target_id=a.id)
+    h.audit(
+        db,
+        p,
+        "academic.milestone_saved",
+        "academic",
+        f"Milestone '{milestone.title}' saved",
+        target_type="assessment",
+        target_id=a.id,
+    )
     db.flush()
     db.refresh(a)
     return milestones(db, p, a.id)
@@ -2545,15 +3470,27 @@ def _enrolled_assessment(db: Session, p: Principal, assessment_id: uuid.UUID) ->
 def my_estimate(db: Session, p: Principal, assessment_id: uuid.UUID) -> dict[str, Any]:
     """The student's own estimate (with history) beside the instructor's, their reported and timed hours."""
     a = _enrolled_assessment(db, p, assessment_id)
-    rows = db.scalars(select(StudentEstimate).where(StudentEstimate.student_id == p.id, StudentEstimate.assessment_id == a.id)
-                      .order_by(StudentEstimate.created_at.desc()))
+    rows = db.scalars(
+        select(StudentEstimate)
+        .where(StudentEstimate.student_id == p.id, StudentEstimate.assessment_id == a.id)
+        .order_by(StudentEstimate.created_at.desc())
+    )
     history = [{"hours": r.hours, "note": r.note, "at": r.created_at} for r in rows]
     reported = db.scalar(select(EffortLog.hours).where(EffortLog.student_id == p.id, EffortLog.assessment_id == a.id))
-    timed = db.scalar(select(func.coalesce(func.sum(TimeEntry.accumulated_seconds), 0)).where(
-        TimeEntry.student_id == p.id, TimeEntry.assessment_id == a.id)) or 0
+    timed = (
+        db.scalar(
+            select(func.coalesce(func.sum(TimeEntry.accumulated_seconds), 0)).where(
+                TimeEntry.student_id == p.id, TimeEntry.assessment_id == a.id
+            )
+        )
+        or 0
+    )
     return {
-        "assessment_id": a.id, "current": history[0] if history else None, "history": history,
-        "instructor_hours": float(a.estimated_effort_hours or 0), "reported_actual_hours": reported,
+        "assessment_id": a.id,
+        "current": history[0] if history else None,
+        "history": history,
+        "instructor_hours": float(a.estimated_effort_hours or 0),
+        "reported_actual_hours": reported,
         "timer_hours": round(timed / 3600, 2),
     }
 
@@ -2563,10 +3500,18 @@ def set_my_estimate(db: Session, p: Principal, assessment_id: uuid.UUID, hours: 
     a = _enrolled_assessment(db, p, assessment_id)
     if a.state != "published" or a.canceled_at is not None:
         raise Conflict("You can estimate published assessments only.", code="NOT_PUBLISHED")
-    latest = db.scalar(select(StudentEstimate).where(StudentEstimate.student_id == p.id, StudentEstimate.assessment_id == a.id)
-                       .order_by(StudentEstimate.created_at.desc()).limit(1))
+    latest = db.scalar(
+        select(StudentEstimate)
+        .where(StudentEstimate.student_id == p.id, StudentEstimate.assessment_id == a.id)
+        .order_by(StudentEstimate.created_at.desc())
+        .limit(1)
+    )
     if latest is None or latest.hours != hours or latest.note != note.strip():
-        db.add(StudentEstimate(assessment_id=a.id, student_id=p.id, hours=hours, note=note.strip()[:300], created_at=utcnow()))
+        db.add(
+            StudentEstimate(
+                assessment_id=a.id, student_id=p.id, hours=hours, note=note.strip()[:300], created_at=utcnow()
+            )
+        )
         db.flush()
     return my_estimate(db, p, assessment_id)
 
@@ -2576,14 +3521,24 @@ def estimate_summary(db: Session, p: Principal, assessment_id: uuid.UUID) -> dic
     a = h.assessment_or_404(db, p, assessment_id)
     require_section(db, p, "assessment.read", a.section_id)
     latest = (
-        select(StudentEstimate.hours,
-               func.row_number().over(partition_by=StudentEstimate.student_id, order_by=StudentEstimate.created_at.desc()).label("rn"))
-        .where(StudentEstimate.assessment_id == a.id).subquery()
+        select(
+            StudentEstimate.hours,
+            func.row_number()
+            .over(partition_by=StudentEstimate.student_id, order_by=StudentEstimate.created_at.desc())
+            .label("rn"),
+        )
+        .where(StudentEstimate.assessment_id == a.id)
+        .subquery()
     )
     hours = [float(x) for x in db.scalars(select(latest.c.hours).where(latest.c.rn == 1))]
     min_n = int(get_setting(db, a.institution_id, "analytics.min_cohort_size"))
-    out: dict[str, Any] = {"assessment_id": a.id, "instructor_hours": float(a.estimated_effort_hours or 0),
-                           "students": len(hours), "suppressed": len(hours) < min_n, "min_cohort": min_n}
+    out: dict[str, Any] = {
+        "assessment_id": a.id,
+        "instructor_hours": float(a.estimated_effort_hours or 0),
+        "students": len(hours),
+        "suppressed": len(hours) < min_n,
+        "min_cohort": min_n,
+    }
     if hours and not out["suppressed"]:
         out["median_hours"] = round(statistics.median(hours), 1)
         out["mean_hours"] = round(statistics.fmean(hours), 1)
@@ -2600,29 +3555,63 @@ def workload_by_course(db: Session, p: Principal) -> list[dict[str, Any]]:
     logged (timer entries plus reported effort). Staff see the mean per student in their sections."""
     students = h.workload_students(db, p)
     own = len(students) == 1 and students[0].id == p.id
-    sections = (list(db.scalars(enrolled_section_ids_stmt(p.id))) if own
-                else list(db.scalars(section_ids_stmt(p, "workload.read"))))
+    sections = (
+        list(db.scalars(enrolled_section_ids_stmt(p.id)))
+        if own
+        else list(db.scalars(section_ids_stmt(p, "workload.read")))
+    )
     if not sections:
         return []
     now, ids = utcnow(), [s.id for s in students]
     window = (Assessment.due_at >= now - timedelta(days=28)) & (Assessment.due_at < now + timedelta(days=28))
-    estimated = dict(db.execute(
-        select(Assessment.section_id, func.sum(Assessment.estimated_effort_hours))
-        .where(Assessment.section_id.in_(sections), Assessment.state == "published", Assessment.canceled_at.is_(None), window)
-        .group_by(Assessment.section_id)).tuples().all())
-    timed = dict(db.execute(
-        select(Assessment.section_id, func.sum(TimeEntry.accumulated_seconds))
-        .join(Assessment, Assessment.id == TimeEntry.assessment_id)
-        .where(Assessment.section_id.in_(sections), TimeEntry.student_id.in_(ids)).group_by(Assessment.section_id)).tuples().all())
-    reported = dict(db.execute(
-        select(Assessment.section_id, func.sum(EffortLog.hours)).join(Assessment, Assessment.id == EffortLog.assessment_id)
-        .where(Assessment.section_id.in_(sections), EffortLog.student_id.in_(ids)).group_by(Assessment.section_id)).tuples().all())
-    rows = []
+    estimated = dict(
+        db.execute(
+            select(Assessment.section_id, func.sum(Assessment.estimated_effort_hours))
+            .where(
+                Assessment.section_id.in_(sections),
+                Assessment.state == "published",
+                Assessment.canceled_at.is_(None),
+                window,
+            )
+            .group_by(Assessment.section_id)
+        )
+        .tuples()
+        .all()
+    )
+    timed = dict(
+        db.execute(
+            select(Assessment.section_id, func.sum(TimeEntry.accumulated_seconds))
+            .join(Assessment, Assessment.id == TimeEntry.assessment_id)
+            .where(Assessment.section_id.in_(sections), TimeEntry.student_id.in_(ids))
+            .group_by(Assessment.section_id)
+        )
+        .tuples()
+        .all()
+    )
+    reported = dict(
+        db.execute(
+            select(Assessment.section_id, func.sum(EffortLog.hours))
+            .join(Assessment, Assessment.id == EffortLog.assessment_id)
+            .where(Assessment.section_id.in_(sections), EffortLog.student_id.in_(ids))
+            .group_by(Assessment.section_id)
+        )
+        .tuples()
+        .all()
+    )
+    rows: list[dict[str, Any]] = []
     for section in db.scalars(select(Section).where(Section.id.in_(sections)).options(selectinload(Section.course))):
         actual = (timed.get(section.id) or 0) / 3600 + float(reported.get(section.id) or 0)
-        rows.append({"courseId": str(section.id), "courseCode": section.course.code, "courseName": section.course.title,
-                     "courseColor": section.course.color, "estimatedHours": round(float(estimated.get(section.id) or 0), 1),
-                     "actualHours": round(actual / max(1, len(ids)), 1), "percentage": 0.0})
+        rows.append(
+            {
+                "courseId": str(section.id),
+                "courseCode": section.course.code,
+                "courseName": section.course.title,
+                "courseColor": section.course.color,
+                "estimatedHours": round(float(estimated.get(section.id) or 0), 1),
+                "actualHours": round(actual / max(1, len(ids)), 1),
+                "percentage": 0.0,
+            }
+        )
     total = sum(r["estimatedHours"] for r in rows) or 1.0
     for r in rows:
         r["percentage"] = round(100 * r["estimatedHours"] / total, 1)
@@ -2666,10 +3655,17 @@ def workload_week(db: Session, p: Principal, week: str | None) -> dict[str, Any]
                 due[it.course_code][offset].add(it.title)
     n = max(1, len(students))
     return {
-        "weekStart": first.isoformat(), "days": [(first + timedelta(days=i)).isoformat() for i in range(7)],
+        "weekStart": first.isoformat(),
+        "days": [(first + timedelta(days=i)).isoformat() for i in range(7)],
         "students": len(students),
-        "rows": [{"course": code, "hours": [round(x / n, 1) for x in hours[code]], "deadlines": [sorted(d) for d in due[code]]}
-                 for code in sorted(set(hours) | set(due))],
+        "rows": [
+            {
+                "course": code,
+                "hours": [round(x / n, 1) for x in hours[code]],
+                "deadlines": [sorted(d) for d in due[code]],
+            }
+            for code in sorted(set(hours) | set(due))
+        ],
     }
 
 
@@ -2680,7 +3676,9 @@ def workload_monthly(db: Session, p: Principal) -> dict[str, Any]:
     year = utcnow().astimezone(tz).year
     hours: dict[str, list[float]] = defaultdict(lambda: [0.0] * 12)
     due: dict[str, list[set[Any]]] = defaultdict(lambda: [set() for _ in range(12)])
-    items_by_student = student_work_items(db, students, datetime(year, 1, 1, tzinfo=tz), datetime(year + 1, 1, 1, tzinfo=tz))
+    items_by_student = student_work_items(
+        db, students, datetime(year, 1, 1, tzinfo=tz), datetime(year + 1, 1, 1, tzinfo=tz)
+    )
     for items in items_by_student.values():
         for it in items:
             local = it.due_at.astimezone(tz)
@@ -2688,9 +3686,14 @@ def workload_monthly(db: Session, p: Principal) -> dict[str, Any]:
                 hours[it.course_code][local.month - 1] += float(it.effort_hours or 0)
                 due[it.course_code][local.month - 1].add(it.id)
     n = max(1, len(students))
-    return {"year": year, "students": len(students),
-            "rows": [{"course": code, "hours": [round(x / n, 1) for x in hours[code]], "deadlines": [len(d) for d in due[code]]}
-                     for code in sorted(hours)]}
+    return {
+        "year": year,
+        "students": len(students),
+        "rows": [
+            {"course": code, "hours": [round(x / n, 1) for x in hours[code]], "deadlines": [len(d) for d in due[code]]}
+            for code in sorted(hours)
+        ],
+    }
 
 
 def coordinator_calendar(db: Session, p: Principal, month: str | None) -> dict[str, Any]:
@@ -2701,9 +3704,17 @@ def coordinator_calendar(db: Session, p: Principal, month: str | None) -> dict[s
     for a, course in h.deadlines_in(db, sections, h.local_midnight(first, tz), h.local_midnight(after, tz)):
         by_day[a.due_at.astimezone(tz).date()].append({"course": course.code, "title": a.title, "kind": a.kind})
     days = [first + timedelta(days=i) for i in range((after - first).days)]
-    return {"month": f"{first:%Y-%m}",
-            "days": [{"date": d.isoformat(), "count": len(by_day[d]),
-                      "items": sorted(by_day[d], key=lambda x: (x["course"], x["title"]))[:12]} for d in days]}
+    return {
+        "month": f"{first:%Y-%m}",
+        "days": [
+            {
+                "date": d.isoformat(),
+                "count": len(by_day[d]),
+                "items": sorted(by_day[d], key=lambda x: (x["course"], x["title"]))[:12],
+            }
+            for d in days
+        ],
+    }
 
 
 def coordinator_heatmap(db: Session, p: Principal, week: str | None) -> list[dict[str, Any]]:
@@ -2713,8 +3724,17 @@ def coordinator_heatmap(db: Session, p: Principal, week: str | None) -> list[dic
     first = h.week_start_of(week, utcnow().astimezone(tz).date())
     rows: dict[str, dict[str, Any]] = {}
     for section in db.scalars(select(Section).where(Section.id.in_(sections)).options(selectinload(Section.course))):
-        rows.setdefault(section.course.code, {"course": section.course.code, "color": section.course.color, "days": [0] * 7,
-                                              "months": [0] * 12, "year": first.year, "weekStart": first.isoformat()})
+        rows.setdefault(
+            section.course.code,
+            {
+                "course": section.course.code,
+                "color": section.course.color,
+                "days": [0] * 7,
+                "months": [0] * 12,
+                "year": first.year,
+                "weekStart": first.isoformat(),
+            },
+        )
     year_start = datetime(first.year, 1, 1, tzinfo=tz)
     for a, course in h.deadlines_in(db, sections, year_start, datetime(first.year + 1, 1, 1, tzinfo=tz)):
         local = a.due_at.astimezone(tz)
@@ -2729,11 +3749,27 @@ def coordinator_heatmap(db: Session, p: Principal, week: str | None) -> list[dic
 # ============================================================
 
 
-def _clash_card(card_id: str, severity: str, title: str, kind: str, courses: list[str], deadlines: list[tuple[str, datetime]],
-                hours: float, recommendation: str) -> dict[str, Any]:
-    return {"id": card_id, "severity": severity, "title": title, "type": kind, "affectedCourses": courses,
-            "conflictingDeadlines": [{"title": t, "dueAt": iso(d)} for t, d in deadlines],
-            "combinedWorkloadHours": round(hours, 1), "recommendation": recommendation, "suggestedAlternativeDates": []}
+def _clash_card(
+    card_id: str,
+    severity: str,
+    title: str,
+    kind: str,
+    courses: list[str],
+    deadlines: list[tuple[str, datetime]],
+    hours: float,
+    recommendation: str,
+) -> dict[str, Any]:
+    return {
+        "id": card_id,
+        "severity": severity,
+        "title": title,
+        "type": kind,
+        "affectedCourses": courses,
+        "conflictingDeadlines": [{"title": t, "dueAt": iso(d)} for t, d in deadlines],
+        "combinedWorkloadHours": round(hours, 1),
+        "recommendation": recommendation,
+        "suggestedAlternativeDates": [],
+    }
 
 
 def clash_alerts(db: Session, p: Principal) -> list[dict[str, Any]]:
@@ -2745,11 +3781,25 @@ def clash_alerts(db: Session, p: Principal) -> list[dict[str, Any]]:
     sections = set(db.scalars(section_ids_stmt(p, "workload.read")))
     if not sections:
         raise PermissionDenied()
-    records = list(db.scalars(select(ClashRecord).where(ClashRecord.institution_id == p.institution_id)
-                              .order_by(ClashRecord.detected_at.desc()).limit(200)))
+    records = list(
+        db.scalars(
+            select(ClashRecord)
+            .where(ClashRecord.institution_id == p.institution_id)
+            .order_by(ClashRecord.detected_at.desc())
+            .limit(200)
+        )
+    )
     ids = {r.assessment_a_id for r in records} | {r.assessment_b_id for r in records}
-    rows = {a.id: (a, code) for a, code in db.execute(
-        join_section_course(select(Assessment, Course.code)).where(Assessment.id.in_(ids)))} if ids else {}
+    rows = (
+        {
+            a.id: (a, code)
+            for a, code in db.execute(
+                join_section_course(select(Assessment, Course.code)).where(Assessment.id.in_(ids))
+            )
+        }
+        if ids
+        else {}
+    )
     out = []
     for r in records:
         if r.assessment_a_id not in rows or r.assessment_b_id not in rows:
@@ -2759,74 +3809,119 @@ def clash_alerts(db: Session, p: Principal) -> list[dict[str, Any]]:
             continue
         exam = "exam" in (a.kind, b.kind)
         severity = "critical" if exam or r.affected_students >= 20 else "high" if r.affected_students >= 5 else "medium"
-        out.append(_clash_card(str(r.id), severity, f"{code_a} {a.title} / {code_b} {b.title}: {r.affected_students} students affected",
-                               "exam_clash" if exam else "deadline_24h", sorted({code_a, code_b}),
-                               [(a.title, a.due_at), (b.title, b.due_at)],
-                               float(a.estimated_effort_hours + b.estimated_effort_hours),
-                               r.note or "Ask one instructor to move a deadline (deadline swap)."))
+        out.append(
+            _clash_card(
+                str(r.id),
+                severity,
+                f"{code_a} {a.title} / {code_b} {b.title}: {r.affected_students} students affected",
+                "exam_clash" if exam else "deadline_24h",
+                sorted({code_a, code_b}),
+                [(a.title, a.due_at), (b.title, b.due_at)],
+                float(a.estimated_effort_hours + b.estimated_effort_hours),
+                r.note or "Ask one instructor to move a deadline (deadline swap).",
+            )
+        )
     return out
 
 
 def _student_clashes(db: Session, p: Principal, window: int) -> list[dict[str, Any]]:
     now, tz = utcnow(), zone(p.user.timezone)
     first = week_start(now.astimezone(tz).date())
-    all_items = student_work_items(db, [p.user], now - timedelta(days=7), now + timedelta(days=42), include_submitted=False)[p.id]
+    all_items = student_work_items(
+        db, [p.user], now - timedelta(days=7), now + timedelta(days=42), include_submitted=False
+    )[p.id]
     items = sorted((i for i in all_items if i.kind != "task" and i.due_at >= now), key=lambda i: i.due_at)
     out = []
     for n, a in enumerate(items):
-        for b in items[n + 1:]:
+        for b in items[n + 1 :]:
             if (b.due_at - a.due_at).total_seconds() > window * 3600:
                 break
             if a.course_code == b.course_code:
                 continue
             exam = "exam" in (a.kind, b.kind)
-            out.append(_clash_card(f"c-{a.id}-{b.id}", "critical" if exam or (a.major and b.major) else "high",
-                                   f"{a.course_code} and {b.course_code} due within {window} h",
-                                   "exam_clash" if exam else "deadline_24h", [a.course_code, b.course_code],
-                                   [(a.title, a.due_at), (b.title, b.due_at)], a.effort_hours + b.effort_hours,
-                                   f"Start {a.title} early, or request an extension if both can't fit."))
+            out.append(
+                _clash_card(
+                    f"c-{a.id}-{b.id}",
+                    "critical" if exam or (a.major and b.major) else "high",
+                    f"{a.course_code} and {b.course_code} due within {window} h",
+                    "exam_clash" if exam else "deadline_24h",
+                    [a.course_code, b.course_code],
+                    [(a.title, a.due_at), (b.title, b.due_at)],
+                    a.effort_hours + b.effort_hours,
+                    f"Start {a.title} early, or request an extension if both can't fit.",
+                )
+            )
     for k in range(4):
         week = h.week_summary(db, p.user, first + timedelta(weeks=k), all_items)
         if week["level"] == "overloaded" or week["stacked"]:
             start = h.local_midnight(week["week_start"], tz)
             in_week = [i for i in items if start <= i.due_at < start + timedelta(days=7)]
             overloaded = week["level"] == "overloaded"
-            out.append(_clash_card(
-                f"w-{week['week_start']}", "high" if overloaded else "medium",
-                f"Week of {week['week_start']:%d %b}: {week['hours']:.0f} h estimated ({week['major_due_count']} major deadlines)",
-                "excessive_workload" if overloaded else "major_assessments_week", sorted({i.course_code for i in in_week}),
-                [(i.title, i.due_at) for i in in_week], week["hours"],
-                "Spread the work across the week; your planner can schedule study blocks."))
+            out.append(
+                _clash_card(
+                    f"w-{week['week_start']}",
+                    "high" if overloaded else "medium",
+                    f"Week of {week['week_start']:%d %b}: {week['hours']:.0f} h estimated ({week['major_due_count']} major deadlines)",
+                    "excessive_workload" if overloaded else "major_assessments_week",
+                    sorted({i.course_code for i in in_week}),
+                    [(i.title, i.due_at) for i in in_week],
+                    week["hours"],
+                    "Spread the work across the week; your planner can schedule study blocks.",
+                )
+            )
     return out
 
 
 def term_clash_pass(db: Session, institution_id: uuid.UUID, run_key: str, now: datetime | None = None) -> int:
     """Worker job: record every clashing pair of major published assessments due in the next 120 days."""
     now = now or utcnow()
-    if db.scalar(select(ClashRecord.id).where(ClashRecord.run_key == run_key, ClashRecord.institution_id == institution_id)):
+    if db.scalar(
+        select(ClashRecord.id).where(ClashRecord.run_key == run_key, ClashRecord.institution_id == institution_id)
+    ):
         return 0
     min_weight, major_kinds, window, tz_name = h.clash_settings(db, institution_id)
-    majors = [a for a in db.scalars(
-        select(Assessment).where(Assessment.institution_id == institution_id, Assessment.state == "published",
-                                 Assessment.canceled_at.is_(None), Assessment.due_at >= now - timedelta(days=1),
-                                 Assessment.due_at < now + timedelta(days=120)).order_by(Assessment.due_at))
-        if is_major(a.kind, float(a.weight), min_weight, major_kinds)]
+    majors = [
+        a
+        for a in db.scalars(
+            select(Assessment)
+            .where(
+                Assessment.institution_id == institution_id,
+                Assessment.state == "published",
+                Assessment.canceled_at.is_(None),
+                Assessment.due_at >= now - timedelta(days=1),
+                Assessment.due_at < now + timedelta(days=120),
+            )
+            .order_by(Assessment.due_at)
+        )
+        if is_major(a.kind, float(a.weight), min_weight, major_kinds)
+    ]
     members: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
     if majors:
-        for sid, student in db.execute(select(Enrollment.section_id, Enrollment.student_id).where(
-                Enrollment.section_id.in_({a.section_id for a in majors}), Enrollment.status == "active")):
+        for sid, student in db.execute(
+            select(Enrollment.section_id, Enrollment.student_id).where(
+                Enrollment.section_id.in_({a.section_id for a in majors}), Enrollment.status == "active"
+            )
+        ):
             members[sid].add(student)
     count = 0
     for n, a in enumerate(majors):
-        for b in majors[n + 1:]:
+        for b in majors[n + 1 :]:
             if b.due_at - a.due_at > timedelta(hours=max(window, 48)):
                 break  # sorted by due date: nothing later can clash with `a`
             if a.section_id == b.section_id or not deadlines_clash(a.due_at, b.due_at, window, tz_name):
                 continue
             overlap = len(members[a.section_id] & members[b.section_id])
             if overlap:
-                db.add(ClashRecord(institution_id=institution_id, run_key=run_key, assessment_a_id=a.id,
-                                   assessment_b_id=b.id, affected_students=overlap, detected_at=now))
+                db.add(
+                    ClashRecord(
+                        institution_id=institution_id,
+                        run_key=run_key,
+                        assessment_a_id=a.id,
+                        assessment_b_id=b.id,
+                        affected_students=overlap,
+                        detected_at=now,
+                    )
+                )
                 count += 1
     db.flush()
     return count
@@ -2840,8 +3935,13 @@ def term_clash_pass(db: Session, institution_id: uuid.UUID, run_key: str, now: d
 def study_blocks(db: Session, p: Principal) -> list[dict[str, Any]]:
     p.require("studyplan.manage")
     now = utcnow()
-    blocks = list(db.scalars(select(StudyBlock).where(StudyBlock.student_id == p.id, StudyBlock.end_at >= now - timedelta(days=7))
-                             .order_by(StudyBlock.start_at)))
+    blocks = list(
+        db.scalars(
+            select(StudyBlock)
+            .where(StudyBlock.student_id == p.id, StudyBlock.end_at >= now - timedelta(days=7))
+            .order_by(StudyBlock.start_at)
+        )
+    )
     return h.block_cards(db, blocks, zone(p.user.timezone), now)
 
 
@@ -2851,42 +3951,85 @@ def regenerate_plan(db: Session, p: Principal, horizon_days: int = 28) -> dict[s
     p.require("studyplan.manage")
     student, now = p.user, utcnow()
     prefs = h.preferences_for(db, student.id)
-    db.execute(delete(StudyBlock).where(StudyBlock.student_id == student.id, StudyBlock.locked.is_(False),
-                                        StudyBlock.status == "suggested", StudyBlock.start_at >= now))
+    db.execute(
+        delete(StudyBlock).where(
+            StudyBlock.student_id == student.id,
+            StudyBlock.locked.is_(False),
+            StudyBlock.status == "suggested",
+            StudyBlock.start_at >= now,
+        )
+    )
     kept = db.scalars(select(StudyBlock).where(StudyBlock.student_id == student.id, StudyBlock.end_at > now)).all()
     planned: dict[uuid.UUID, float] = defaultdict(float)
     for b in kept:
         if b.assessment_id:
             planned[b.assessment_id] += (b.end_at - b.start_at).total_seconds() / 3600
-    logged = dict(db.execute(select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds))
-                             .where(TimeEntry.student_id == student.id).group_by(TimeEntry.assessment_id)).tuples().all())
-    upcoming = student_work_items(db, [student], now, now + timedelta(days=horizon_days), include_submitted=False)[student.id]
+    logged = dict(
+        db.execute(
+            select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds))
+            .where(TimeEntry.student_id == student.id)
+            .group_by(TimeEntry.assessment_id)
+        )
+        .tuples()
+        .all()
+    )
+    upcoming = student_work_items(db, [student], now, now + timedelta(days=horizon_days), include_submitted=False)[
+        student.id
+    ]
     items = []
     for it in upcoming:
-        remaining = it.effort_hours - (logged.get(it.id) or 0) / 3600 - planned[it.id] if it.source == "assessment" else 0
+        remaining = (
+            it.effort_hours - (logged.get(it.id) or 0) / 3600 - planned[it.id] if it.source == "assessment" else 0
+        )
         if remaining > 0 and it.due_at > now:
             items.append(PlanItem(it.id, it.title, it.due_at, remaining))
     settings = PlanPrefs(
-        block_minutes=prefs.study_block_minutes or 60, study_days=frozenset(prefs.study_days or range(7)),
-        window_start=parse_hhmm(prefs.study_window_start) or time(8), window_end=parse_hhmm(prefs.study_window_end) or time(22),
-        quiet_start=parse_hhmm(prefs.quiet_hours_start), quiet_end=parse_hhmm(prefs.quiet_hours_end),
+        block_minutes=prefs.study_block_minutes or 60,
+        study_days=frozenset(prefs.study_days or range(7)),
+        window_start=parse_hhmm(prefs.study_window_start) or time(8),
+        window_end=parse_hhmm(prefs.study_window_end) or time(22),
+        quiet_start=parse_hhmm(prefs.quiet_hours_start),
+        quiet_end=parse_hhmm(prefs.quiet_hours_end),
         daily_max_hours=prefs.daily_available_hours or 4.0,
         buffer_hours=int(get_setting(db, student.institution_id, "studyplan.buffer_hours")),
     )
     busy = h.class_meetings(db, student, now, now + timedelta(days=horizon_days))
-    result = plan_study_blocks(items, settings, zone(student.timezone), now, busy, [(b.start_at, b.end_at) for b in kept])
+    result = plan_study_blocks(
+        items, settings, zone(student.timezone), now, busy, [(b.start_at, b.end_at) for b in kept]
+    )
     titles = {i.assessment_id: i.title for i in items}
-    unscheduled = [{"assessment_id": str(k), "title": titles.get(k, ""), "hours": v} for k, v in result.unscheduled.items()]
-    db.execute(update(StudyPlan).where(StudyPlan.student_id == student.id, StudyPlan.status == "active").values(status="superseded"))
-    plan = StudyPlan(student_id=student.id, status="active", horizon_start=now, horizon_end=now + timedelta(days=horizon_days),
-                     blocks_created=len(result.blocks), blocks_kept=len(kept), unscheduled=unscheduled, notes=list(result.notes))
+    unscheduled = [
+        {"assessment_id": str(k), "title": titles.get(k, ""), "hours": v} for k, v in result.unscheduled.items()
+    ]
+    db.execute(
+        update(StudyPlan)
+        .where(StudyPlan.student_id == student.id, StudyPlan.status == "active")
+        .values(status="superseded")
+    )
+    plan = StudyPlan(
+        student_id=student.id,
+        status="active",
+        horizon_start=now,
+        horizon_end=now + timedelta(days=horizon_days),
+        blocks_created=len(result.blocks),
+        blocks_kept=len(kept),
+        unscheduled=unscheduled,
+        notes=list(result.notes),
+    )
     db.add(plan)
     db.flush()
-    db.add_all(StudyBlock(student_id=student.id, plan_id=plan.id, assessment_id=aid, start_at=s, end_at=e, status="suggested")
-               for aid, s, e in result.blocks)
+    db.add_all(
+        StudyBlock(student_id=student.id, plan_id=plan.id, assessment_id=aid, start_at=s, end_at=e, status="suggested")
+        for aid, s, e in result.blocks
+    )
     db.flush()
-    return {"plan_id": str(plan.id), "created": len(result.blocks), "kept": len(kept), "unscheduled": unscheduled,
-            "notes": result.notes}
+    return {
+        "plan_id": str(plan.id),
+        "created": len(result.blocks),
+        "kept": len(kept),
+        "unscheduled": unscheduled,
+        "notes": result.notes,
+    }
 
 
 def accept_block(db: Session, p: Principal, block_id: uuid.UUID) -> dict[str, Any]:
@@ -2908,8 +4051,14 @@ def move_block(db: Session, p: Principal, block_id: uuid.UUID, day: str, start: 
         raise ValidationFailed("Give a valid date and times.") from exc
     if end_at <= start_at or end_at - start_at > timedelta(hours=6):
         raise ValidationFailed("A study block must end after it starts and be at most 6 hours.")
-    overlap = db.scalar(select(StudyBlock.id).where(StudyBlock.student_id == p.id, StudyBlock.id != block.id,
-                                                    StudyBlock.start_at < end_at, StudyBlock.end_at > start_at))
+    overlap = db.scalar(
+        select(StudyBlock.id).where(
+            StudyBlock.student_id == p.id,
+            StudyBlock.id != block.id,
+            StudyBlock.start_at < end_at,
+            StudyBlock.end_at > start_at,
+        )
+    )
     if overlap:
         raise Conflict("That time overlaps another study block. Choose a free time.", code="BLOCK_OVERLAP")
     block.start_at, block.end_at, block.locked = start_at, end_at, True
@@ -2930,24 +4079,52 @@ def delete_block(db: Session, p: Principal, block_id: uuid.UUID) -> dict[str, An
 def instructor_workload(db: Session, p: Principal) -> list[dict[str, Any]]:
     """Estimated weekly hours per instructor: timetabled contact hours, 1.5 h preparation per section and
     15 minutes per ungraded submission (a planning estimate, not a time record)."""
-    sections = set(db.scalars(section_ids_stmt(p, "workload.read"))) | set(db.scalars(section_ids_stmt(p, "analytics.read")))
+    sections = set(db.scalars(section_ids_stmt(p, "workload.read"))) | set(
+        db.scalars(section_ids_stmt(p, "analytics.read"))
+    )
     if not sections:
         raise PermissionDenied()
     assignments = db.execute(
-        select(InstructorAssignment, User, Section).join(User, User.id == InstructorAssignment.instructor_id)
-        .join(Section, Section.id == InstructorAssignment.section_id).where(InstructorAssignment.section_id.in_(sections))
+        select(InstructorAssignment, User, Section)
+        .join(User, User.id == InstructorAssignment.instructor_id)
+        .join(Section, Section.id == InstructorAssignment.section_id)
+        .where(InstructorAssignment.section_id.in_(sections))
         .options(selectinload(Section.course).selectinload(Course.department))
     ).all()
-    students = dict(db.execute(select(Enrollment.section_id, func.count()).where(
-        Enrollment.section_id.in_(sections), Enrollment.status == "active").group_by(Enrollment.section_id)).tuples().all())
-    pending = dict(db.execute(
-        select(Assessment.section_id, func.count()).select_from(Submission).join(Assessment, Assessment.id == Submission.assessment_id)
-        .outerjoin(Grade, Grade.submission_id == Submission.id)
-        .where(Assessment.section_id.in_(sections), Grade.id.is_(None)).group_by(Assessment.section_id)).tuples().all())
+    students = dict(
+        db.execute(
+            select(Enrollment.section_id, func.count())
+            .where(Enrollment.section_id.in_(sections), Enrollment.status == "active")
+            .group_by(Enrollment.section_id)
+        )
+        .tuples()
+        .all()
+    )
+    pending = dict(
+        db.execute(
+            select(Assessment.section_id, func.count())
+            .select_from(Submission)
+            .join(Assessment, Assessment.id == Submission.assessment_id)
+            .outerjoin(Grade, Grade.submission_id == Submission.id)
+            .where(Assessment.section_id.in_(sections), Grade.id.is_(None))
+            .group_by(Assessment.section_id)
+        )
+        .tuples()
+        .all()
+    )
     per: dict[uuid.UUID, dict[str, Any]] = {}
     for _, user, section in assignments:
-        row = per.setdefault(user.id, {"instructor": user.full_name, "department": user.department or section.course.department.name,
-                                       "courses": 0, "students": 0, "pendingGrading": 0, "weeklyHours": 0.0})
+        row = per.setdefault(
+            user.id,
+            {
+                "instructor": user.full_name,
+                "department": user.department or section.course.department.name,
+                "courses": 0,
+                "students": 0,
+                "pendingGrading": 0,
+                "weeklyHours": 0.0,
+            },
+        )
         contact = 0.0
         for meeting in section.schedule or []:
             begin, finish = parse_hhmm(str(meeting.get("start"))), parse_hhmm(str(meeting.get("end")))
@@ -2968,33 +4145,61 @@ def instructor_workload(db: Session, p: Principal) -> list[dict[str, Any]]:
 
 def deadline_swaps(db: Session, p: Principal) -> list[dict[str, Any]]:
     """Deadline-change requests in the caller's sections, with same-cohort deadlines near the proposed date."""
-    sections = set(db.scalars(section_ids_stmt(p, "workload.read"))) | set(db.scalars(section_ids_stmt(p, "assessment.read")))
+    sections = set(db.scalars(section_ids_stmt(p, "workload.read"))) | set(
+        db.scalars(section_ids_stmt(p, "assessment.read"))
+    )
     if not sections:
         return []
-    return _swap_cards(db, p, DeadlineChangeRequest.assessment_id.in_(select(Assessment.id).where(Assessment.section_id.in_(sections))))
+    return _swap_cards(
+        db, p, DeadlineChangeRequest.assessment_id.in_(select(Assessment.id).where(Assessment.section_id.in_(sections)))
+    )
 
 
 def _swap_cards(db: Session, p: Principal, condition: Any) -> list[dict[str, Any]]:
     window = timedelta(hours=int(get_setting(db, p.institution_id, "clash.window_hours")))
     rows = db.execute(
-        select(DeadlineChangeRequest, Assessment, Section).join(Assessment, Assessment.id == DeadlineChangeRequest.assessment_id)
-        .join(Section, Section.id == Assessment.section_id).where(condition)
-        .options(selectinload(Section.course)).order_by(DeadlineChangeRequest.created_at.desc())
+        select(DeadlineChangeRequest, Assessment, Section)
+        .join(Assessment, Assessment.id == DeadlineChangeRequest.assessment_id)
+        .join(Section, Section.id == Assessment.section_id)
+        .where(condition)
+        .options(selectinload(Section.course))
+        .order_by(DeadlineChangeRequest.created_at.desc())
     ).all()
     names = user_names(db, {r.requested_by for r, _, _ in rows})
     out = []
     for r, a, section in rows:
-        near = db.scalars(
-            select(Course.code).join(Section, Section.course_id == Course.id).join(Assessment, Assessment.section_id == Section.id)
-            .where(Section.cohort_id == section.cohort_id, Section.id != section.id, Assessment.state == "published",
-                   Assessment.due_at > r.proposed_due_at - window, Assessment.due_at < r.proposed_due_at + window)
-        ).all() if section.cohort_id else []
-        out.append({
-            "id": str(r.id), "courseId": str(section.id), "courseCode": section.course.code, "assessmentTitle": a.title,
-            "instructor": names.get(r.requested_by, ""), "currentDeadline": iso(a.due_at), "requestedDeadline": iso(r.proposed_due_at),
-            "reason": r.reason, "status": {"open": "pending", "accepted": "approved"}.get(r.status, "rejected"),
-            "conflictsWith": sorted(set(near)), "at": iso(r.created_at), "decisionComment": r.decision_comment,
-        })
+        near = (
+            db.scalars(
+                select(Course.code)
+                .join(Section, Section.course_id == Course.id)
+                .join(Assessment, Assessment.section_id == Section.id)
+                .where(
+                    Section.cohort_id == section.cohort_id,
+                    Section.id != section.id,
+                    Assessment.state == "published",
+                    Assessment.due_at > r.proposed_due_at - window,
+                    Assessment.due_at < r.proposed_due_at + window,
+                )
+            ).all()
+            if section.cohort_id
+            else []
+        )
+        out.append(
+            {
+                "id": str(r.id),
+                "courseId": str(section.id),
+                "courseCode": section.course.code,
+                "assessmentTitle": a.title,
+                "instructor": names.get(r.requested_by, ""),
+                "currentDeadline": iso(a.due_at),
+                "requestedDeadline": iso(r.proposed_due_at),
+                "reason": r.reason,
+                "status": {"open": "pending", "accepted": "approved"}.get(r.status, "rejected"),
+                "conflictsWith": sorted(set(near)),
+                "at": iso(r.created_at),
+                "decisionComment": r.decision_comment,
+            }
+        )
     return out
 
 
@@ -3014,8 +4219,15 @@ def review_swap(db: Session, p: Principal, swap_id: uuid.UUID, decision: str, co
         _reschedule(db, p, a, swap.proposed_due_at)
     swap.status = "accepted" if decision == "approved" else "declined"
     swap.decided_by, swap.decision_comment = p.id, comment.strip()
-    h.audit(db, p, f"academic.deadline_swap_{swap.status}", "academic", f"Deadline change {swap.status}",
-            target_type="assessment", target_id=a.id)
+    h.audit(
+        db,
+        p,
+        f"academic.deadline_swap_{swap.status}",
+        "academic",
+        f"Deadline change {swap.status}",
+        target_type="assessment",
+        target_id=a.id,
+    )
     db.flush()
     return _swap_cards(db, p, DeadlineChangeRequest.id == swap.id)[0]
 
@@ -3024,8 +4236,17 @@ def deadline_distribution(db: Session, p: Principal, weeks: int = 8) -> list[dic
     sections = h.coordinated_sections(db, p)
     tz = zone(p.user.timezone)
     first = week_start(utcnow().astimezone(tz).date())
-    out = [{"week": f"W{i + 1}", "weekStart": (first + timedelta(weeks=i)).isoformat(), "assignments": 0, "quizzes": 0,
-            "exams": 0, "projects": 0} for i in range(weeks)]
+    out: list[dict[str, Any]] = [
+        {
+            "week": f"W{i + 1}",
+            "weekStart": (first + timedelta(weeks=i)).isoformat(),
+            "assignments": 0,
+            "quizzes": 0,
+            "exams": 0,
+            "projects": 0,
+        }
+        for i in range(weeks)
+    ]
     bucket = {"quiz": "quizzes", "exam": "exams", "project": "projects", "presentation": "projects"}
     start = h.local_midnight(first, tz)
     for a, _ in h.deadlines_in(db, sections, start, start + timedelta(weeks=weeks)):
@@ -3040,12 +4261,17 @@ def deadline_distribution(db: Session, p: Principal, weeks: int = 8) -> list[dic
 
 def timer_sessions(db: Session, p: Principal) -> list[dict[str, Any]]:
     p.require("studyplan.manage")
-    entries = list(db.scalars(select(TimeEntry).where(TimeEntry.student_id == p.id).order_by(TimeEntry.started_at.desc()).limit(200)))
+    entries = list(
+        db.scalars(
+            select(TimeEntry).where(TimeEntry.student_id == p.id).order_by(TimeEntry.started_at.desc()).limit(200)
+        )
+    )
     return h.timer_cards(db, entries, zone(p.user.timezone))
 
 
-def log_timer_session(db: Session, p: Principal, task_id: str, minutes: int, mode: str, title: str,
-                      when: datetime | None) -> dict[str, Any]:
+def log_timer_session(
+    db: Session, p: Principal, task_id: str, minutes: int, mode: str, title: str, when: datetime | None
+) -> dict[str, Any]:
     """Store a finished focus session as a time entry (breaks aren't study time and aren't stored)."""
     p.require("timelog.manage")
     if mode != "focus":
@@ -3062,8 +4288,16 @@ def log_timer_session(db: Session, p: Principal, task_id: str, minutes: int, mod
     end = min(when, now) if when is not None else now
     if end < now - timedelta(days=30):
         raise ValidationFailed("You can log sessions from the last 30 days.")
-    entry = TimeEntry(student_id=p.id, assessment_id=assessment_id, started_at=end - timedelta(minutes=minutes), ended_at=end,
-                      accumulated_seconds=minutes * 60, state="stopped", source="manual", note=title or "Focus session")
+    entry = TimeEntry(
+        student_id=p.id,
+        assessment_id=assessment_id,
+        started_at=end - timedelta(minutes=minutes),
+        ended_at=end,
+        accumulated_seconds=minutes * 60,
+        state="stopped",
+        source="manual",
+        note=title or "Focus session",
+    )
     db.add(entry)
     db.flush()
     return h.timer_cards(db, [entry], zone(p.user.timezone))[0]
@@ -3082,32 +4316,66 @@ def advisee_time_tracking(db: Session, p: Principal, student_id: uuid.UUID, days
     since = now - timedelta(days=days)
     logged: dict[uuid.UUID | None, float] = defaultdict(float)
     for assessment_id, seconds in db.execute(
-        select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds)).where(
-            TimeEntry.student_id == student_id, TimeEntry.state == "stopped", TimeEntry.started_at >= since)
+        select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds))
+        .where(TimeEntry.student_id == student_id, TimeEntry.state == "stopped", TimeEntry.started_at >= since)
         .group_by(TimeEntry.assessment_id)
     ):
         logged[assessment_id] = (seconds or 0) / 3600
-    items = [i for i in student_work_items(db, [student], since, now + timedelta(days=28))[student.id] if i.source == "assessment"]
-    latest = (select(StudentEstimate.assessment_id, StudentEstimate.hours,
-                     func.row_number().over(partition_by=StudentEstimate.assessment_id,
-                                            order_by=StudentEstimate.created_at.desc()).label("rn"))
-              .where(StudentEstimate.student_id == student_id).subquery())
+    items = [
+        i
+        for i in student_work_items(db, [student], since, now + timedelta(days=28))[student.id]
+        if i.source == "assessment"
+    ]
+    latest = (
+        select(
+            StudentEstimate.assessment_id,
+            StudentEstimate.hours,
+            func.row_number()
+            .over(partition_by=StudentEstimate.assessment_id, order_by=StudentEstimate.created_at.desc())
+            .label("rn"),
+        )
+        .where(StudentEstimate.student_id == student_id)
+        .subquery()
+    )
     estimates = dict(db.execute(select(latest.c.assessment_id, latest.c.hours).where(latest.c.rn == 1)).tuples().all())
-    rows = []
+    rows: list[dict[str, Any]] = []
     for it in items:
         own = estimates.get(it.id)
         estimated = float(own) if own is not None else float(it.effort_hours or 0)
         actual = round(logged.get(it.id, 0.0), 2)
-        rows.append({"assessmentId": str(it.id), "title": it.title, "courseCode": it.course_code, "dueAt": iso(it.due_at),
-                     "estimatedHours": round(estimated, 2), "estimateSource": "student" if own is not None else "instructor",
-                     "loggedHours": actual, "varianceHours": round(actual - estimated, 2), "submitted": it.submitted})
+        rows.append(
+            {
+                "assessmentId": str(it.id),
+                "title": it.title,
+                "courseCode": it.course_code,
+                "dueAt": iso(it.due_at),
+                "estimatedHours": round(estimated, 2),
+                "estimateSource": "student" if own is not None else "instructor",
+                "loggedHours": actual,
+                "varianceHours": round(actual - estimated, 2),
+                "submitted": it.submitted,
+            }
+        )
     seen = {it.id for it in items}
     other = round(sum(v for k, v in logged.items() if k is None or k not in seen), 2)
-    h.audit(db, p, "read.advisee_time_logs", "read", "Advisor viewed a student's time logs", target_type="user", target_id=student_id)
-    return {"studentId": str(student_id), "studentName": student.full_name, "periodDays": days,
-            "rows": sorted(rows, key=lambda r: r["dueAt"] or ""),
-            "totalEstimatedHours": round(sum(r["estimatedHours"] for r in rows), 2),
-            "totalLoggedHours": round(sum(r["loggedHours"] for r in rows) + other, 2), "otherLoggedHours": other}
+    h.audit(
+        db,
+        p,
+        "read.advisee_time_logs",
+        "read",
+        "Advisor viewed a student's time logs",
+        target_type="user",
+        target_id=student_id,
+    )
+    return {
+        "studentId": str(student_id),
+        "studentName": student.full_name,
+        "periodDays": days,
+        "rows": sorted(rows, key=lambda r: r["dueAt"] or ""),
+        "totalEstimatedHours": round(sum(r["estimatedHours"] for r in rows), 2),
+        "totalLoggedHours": round(sum(r["loggedHours"] for r in rows) + other, 2),
+        "otherLoggedHours": other,
+    }
 
 
 # ============================================================
@@ -3117,15 +4385,33 @@ def advisee_time_tracking(db: Session, p: Principal, student_id: uuid.UUID, days
 
 def _notification_card(n: Notification) -> dict[str, Any]:
     data = n.data or {}
-    link = (f"/assignments/{data['assessment_id']}" if data.get("assessment_id")
-            else "/extensions" if data.get("extension_id") else "/support" if data.get("ticket_id") else None)
-    return {"id": str(n.id), "category": UI_NOTIFICATION_CATEGORY.get(n.kind, "system"), "kind": n.kind, "title": n.title,
-            "body": n.body, "why": n.why, "at": iso(n.created_at), "read": n.read_at is not None, "link": link,
-            "courseCode": data.get("course_code")}
+    link = (
+        f"/assignments/{data['assessment_id']}"
+        if data.get("assessment_id")
+        else "/extensions"
+        if data.get("extension_id")
+        else "/support"
+        if data.get("ticket_id")
+        else None
+    )
+    return {
+        "id": str(n.id),
+        "category": UI_NOTIFICATION_CATEGORY.get(n.kind, "system"),
+        "kind": n.kind,
+        "title": n.title,
+        "body": n.body,
+        "why": n.why,
+        "at": iso(n.created_at),
+        "read": n.read_at is not None,
+        "link": link,
+        "courseCode": data.get("course_code"),
+    }
 
 
 def notifications(db: Session, p: Principal) -> list[dict[str, Any]]:
-    rows = db.scalars(select(Notification).where(Notification.user_id == p.id).order_by(Notification.created_at.desc()).limit(200))
+    rows = db.scalars(
+        select(Notification).where(Notification.user_id == p.id).order_by(Notification.created_at.desc()).limit(200)
+    )
     return [_notification_card(n) for n in rows]
 
 
@@ -3143,7 +4429,11 @@ def mark_notification_read(db: Session, p: Principal, notification_id: uuid.UUID
 
 
 def mark_all_notifications_read(db: Session, p: Principal) -> dict[str, Any]:
-    db.execute(update(Notification).where(Notification.user_id == p.id, Notification.read_at.is_(None)).values(read_at=utcnow()))
+    db.execute(
+        update(Notification)
+        .where(Notification.user_id == p.id, Notification.read_at.is_(None))
+        .values(read_at=utcnow())
+    )
     return {"ok": True}
 
 
@@ -3155,9 +4445,15 @@ def delete_notification(db: Session, p: Principal, notification_id: uuid.UUID) -
 def _template_row(kind: str, overrides: dict[str, dict[str, str]]) -> dict[str, Any]:
     base, own = TEMPLATES[kind], overrides.get(kind) or {}
     placeholders = set().union(*(template_placeholders(base[f]) for f in TEMPLATE_FIELDS))
-    return {"kind": kind, **{f: own.get(f, base[f]) for f in TEMPLATE_FIELDS}, "default": dict(base),
-            "placeholders": sorted(placeholders), "customized": bool(own), "locked": kind in LOCKED_TEMPLATE_KINDS,
-            "maxLength": dict(TEMPLATE_MAX_LEN)}
+    return {
+        "kind": kind,
+        **{f: own.get(f, base[f]) for f in TEMPLATE_FIELDS},
+        "default": dict(base),
+        "placeholders": sorted(placeholders),
+        "customized": bool(own),
+        "locked": kind in LOCKED_TEMPLATE_KINDS,
+        "maxLength": dict(TEMPLATE_MAX_LEN),
+    }
 
 
 def notification_templates(db: Session, p: Principal) -> list[dict[str, Any]]:
@@ -3211,8 +4507,13 @@ def send_deadline_reminders(db: Session, now: datetime | None = None) -> int:
         rows = db.execute(
             join_section_course(select(Assessment, Course.code, Enrollment.student_id))
             .join(Enrollment, (Enrollment.section_id == Section.id) & (Enrollment.status == "active"))
-            .where(Assessment.institution_id == institution.id, Assessment.state == "published", Assessment.canceled_at.is_(None),
-                   Assessment.due_at > now - timedelta(days=60), Assessment.due_at <= horizon)
+            .where(
+                Assessment.institution_id == institution.id,
+                Assessment.state == "published",
+                Assessment.canceled_at.is_(None),
+                Assessment.due_at > now - timedelta(days=60),
+                Assessment.due_at <= horizon,
+            )
         ).all()
         if not rows:
             continue
@@ -3228,9 +4529,21 @@ def send_deadline_reminders(db: Session, now: datetime | None = None) -> int:
                 continue
             offset, student = min(applicable), users[sid]
             key = f"reminder:{a.id}:{sid}:{int(due.timestamp())}:{offset}"
-            ctx = {"title": a.title, "course": code, "when": format_when(due, student.timezone), "relative": relative_offset(offset)}
-            if h.notify(db, student, "reminder", ctx, data={"assessment_id": str(a.id), "course_code": code},
-                        idempotency_key=key, now=now):
+            ctx = {
+                "title": a.title,
+                "course": code,
+                "when": format_when(due, student.timezone),
+                "relative": relative_offset(offset),
+            }
+            if h.notify(
+                db,
+                student,
+                "reminder",
+                ctx,
+                data={"assessment_id": str(a.id), "course_code": code},
+                idempotency_key=key,
+                now=now,
+            ):
                 sent += 1
                 h.notify_guardians(db, student, "reminder", ctx, "deadlines", key)
     db.flush()
@@ -3243,7 +4556,9 @@ def process_deliveries(db: Session, now: datetime | None = None, limit: int = 20
     due = db.scalars(
         select(NotificationDelivery)
         .where(NotificationDelivery.status.in_(("queued", "deferred")), NotificationDelivery.next_attempt_at <= now)
-        .order_by(NotificationDelivery.next_attempt_at).limit(limit).with_for_update(skip_locked=True)
+        .order_by(NotificationDelivery.next_attempt_at)
+        .limit(limit)
+        .with_for_update(skip_locked=True)
     ).all()
     for delivery in due:
         delivery.status = "queued"
@@ -3255,8 +4570,11 @@ def process_deliveries(db: Session, now: datetime | None = None, limit: int = 20
 def send_digests(db: Session, now: datetime | None = None) -> int:
     """Worker job: a daily (or Monday-weekly) summary of the coming week for users who asked for one."""
     now = now or utcnow()
-    rows = db.execute(select(User, UserPreferences).join(UserPreferences, UserPreferences.user_id == User.id)
-                      .where(UserPreferences.digest.in_(("daily", "weekly")), User.status == "active")).all()
+    rows = db.execute(
+        select(User, UserPreferences)
+        .join(UserPreferences, UserPreferences.user_id == User.id)
+        .where(UserPreferences.digest.in_(("daily", "weekly")), User.status == "active")
+    ).all()
     users = [u for u, pref in rows if pref.digest == "daily" or now.weekday() == 0]
     if not users:
         return 0
@@ -3264,10 +4582,14 @@ def send_digests(db: Session, now: datetime | None = None) -> int:
     sent = 0
     for user in users:
         week = h.week_summary(db, user, now.astimezone(zone(user.timezone)).date(), items[user.id])
-        summary = (f"This week: about {week['hours']:.1f} hours of estimated work, {week['major_due_count']} major deadlines. "
-                   f"Your week looks {week['level']}.")
+        summary = (
+            f"This week: about {week['hours']:.1f} hours of estimated work, {week['major_due_count']} major deadlines. "
+            f"Your week looks {week['level']}."
+        )
         period = user.preferences.digest if user.preferences else "daily"
-        if h.notify(db, user, "digest", {"period": period, "summary": summary}, idempotency_key=f"digest:{user.id}:{now.date()}"):
+        if h.notify(
+            db, user, "digest", {"period": period, "summary": summary}, idempotency_key=f"digest:{user.id}:{now.date()}"
+        ):
             sent += 1
     return sent
 
@@ -3278,15 +4600,29 @@ def send_digests(db: Session, now: datetime | None = None) -> int:
 
 
 def _alert_row(alert: EscalationAlert, name: str) -> dict[str, Any]:
-    return {"id": alert.id, "student_id": alert.student_id, "student_name": name, "rule_key": alert.rule_key,
-            "level": alert.level, "reasons": alert.reasons, "status": alert.status, "created_at": alert.created_at,
-            "why": "Rule-based alert for human review. It doesn't make any decision about the student."}
+    return {
+        "id": alert.id,
+        "student_id": alert.student_id,
+        "student_name": name,
+        "rule_key": alert.rule_key,
+        "level": alert.level,
+        "reasons": alert.reasons,
+        "status": alert.status,
+        "created_at": alert.created_at,
+        "why": "Rule-based alert for human review. It doesn't make any decision about the student.",
+    }
 
 
 def alerts(db: Session, p: Principal) -> list[dict[str, Any]]:
     """Escalation alerts addressed to the caller (and only those), newest first."""
-    rows = list(db.scalars(select(EscalationAlert).where(cast(EscalationAlert.recipient_ids, JSONB).contains([str(p.id)]))
-                           .order_by(EscalationAlert.created_at.desc()).limit(200)))
+    rows = list(
+        db.scalars(
+            select(EscalationAlert)
+            .where(cast(EscalationAlert.recipient_ids, JSONB).contains([str(p.id)]))
+            .order_by(EscalationAlert.created_at.desc())
+            .limit(200)
+        )
+    )
     names = user_names(db, {a.student_id for a in rows})
     return [_alert_row(a, names.get(a.student_id, "")) for a in rows]
 
@@ -3298,21 +4634,50 @@ def acknowledge_alert(db: Session, p: Principal, alert_id: uuid.UUID) -> dict[st
         raise NotFound()
     if alert.status != "acknowledged":
         alert.status = "acknowledged"
-        h.audit(db, p, "academic.alert_acknowledged", "academic", f"Escalation alert ({alert.rule_key}) acknowledged",
-                target_type="escalation_alert", target_id=alert.id)
+        h.audit(
+            db,
+            p,
+            "academic.alert_acknowledged",
+            "academic",
+            f"Escalation alert ({alert.rule_key}) acknowledged",
+            target_type="escalation_alert",
+            target_id=alert.id,
+        )
     return _alert_row(alert, user_names(db, {alert.student_id}).get(alert.student_id, ""))
 
 
-def _raise_alert(db: Session, student: User, rule: str, level: str, reasons: list[dict[str, Any]], recipients: list[User],
-                 run_key: str, summary: str, why: str) -> bool:
+def _raise_alert(
+    db: Session,
+    student: User,
+    rule: str,
+    level: str,
+    reasons: list[dict[str, Any]],
+    recipients: list[User],
+    run_key: str,
+    summary: str,
+    why: str,
+) -> bool:
     if not recipients or db.scalar(select(EscalationAlert.id).where(EscalationAlert.run_key == run_key)):
         return False
-    db.add(EscalationAlert(student_id=student.id, rule_key=rule, level=level, reasons=reasons,
-                           recipient_ids=[str(r.id) for r in recipients], run_key=run_key))
+    db.add(
+        EscalationAlert(
+            student_id=student.id,
+            rule_key=rule,
+            level=level,
+            reasons=reasons,
+            recipient_ids=[str(r.id) for r in recipients],
+            run_key=run_key,
+        )
+    )
     for r in recipients:
-        h.notify(db, r, "escalation",
-                 {"student_name": "You" if r.id == student.id else student.full_name, "summary": summary, "why": why},
-                 data={"student_id": str(student.id), "rule": rule}, idempotency_key=f"{run_key}:{r.id}")
+        h.notify(
+            db,
+            r,
+            "escalation",
+            {"student_name": "You" if r.id == student.id else student.full_name, "summary": summary, "why": why},
+            data={"student_id": str(student.id), "rule": rule},
+            idempotency_key=f"{run_key}:{r.id}",
+        )
     db.flush()
     return True
 
@@ -3328,8 +4693,13 @@ def run_escalations(db: Session, now: datetime | None = None) -> int:
         rows = db.execute(
             join_section_course(select(Assessment, Course.code, Enrollment.student_id))
             .join(Enrollment, (Enrollment.section_id == Section.id) & (Enrollment.status == "active"))
-            .where(Assessment.institution_id == institution.id, Assessment.state == "published",
-                   Assessment.canceled_at.is_(None), Assessment.due_at < now, Assessment.due_at >= now - window)
+            .where(
+                Assessment.institution_id == institution.id,
+                Assessment.state == "published",
+                Assessment.canceled_at.is_(None),
+                Assessment.due_at < now,
+                Assessment.due_at >= now - window,
+            )
         ).all()
         student_ids = list({sid for _, _, sid in rows})
         assessment_ids = list({a.id for a, _, _ in rows})
@@ -3347,31 +4717,58 @@ def run_escalations(db: Session, now: datetime | None = None) -> int:
             if rules["missed_enabled"]:
                 for a, code in items:
                     created += _raise_alert(
-                        db, student, "missed", "watch", [{"code": "MISSED", "text": f"No submission for {code} {a.title}."}],
-                        [student], f"esc:missed:{a.id}:{sid}", f"You missed {code} {a.title}.",
-                        "Nothing was submitted by the due date. You can contact your instructor.")
+                        db,
+                        student,
+                        "missed",
+                        "watch",
+                        [{"code": "MISSED", "text": f"No submission for {code} {a.title}."}],
+                        [student],
+                        f"esc:missed:{a.id}:{sid}",
+                        f"You missed {code} {a.title}.",
+                        "Nothing was submitted by the due date. You can contact your instructor.",
+                    )
             if len(items) >= int(rules["repeated_missed_threshold"]):
                 sections = {a.section_id for a, _ in items}
                 recipients: list[User] = []
                 if rules["notify_advisor"]:
-                    recipients += list(db.scalars(select(User).join(AdvisorAssignment, AdvisorAssignment.advisor_id == User.id)
-                                                  .where(AdvisorAssignment.student_id == sid, AdvisorAssignment.active.is_(True))))
+                    recipients += list(
+                        db.scalars(
+                            select(User)
+                            .join(AdvisorAssignment, AdvisorAssignment.advisor_id == User.id)
+                            .where(AdvisorAssignment.student_id == sid, AdvisorAssignment.active.is_(True))
+                        )
+                    )
                 for section_id in sections:
                     if rules["notify_instructor"]:
                         recipients += h.section_instructors(db, section_id)
                     if rules.get("notify_ta", True):
-                        recipients += list(db.scalars(select(User).join(TAAssignment, TAAssignment.ta_id == User.id)
-                                                      .where(TAAssignment.section_id == section_id)))
+                        recipients += list(
+                            db.scalars(
+                                select(User)
+                                .join(TAAssignment, TAAssignment.ta_id == User.id)
+                                .where(TAAssignment.section_id == section_id)
+                            )
+                        )
                 if rules.get("notify_guardian", True):
                     recipients += h.guardian_recipients(db, student, "submission_status")
                 text = f"{len(items)} missed assessments in the last {window.days} days."
                 created += _raise_alert(
-                    db, student, "repeated_missed", "elevated", [{"code": "REPEATED_MISSED", "text": text}],
-                    list({r.id: r for r in recipients}.values()), f"esc:repeat:{sid}:{now.date().isoformat()}", text,
-                    "You support this student, and the repeated-missed rule fired. Review before acting.")
+                    db,
+                    student,
+                    "repeated_missed",
+                    "elevated",
+                    [{"code": "REPEATED_MISSED", "text": text}],
+                    list({r.id: r for r in recipients}.values()),
+                    f"esc:repeat:{sid}:{now.date().isoformat()}",
+                    text,
+                    "You support this student, and the repeated-missed rule fired. Review before acting.",
+                )
         minimum = RISK_LEVEL_ORDER.index(rules["at_risk_min_level"])
-        advised = db.execute(select(AdvisorAssignment.student_id, AdvisorAssignment.advisor_id).join(
-            User, User.id == AdvisorAssignment.student_id).where(AdvisorAssignment.active.is_(True), User.institution_id == institution.id)).all()
+        advised = db.execute(
+            select(AdvisorAssignment.student_id, AdvisorAssignment.advisor_id)
+            .join(User, User.id == AdvisorAssignment.student_id)
+            .where(AdvisorAssignment.active.is_(True), User.institution_id == institution.id)
+        ).all()
         people = load_users(db, {i for row in advised for i in row})
         for student_id, advisor_id in advised:
             student, advisor = people.get(student_id), people.get(advisor_id)
@@ -3380,9 +4777,16 @@ def run_escalations(db: Session, now: datetime | None = None) -> int:
             risk = student_risk(db, student, now)
             if RISK_LEVEL_ORDER.index(risk["level"]) >= minimum:
                 created += _raise_alert(
-                    db, student, "at_risk", risk["level"], risk["reasons"], [advisor],
+                    db,
+                    student,
+                    "at_risk",
+                    risk["level"],
+                    risk["reasons"],
+                    [advisor],
                     f"esc:risk:{student.id}:{now.date().isocalendar()[1]}:{risk['level']}",
-                    f"Early-warning level: {risk['level']}.", "You're this student's advisor and the early-warning rule fired.")
+                    f"Early-warning level: {risk['level']}.",
+                    "You're this student's advisor and the early-warning rule fired.",
+                )
     return created
 
 
@@ -3395,7 +4799,7 @@ GROUP_SIZE_MIN, GROUP_SIZE_MAX = 2, 10
 
 def _boards_for(db: Session, p: Principal) -> list[Board]:
     """Boards the caller is a member of, plus boards in sections they manage boards for."""
-    condition = Board.id.in_(select(BoardMember.board_id).where(BoardMember.user_id == p.id))
+    condition: ColumnElement[bool] = Board.id.in_(select(BoardMember.board_id).where(BoardMember.user_id == p.id))
     staff = list(db.scalars(section_ids_stmt(p, "board.manage")))
     if staff:
         condition = or_(condition, Board.section_id.in_(staff))
@@ -3418,21 +4822,38 @@ def kanban_projects(db: Session, p: Principal) -> list[dict[str, Any]]:
     ids = [b.id for b in boards]
     members: dict[uuid.UUID, list[dict[str, str]]] = defaultdict(list)
     for board_id, uid, name, role in db.execute(
-        select(BoardMember.board_id, User.id, User.full_name, BoardMember.role).join(User, User.id == BoardMember.user_id)
-        .where(BoardMember.board_id.in_(ids)).order_by(User.full_name)
+        select(BoardMember.board_id, User.id, User.full_name, BoardMember.role)
+        .join(User, User.id == BoardMember.user_id)
+        .where(BoardMember.board_id.in_(ids))
+        .order_by(User.full_name)
     ):
         members[board_id].append({"id": str(uid), "name": name, "initials": initials_of(name), "role": role})
-    codes = dict(db.execute(select(Section.id, Course.code).join(Course, Course.id == Section.course_id)
-                            .where(Section.id.in_({b.section_id for b in boards}))).tuples().all())
+    codes = dict(
+        db.execute(
+            select(Section.id, Course.code)
+            .join(Course, Course.id == Section.course_id)
+            .where(Section.id.in_({b.section_id for b in boards}))
+        )
+        .tuples()
+        .all()
+    )
     managed = set(db.scalars(section_ids_stmt(p, "board.manage")))
-    return [{"id": str(b.id), "name": b.name, "courseCode": codes.get(b.section_id, ""), "members": members[b.id],
-             "roleRequirements": list(b.role_requirements or []),
-             "canManage": b.section_id in managed or any(m["id"] == str(p.id) for m in members[b.id])}
-            for b in boards]
+    return [
+        {
+            "id": str(b.id),
+            "name": b.name,
+            "courseCode": codes.get(b.section_id, ""),
+            "members": members[b.id],
+            "roleRequirements": list(b.role_requirements or []),
+            "canManage": b.section_id in managed or any(m["id"] == str(p.id) for m in members[b.id]),
+        }
+        for b in boards
+    ]
 
 
-def update_project_roles(db: Session, p: Principal, board_id: uuid.UUID, requirements: list[str],
-                         member_roles: dict[uuid.UUID, str]) -> dict[str, Any]:
+def update_project_roles(
+    db: Session, p: Principal, board_id: uuid.UUID, requirements: list[str], member_roles: dict[uuid.UUID, str]
+) -> dict[str, Any]:
     """Course staff define the roles a group needs and who plays which."""
     board = _board(db, p, board_id, write=True)
     require_section(db, p, "board.manage", board.section_id)
@@ -3452,21 +4873,36 @@ def _card_cards(db: Session, cards: list[Card], boards: list[Board]) -> list[dic
     names = {str(k): v for k, v in user_names(db, set(assignee_ids)).items()}
     comments: dict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
     if cards:
-        for comment, name in db.execute(select(CardComment, User.full_name).join(User, User.id == CardComment.author_id)
-                                        .where(CardComment.card_id.in_([c.id for c in cards])).order_by(CardComment.created_at)):
+        for comment, name in db.execute(
+            select(CardComment, User.full_name)
+            .join(User, User.id == CardComment.author_id)
+            .where(CardComment.card_id.in_([c.id for c in cards]))
+            .order_by(CardComment.created_at)
+        ):
             comments[comment.card_id].append({"author": name, "text": comment.body, "at": iso(comment.created_at)})
     out = []
     for c in cards:
-        assignee = (c.assignee_ids or [None])[0]
+        assignee = next(iter(c.assignee_ids or []), None)
         name = names.get(assignee or "", "Unassigned")
-        out.append({
-            "id": str(c.id), "column": columns.get(c.column_id, "todo"), "title": c.title, "projectId": str(c.board_id),
-            "assigneeId": assignee or "", "assigneeName": name, "assigneeInitials": initials_of(name) if assignee else "–",
-            "dueDate": iso(c.due_at), "estimatedHours": float(c.effort_hours), "priority": c.priority,
-            "labels": list(c.labels or []),
-            "checklist": [{"text": x.get("text", ""), "done": bool(x.get("done"))} for x in (c.checklist or [])],
-            "comments": comments[c.id], "attachments": len(c.file_ids or []), "description": c.description,
-        })
+        out.append(
+            {
+                "id": str(c.id),
+                "column": columns.get(c.column_id, "todo"),
+                "title": c.title,
+                "projectId": str(c.board_id),
+                "assigneeId": assignee or "",
+                "assigneeName": name,
+                "assigneeInitials": initials_of(name) if assignee else "–",
+                "dueDate": iso(c.due_at),
+                "estimatedHours": float(c.effort_hours),
+                "priority": c.priority,
+                "labels": list(c.labels or []),
+                "checklist": [{"text": x.get("text", ""), "done": bool(x.get("done"))} for x in (c.checklist or [])],
+                "comments": comments[c.id],
+                "attachments": len(c.file_ids or []),
+                "description": c.description,
+            }
+        )
     return out
 
 
@@ -3483,12 +4919,17 @@ def kanban_activity(db: Session, p: Principal) -> list[dict[str, Any]]:
     if not boards:
         return []
     rows = db.execute(
-        select(CardActivity, Card.title, User.full_name).join(Card, Card.id == CardActivity.card_id)
-        .join(User, User.id == CardActivity.actor_id).where(Card.board_id.in_(boards))
-        .order_by(CardActivity.at.desc()).limit(50)
+        select(CardActivity, Card.title, User.full_name)
+        .join(Card, Card.id == CardActivity.card_id)
+        .join(User, User.id == CardActivity.actor_id)
+        .where(Card.board_id.in_(boards))
+        .order_by(CardActivity.at.desc())
+        .limit(50)
     )
-    return [{"id": str(a.id), "member": name, "action": a.action.replace("_", " "), "target": title, "at": iso(a.at)}
-            for a, title, name in rows]
+    return [
+        {"id": str(a.id), "member": name, "action": a.action.replace("_", " "), "target": title, "at": iso(a.at)}
+        for a, title, name in rows
+    ]
 
 
 def _column_id(board: Board, key: str) -> uuid.UUID:
@@ -3507,12 +4948,18 @@ def _assignees(db: Session, board: Board, assignee: uuid.UUID | None) -> list[st
 
 
 def _card_activity(db: Session, card: Card, p: Principal, action: str, **detail: object) -> None:
-    db.add(CardActivity(card_id=card.id, actor_id=p.id, action=action, detail={k: str(v) for k, v in detail.items()}, at=utcnow()))
+    db.add(
+        CardActivity(
+            card_id=card.id, actor_id=p.id, action=action, detail={k: str(v) for k, v in detail.items()}, at=utcnow()
+        )
+    )
 
 
 def _place_card(db: Session, card: Card, column_id: uuid.UUID) -> None:
     """Append the card to the end of `column_id`, renumbering that column."""
-    siblings = list(db.scalars(select(Card).where(Card.column_id == column_id, Card.id != card.id).order_by(Card.position)))
+    siblings = list(
+        db.scalars(select(Card).where(Card.column_id == column_id, Card.id != card.id).order_by(Card.position))
+    )
     card.column_id = column_id
     for position, item in enumerate([*siblings, card]):
         item.position = position
@@ -3520,10 +4967,19 @@ def _place_card(db: Session, card: Card, column_id: uuid.UUID) -> None:
 
 def create_card(db: Session, p: Principal, fields: dict[str, Any]) -> dict[str, Any]:
     board = _board(db, p, fields["project_id"], write=True)
-    card = Card(board_id=board.id, column_id=_column_id(board, fields["column"]), title=fields["title"],
-                description=fields["description"], due_at=fields["due_date"], effort_hours=fields["estimated_hours"],
-                priority=fields["priority"], labels=fields["labels"], assignee_ids=_assignees(db, board, fields["assignee_id"]),
-                checklist=fields["checklist"], position=0)
+    card = Card(
+        board_id=board.id,
+        column_id=_column_id(board, fields["column"]),
+        title=fields["title"],
+        description=fields["description"],
+        due_at=fields["due_date"],
+        effort_hours=fields["estimated_hours"],
+        priority=fields["priority"],
+        labels=fields["labels"],
+        assignee_ids=_assignees(db, board, fields["assignee_id"]),
+        checklist=fields["checklist"],
+        position=0,
+    )
     db.add(card)
     db.flush()
     _place_card(db, card, card.column_id)
@@ -3588,13 +5044,22 @@ def _group_project(db: Session, p: Principal, assessment_id: uuid.UUID) -> Asses
 
 
 def _group_project_card(db: Session, a: Assessment) -> dict[str, Any]:
-    students = dict(db.execute(select(User.id, User.full_name).join(Enrollment, Enrollment.student_id == User.id)
-                               .where(Enrollment.section_id == a.section_id, Enrollment.status == "active")
-                               .order_by(User.full_name)).tuples().all())
+    students = dict(
+        db.execute(
+            select(User.id, User.full_name)
+            .join(Enrollment, Enrollment.student_id == User.id)
+            .where(Enrollment.section_id == a.section_id, Enrollment.status == "active")
+            .order_by(User.full_name)
+        )
+        .tuples()
+        .all()
+    )
     boards = list(db.scalars(select(Board).where(Board.assessment_id == a.id).order_by(Board.created_at, Board.name)))
     members: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
     if boards:
-        for board_id, uid in db.execute(select(BoardMember.board_id, BoardMember.user_id).where(BoardMember.board_id.in_([b.id for b in boards]))):
+        for board_id, uid in db.execute(
+            select(BoardMember.board_id, BoardMember.user_id).where(BoardMember.board_id.in_([b.id for b in boards]))
+        ):
             if uid in students:
                 members[board_id].append(uid)
     placed = {uid for ids in members.values() for uid in ids}
@@ -3603,10 +5068,20 @@ def _group_project_card(db: Session, a: Assessment) -> dict[str, Any]:
         return {"id": str(uid), "name": students[uid], "initials": initials_of(students[uid])}
 
     return {
-        "assessmentId": str(a.id), "title": a.title, "kind": a.kind, "courseCode": h.assessment_course(db, a).code,
-        "dueAt": iso(a.due_at), "students": len(students),
-        "groups": [{"id": str(b.id), "name": b.name, "members": sorted((person(u) for u in members[b.id]), key=lambda m: m["name"])}
-                   for b in boards],
+        "assessmentId": str(a.id),
+        "title": a.title,
+        "kind": a.kind,
+        "courseCode": h.assessment_course(db, a).code,
+        "dueAt": iso(a.due_at),
+        "students": len(students),
+        "groups": [
+            {
+                "id": str(b.id),
+                "name": b.name,
+                "members": sorted((person(u) for u in members[b.id]), key=lambda m: m["name"]),
+            }
+            for b in boards
+        ],
         "unassigned": [person(u) for u in students if u not in placed],
     }
 
@@ -3615,8 +5090,15 @@ def project_groups(db: Session, p: Principal) -> list[dict[str, Any]]:
     sections = list(db.scalars(section_ids_stmt(p, "board.manage")))
     if not sections:
         return []
-    projects = db.scalars(select(Assessment).where(Assessment.section_id.in_(sections), Assessment.kind.in_(GROUP_PROJECT_KINDS),
-                                                   Assessment.canceled_at.is_(None)).order_by(Assessment.due_at))
+    projects = db.scalars(
+        select(Assessment)
+        .where(
+            Assessment.section_id.in_(sections),
+            Assessment.kind.in_(GROUP_PROJECT_KINDS),
+            Assessment.canceled_at.is_(None),
+        )
+        .order_by(Assessment.due_at)
+    )
     return [_group_project_card(db, a) for a in projects]
 
 
@@ -3643,7 +5125,9 @@ def assign_project_groups(db: Session, p: Principal, assessment_id: uuid.UUID, g
     boards = list(db.scalars(select(Board).where(Board.assessment_id == a.id).order_by(Board.created_at, Board.name)))
     members: dict[uuid.UUID, list[uuid.UUID]] = {b.id: [] for b in boards}
     if boards:
-        for board_id, uid in db.execute(select(BoardMember.board_id, BoardMember.user_id).where(BoardMember.board_id.in_(list(members)))):
+        for board_id, uid in db.execute(
+            select(BoardMember.board_id, BoardMember.user_id).where(BoardMember.board_id.in_(list(members)))
+        ):
             if uid in enrolled:
                 members[board_id].append(uid)
     waiting = sorted(enrolled - {u for ids in members.values() for u in ids}, key=str)
@@ -3665,8 +5149,13 @@ def assign_project_groups(db: Session, p: Principal, assessment_id: uuid.UUID, g
             count = max(1, len(waiting) // GROUP_SIZE_MIN)
         new = []
         for k in range(count):
-            board = Board(section_id=a.section_id, assessment_id=a.id, name=f"{a.title[:100]} — Group {len(boards) + k + 1}",
-                          created_by=p.id, role_requirements=[])
+            board = Board(
+                section_id=a.section_id,
+                assessment_id=a.id,
+                name=f"{a.title[:100]} — Group {len(boards) + k + 1}",
+                created_by=p.id,
+                role_requirements=[],
+            )
             board.columns = [BoardColumn(name=COLUMN_TITLES[key], position=i) for i, key in enumerate(COLUMN_TITLES)]
             db.add(board)
             new.append(board)
@@ -3684,15 +5173,31 @@ def assign_project_groups(db: Session, p: Principal, assessment_id: uuid.UUID, g
     people = load_users(db, [s for s, _ in placed])
     for student, board in placed:
         if student in people:
-            h.notify(db, people[student], "group_assigned", {"group": board.name, "course": course, "title": a.title},
-                     data={"board_id": str(board.id), "assessment_id": str(a.id)}, idempotency_key=f"group:{board.id}:{student}")
-    h.audit(db, p, "collab.groups_assigned", "academic", f"{len(placed)} student(s) placed into {len(touched)} group(s) for {a.title}",
-            target_type="assessment", target_id=a.id, meta={"group_size": group_size, "placed": len(placed), "groups": len(boards)})
+            h.notify(
+                db,
+                people[student],
+                "group_assigned",
+                {"group": board.name, "course": course, "title": a.title},
+                data={"board_id": str(board.id), "assessment_id": str(a.id)},
+                idempotency_key=f"group:{board.id}:{student}",
+            )
+    h.audit(
+        db,
+        p,
+        "collab.groups_assigned",
+        "academic",
+        f"{len(placed)} student(s) placed into {len(touched)} group(s) for {a.title}",
+        target_type="assessment",
+        target_id=a.id,
+        meta={"group_size": group_size, "placed": len(placed), "groups": len(boards)},
+    )
     db.flush()
     return {**_group_project_card(db, a), "placed": len(placed)}
 
 
-def move_group_member(db: Session, p: Principal, assessment_id: uuid.UUID, student_id: uuid.UUID, board_id: uuid.UUID) -> dict[str, Any]:
+def move_group_member(
+    db: Session, p: Principal, assessment_id: uuid.UUID, student_id: uuid.UUID, board_id: uuid.UUID
+) -> dict[str, Any]:
     a = _group_project(db, p, assessment_id)
     boards = {b.id: b for b in db.scalars(select(Board).where(Board.assessment_id == a.id))}
     target = boards.get(board_id)
@@ -3700,7 +5205,9 @@ def move_group_member(db: Session, p: Principal, assessment_id: uuid.UUID, stude
         raise NotFound()
     if not is_enrolled(db, student_id, a.section_id):
         raise ValidationFailed("That student isn't enrolled in this section.", code="MEMBER_NOT_ENROLLED")
-    current = list(db.scalars(select(BoardMember).where(BoardMember.user_id == student_id, BoardMember.board_id.in_(list(boards)))))
+    current = list(
+        db.scalars(select(BoardMember).where(BoardMember.user_id == student_id, BoardMember.board_id.in_(list(boards))))
+    )
     if [m.board_id for m in current] == [target.id]:
         return _group_project_card(db, a)
     left = {m.board_id for m in current if m.board_id != target.id}
@@ -3714,10 +5221,23 @@ def move_group_member(db: Session, p: Principal, assessment_id: uuid.UUID, stude
         _sync_board_chat(db, boards[bid])
     student = db.get(User, student_id)
     if student is not None:
-        h.notify(db, student, "group_assigned", {"group": target.name, "course": h.assessment_course(db, a).code, "title": a.title},
-                 data={"board_id": str(target.id), "assessment_id": str(a.id)})
-    h.audit(db, p, "collab.group_member_moved", "academic", f"Student moved to {target.name}", target_type="board",
-            target_id=target.id, meta={"student_id": str(student_id)})
+        h.notify(
+            db,
+            student,
+            "group_assigned",
+            {"group": target.name, "course": h.assessment_course(db, a).code, "title": a.title},
+            data={"board_id": str(target.id), "assessment_id": str(a.id)},
+        )
+    h.audit(
+        db,
+        p,
+        "collab.group_member_moved",
+        "academic",
+        f"Student moved to {target.name}",
+        target_type="board",
+        target_id=target.id,
+        meta={"student_id": str(student_id)},
+    )
     db.flush()
     return _group_project_card(db, a)
 
@@ -3727,9 +5247,15 @@ def project_chat(db: Session, p: Principal, board_id: uuid.UUID) -> dict[str, An
     board = _board(db, p, board_id)
     conversation = db.scalar(select(Conversation).where(Conversation.board_id == board.id))
     if conversation is None:
-        member_ids = set(db.scalars(select(BoardMember.user_id).where(BoardMember.board_id == board.id))) | {board.created_by}
-        conversation = Conversation(institution_id=p.institution_id, board_id=board.id, subject=f"{board.name} group chat",
-                                    members=[ConversationMember(user_id=u) for u in member_ids])
+        member_ids = set(db.scalars(select(BoardMember.user_id).where(BoardMember.board_id == board.id))) | {
+            board.created_by
+        }
+        conversation = Conversation(
+            institution_id=p.institution_id,
+            board_id=board.id,
+            subject=f"{board.name} group chat",
+            members=[ConversationMember(user_id=u) for u in member_ids],
+        )
         db.add(conversation)
         db.flush()
     if not db.get(ConversationMember, (conversation.id, p.id)):
@@ -3744,11 +5270,17 @@ def project_chat(db: Session, p: Principal, board_id: uuid.UUID) -> dict[str, An
 
 
 def _visible_announcement_filter(db: Session, p: Principal) -> Any:
-    sections = set(db.scalars(enrolled_section_ids_stmt(p.id))) | {g.scope_id for g in p.grants if g.scope_type == "section" and g.scope_id}
+    sections = set(db.scalars(enrolled_section_ids_stmt(p.id))) | {
+        g.scope_id for g in p.grants if g.scope_type == "section" and g.scope_id
+    }
     conditions = [Announcement.author_id == p.id]
     if sections:
         courses = set(db.scalars(select(Section.course_id).where(Section.id.in_(sections))))
-        programs = set(db.scalars(select(Cohort.program_id).join(Section, Section.cohort_id == Cohort.id).where(Section.id.in_(sections))))
+        programs = set(
+            db.scalars(
+                select(Cohort.program_id).join(Section, Section.cohort_id == Cohort.id).where(Section.id.in_(sections))
+            )
+        )
         conditions.append((Announcement.scope_type == "section") & Announcement.scope_id.in_(sections))
         conditions.append((Announcement.scope_type == "course") & Announcement.scope_id.in_(courses))
         if programs:
@@ -3758,41 +5290,84 @@ def _visible_announcement_filter(db: Session, p: Principal) -> Any:
 
 def announcements(db: Session, p: Principal) -> list[dict[str, Any]]:
     now = utcnow()
-    rows = [a for a in db.scalars(select(Announcement).where(_visible_announcement_filter(db, p))
-                                  .order_by(Announcement.pinned.desc(), Announcement.publish_at.desc()).limit(100))
-            if a.publish_at <= now or a.author_id == p.id]
+    rows = [
+        a
+        for a in db.scalars(
+            select(Announcement)
+            .where(_visible_announcement_filter(db, p))
+            .order_by(Announcement.pinned.desc(), Announcement.publish_at.desc())
+            .limit(100)
+        )
+        if a.publish_at <= now or a.author_id == p.id
+    ]
     return _announcement_cards(db, rows, now)
 
 
 def _announcement_cards(db: Session, rows: list[Announcement], now: datetime) -> list[dict[str, Any]]:
     names = user_names(db, {a.author_id for a in rows})
-    section_codes = dict(db.execute(select(Section.id, Course.code).join(Course, Course.id == Section.course_id).where(
-        Section.id.in_({a.scope_id for a in rows if a.scope_type == "section"}))).tuples().all())
-    course_codes = dict(db.execute(select(Course.id, Course.code).where(
-        Course.id.in_({a.scope_id for a in rows if a.scope_type == "course"}))).tuples().all())
-    return [{
-        "id": str(a.id), "title": a.title, "body": a.body, "author": names.get(a.author_id, ""),
-        "scope": "course" if a.scope_type in ("section", "course") else "department",
-        "courseCode": section_codes.get(a.scope_id) or course_codes.get(a.scope_id), "at": iso(a.publish_at),
-        "priority": "important" if a.pinned else "normal", "pinned": a.pinned,
-        "scheduledFor": iso(a.publish_at) if a.publish_at > now else None,
-    } for a in rows]
+    section_codes = dict(
+        db.execute(
+            select(Section.id, Course.code)
+            .join(Course, Course.id == Section.course_id)
+            .where(Section.id.in_({a.scope_id for a in rows if a.scope_type == "section"}))
+        )
+        .tuples()
+        .all()
+    )
+    course_codes = dict(
+        db.execute(
+            select(Course.id, Course.code).where(Course.id.in_({a.scope_id for a in rows if a.scope_type == "course"}))
+        )
+        .tuples()
+        .all()
+    )
+    return [
+        {
+            "id": str(a.id),
+            "title": a.title,
+            "body": a.body,
+            "author": names.get(a.author_id, ""),
+            "scope": "course" if a.scope_type in ("section", "course") else "department",
+            "courseCode": section_codes.get(a.scope_id) or course_codes.get(a.scope_id),
+            "at": iso(a.publish_at),
+            "priority": "important" if a.pinned else "normal",
+            "pinned": a.pinned,
+            "scheduledFor": iso(a.publish_at) if a.publish_at > now else None,
+        }
+        for a in rows
+    ]
 
 
-def create_announcement(db: Session, p: Principal, section_id: uuid.UUID, title: str, body: str, pinned: bool,
-                        publish_at: datetime | None) -> dict[str, Any]:
+def create_announcement(
+    db: Session, p: Principal, section_id: uuid.UUID, title: str, body: str, pinned: bool, publish_at: datetime | None
+) -> dict[str, Any]:
     """A section announcement by staff holding `announcement.manage` there. Immediate ones notify students now;
     scheduled ones are sent by the worker when they go live."""
     require_section(db, p, "announcement.manage", section_id)
     now = utcnow()
-    item = Announcement(institution_id=p.institution_id, scope_type="section", scope_id=section_id, title=title, body=body,
-                        pinned=pinned, publish_at=publish_at or now, author_id=p.id)
+    item = Announcement(
+        institution_id=p.institution_id,
+        scope_type="section",
+        scope_id=section_id,
+        title=title,
+        body=body,
+        pinned=pinned,
+        publish_at=publish_at or now,
+        author_id=p.id,
+    )
     db.add(item)
     db.flush()
     if item.publish_at <= now:
         _notify_announcement(db, item)
-    h.audit(db, p, "academic.announcement_created", "academic", f"Announcement '{title[:80]}'", target_type="announcement",
-            target_id=item.id)
+    h.audit(
+        db,
+        p,
+        "academic.announcement_created",
+        "academic",
+        f"Announcement '{title[:80]}'",
+        target_type="announcement",
+        target_id=item.id,
+    )
     return _announcement_cards(db, [item], now)[0]
 
 
@@ -3801,30 +5376,47 @@ def _notify_announcement(db: Session, item: Announcement) -> int:
     if section is None:
         return 0
     ctx = {"title": item.title, "body": item.body[:500], "scope_name": f"{section.course.code} section {section.code}"}
-    return h.notify_many(db, h.active_students(db, section.id), "announcement", ctx, f"ann:{item.id}",
-                         data={"announcement_id": str(item.id), "course_code": section.course.code})
+    return h.notify_many(
+        db,
+        h.active_students(db, section.id),
+        "announcement",
+        ctx,
+        f"ann:{item.id}",
+        data={"announcement_id": str(item.id), "course_code": section.course.code},
+    )
 
 
 def send_scheduled_announcements(db: Session, now: datetime | None = None) -> int:
     """Worker job: notify for scheduled announcements that went live in the last day (idempotent per recipient)."""
     now = now or utcnow()
-    due = db.scalars(select(Announcement).where(Announcement.publish_at <= now, Announcement.publish_at > now - timedelta(days=1),
-                                                Announcement.publish_at > Announcement.created_at + timedelta(seconds=1)))
+    due = db.scalars(
+        select(Announcement).where(
+            Announcement.publish_at <= now,
+            Announcement.publish_at > now - timedelta(days=1),
+            Announcement.publish_at > Announcement.created_at + timedelta(seconds=1),
+        )
+    )
     return sum(_notify_announcement(db, a) for a in due)
 
 
 def _thread_or_404(db: Session, p: Principal, thread_id: uuid.UUID) -> tuple[DiscussionThread, Assessment, Section]:
     thread = db.get(DiscussionThread, thread_id)
     a = db.get(Assessment, thread.assessment_id) if thread else None
-    if thread is None or a is None or not can_view_assessment(db, p, a) or (thread.hidden and not can_on_section(
-            p, "discussion.moderate", section_ctx(db, a.section_id))):
+    if (
+        thread is None
+        or a is None
+        or not can_view_assessment(db, p, a)
+        or (thread.hidden and not can_on_section(p, "discussion.moderate", section_ctx(db, a.section_id)))
+    ):
         raise NotFound()
     section = db.get(Section, a.section_id)
     assert section is not None
     return thread, a, section
 
 
-def _discussion_cards(db: Session, p: Principal, rows: list[tuple[DiscussionThread, Assessment, Section]]) -> list[dict[str, Any]]:
+def _discussion_cards(
+    db: Session, p: Principal, rows: list[tuple[DiscussionThread, Assessment, Section]]
+) -> list[dict[str, Any]]:
     """The web UI's `Discussion` shape, batched: posts, likes, names and staff roles in a fixed number of queries."""
     if not rows:
         return []
@@ -3832,36 +5424,101 @@ def _discussion_cards(db: Session, p: Principal, rows: list[tuple[DiscussionThre
     section_ids = {s.id for _, _, s in rows}
     moderated = {sid for sid in section_ids if can_on_section(p, "discussion.moderate", section_ctx(db, sid))}
     posts: dict[uuid.UUID, list[DiscussionPost]] = defaultdict(list)
-    for post in db.scalars(select(DiscussionPost).where(DiscussionPost.thread_id.in_(thread_ids)).order_by(DiscussionPost.created_at)):
+    for post in db.scalars(
+        select(DiscussionPost).where(DiscussionPost.thread_id.in_(thread_ids)).order_by(DiscussionPost.created_at)
+    ):
         posts[post.thread_id].append(post)
     post_ids = [x.id for items in posts.values() for x in items]
-    post_likes = dict(db.execute(select(DiscussionLike.post_id, func.count()).where(DiscussionLike.post_id.in_(post_ids))
-                                 .group_by(DiscussionLike.post_id)).tuples().all()) if post_ids else {}
-    thread_likes = dict(db.execute(select(DiscussionLike.thread_id, func.count()).where(DiscussionLike.thread_id.in_(thread_ids))
-                                   .group_by(DiscussionLike.thread_id)).tuples().all())
-    liked = set(db.scalars(select(DiscussionLike.thread_id).where(DiscussionLike.thread_id.in_(thread_ids), DiscussionLike.user_id == p.id)))
+    post_likes = (
+        dict(
+            db.execute(
+                select(DiscussionLike.post_id, func.count())
+                .where(DiscussionLike.post_id.in_(post_ids))
+                .group_by(DiscussionLike.post_id)
+            )
+            .tuples()
+            .all()
+        )
+        if post_ids
+        else {}
+    )
+    thread_likes = dict(
+        db.execute(
+            select(DiscussionLike.thread_id, func.count())
+            .where(DiscussionLike.thread_id.in_(thread_ids))
+            .group_by(DiscussionLike.thread_id)
+        )
+        .tuples()
+        .all()
+    )
+    liked = set(
+        db.scalars(
+            select(DiscussionLike.thread_id).where(
+                DiscussionLike.thread_id.in_(thread_ids), DiscussionLike.user_id == p.id
+            )
+        )
+    )
     authors = {t.author_id for t, _, _ in rows} | {x.author_id for items in posts.values() for x in items}
     names = user_names(db, authors)
-    instructors = set(db.execute(select(InstructorAssignment.section_id, InstructorAssignment.instructor_id)
-                                 .where(InstructorAssignment.section_id.in_(section_ids))).tuples().all())
-    tas = set(db.execute(select(TAAssignment.section_id, TAAssignment.ta_id).where(TAAssignment.section_id.in_(section_ids))).tuples().all())
+    instructors = set(
+        db.execute(
+            select(InstructorAssignment.section_id, InstructorAssignment.instructor_id).where(
+                InstructorAssignment.section_id.in_(section_ids)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    tas = set(
+        db.execute(select(TAAssignment.section_id, TAAssignment.ta_id).where(TAAssignment.section_id.in_(section_ids)))
+        .tuples()
+        .all()
+    )
 
     def role(section_id: uuid.UUID, uid: uuid.UUID) -> str:
-        return "instructor" if (section_id, uid) in instructors else "teaching_assistant" if (section_id, uid) in tas else "student"
+        return (
+            "instructor"
+            if (section_id, uid) in instructors
+            else "teaching_assistant"
+            if (section_id, uid) in tas
+            else "student"
+        )
 
     out = []
     for t, a, s in rows:
-        out.append({
-            "id": str(t.id), "courseId": str(s.id), "courseCode": s.course.code, "assignmentId": str(a.id),
-            "assignmentTitle": a.title, "title": t.title, "body": t.body, "author": names.get(t.author_id, ""),
-            "authorRole": "student" if role(s.id, t.author_id) == "student" else "instructor", "at": iso(t.created_at),
-            "replies": [{"id": str(x.id), "author": names.get(x.author_id, ""), "role": role(s.id, x.author_id),
-                         "text": "(hidden by a moderator)" if x.hidden else x.body, "at": iso(x.created_at),
-                         "likes": post_likes.get(x.id, 0), "accepted": t.accepted_post_id == x.id}
-                        for x in posts[t.id] if not x.hidden or s.id in moderated],
-            "likes": thread_likes.get(t.id, 0), "liked": t.id in liked, "views": t.view_count, "tags": list(t.tags or []),
-            "pinned": t.pinned, "canAccept": t.author_id == p.id or s.id in moderated,
-        })
+        out.append(
+            {
+                "id": str(t.id),
+                "courseId": str(s.id),
+                "courseCode": s.course.code,
+                "assignmentId": str(a.id),
+                "assignmentTitle": a.title,
+                "title": t.title,
+                "body": t.body,
+                "author": names.get(t.author_id, ""),
+                "authorRole": "student" if role(s.id, t.author_id) == "student" else "instructor",
+                "at": iso(t.created_at),
+                "replies": [
+                    {
+                        "id": str(x.id),
+                        "author": names.get(x.author_id, ""),
+                        "role": role(s.id, x.author_id),
+                        "text": "(hidden by a moderator)" if x.hidden else x.body,
+                        "at": iso(x.created_at),
+                        "likes": post_likes.get(x.id, 0),
+                        "accepted": t.accepted_post_id == x.id,
+                    }
+                    for x in posts[t.id]
+                    if not x.hidden or s.id in moderated
+                ],
+                "likes": thread_likes.get(t.id, 0),
+                "liked": t.id in liked,
+                "views": t.view_count,
+                "tags": list(t.tags or []),
+                "pinned": t.pinned,
+                "canAccept": t.author_id == p.id or s.id in moderated,
+            }
+        )
     return out
 
 
@@ -3870,19 +5527,28 @@ def discussions(db: Session, p: Principal) -> list[dict[str, Any]]:
     if not sections:
         return []
     rows = db.execute(
-        select(DiscussionThread, Assessment, Section).join(Assessment, Assessment.id == DiscussionThread.assessment_id)
+        select(DiscussionThread, Assessment, Section)
+        .join(Assessment, Assessment.id == DiscussionThread.assessment_id)
         .join(Section, Section.id == Assessment.section_id)
         .where(Assessment.section_id.in_(sections), DiscussionThread.hidden.is_(False), Assessment.state == "published")
         .options(selectinload(Section.course))
-        .order_by(DiscussionThread.pinned.desc(), DiscussionThread.created_at.desc()).limit(200)
+        .order_by(DiscussionThread.pinned.desc(), DiscussionThread.created_at.desc())
+        .limit(200)
     ).all()
     return _discussion_cards(db, p, [tuple(r) for r in rows])  # type: ignore[misc]
 
 
-def create_discussion(db: Session, p: Principal, assessment_id: uuid.UUID, title: str, body: str, tags: list[str]) -> dict[str, Any]:
+def create_discussion(
+    db: Session, p: Principal, assessment_id: uuid.UUID, title: str, body: str, tags: list[str]
+) -> dict[str, Any]:
     a = h.assessment_or_404(db, p, assessment_id)
-    thread = DiscussionThread(assessment_id=a.id, author_id=p.id, title=title.strip()[:200], body=body,
-                              tags=[x.strip()[:30] for x in tags if x.strip()][:5])
+    thread = DiscussionThread(
+        assessment_id=a.id,
+        author_id=p.id,
+        title=title.strip()[:200],
+        body=body,
+        tags=[x.strip()[:30] for x in tags if x.strip()][:5],
+    )
     db.add(thread)
     db.flush()
     section = db.get(Section, a.section_id)
@@ -3898,22 +5564,36 @@ def reply_discussion(db: Session, p: Principal, thread_id: uuid.UUID, text: str)
     mentioned = []
     for email in set(MENTION.findall(body)):
         user = user_by_email(db, email)
-        if user is not None and user.id != p.id and user.institution_id == p.institution_id:
-            if can_view_assessment(db, load_principal(db, user, None), a):
-                mentioned.append(user)
-    post = DiscussionPost(thread_id=thread.id, author_id=p.id, body=body, mention_ids=[str(u.id) for u in mentioned], file_ids=[])
+        if (
+            user is not None
+            and user.id != p.id
+            and user.institution_id == p.institution_id
+            and can_view_assessment(db, load_principal(db, user, None), a)
+        ):
+            mentioned.append(user)
+    post = DiscussionPost(
+        thread_id=thread.id, author_id=p.id, body=body, mention_ids=[str(u.id) for u in mentioned], file_ids=[]
+    )
     db.add(post)
     db.flush()
     for user in mentioned:
-        h.notify(db, user, "mention", {"author": p.user.full_name, "title": a.title},
-                 data={"thread_id": str(thread.id), "post_id": str(post.id)}, idempotency_key=f"mention:{post.id}:{user.id}")
+        h.notify(
+            db,
+            user,
+            "mention",
+            {"author": p.user.full_name, "title": a.title},
+            data={"thread_id": str(thread.id), "post_id": str(post.id)},
+            idempotency_key=f"mention:{post.id}:{user.id}",
+        )
     return _discussion_cards(db, p, [(thread, a, section)])[0]
 
 
 def like_discussion(db: Session, p: Principal, thread_id: uuid.UUID) -> dict[str, Any]:
     """Toggle the caller's like on a thread."""
     thread, a, section = _thread_or_404(db, p, thread_id)
-    like = db.scalar(select(DiscussionLike).where(DiscussionLike.thread_id == thread.id, DiscussionLike.user_id == p.id))
+    like = db.scalar(
+        select(DiscussionLike).where(DiscussionLike.thread_id == thread.id, DiscussionLike.user_id == p.id)
+    )
     if like is None:
         db.add(DiscussionLike(thread_id=thread.id, user_id=p.id))
     else:
@@ -3924,7 +5604,11 @@ def like_discussion(db: Session, p: Principal, thread_id: uuid.UUID) -> dict[str
 
 def view_discussion(db: Session, p: Principal, thread_id: uuid.UUID) -> dict[str, Any]:
     thread, a, section = _thread_or_404(db, p, thread_id)
-    db.execute(update(DiscussionThread).where(DiscussionThread.id == thread.id).values(view_count=DiscussionThread.view_count + 1))
+    db.execute(
+        update(DiscussionThread)
+        .where(DiscussionThread.id == thread.id)
+        .values(view_count=DiscussionThread.view_count + 1)
+    )
     db.refresh(thread)
     return _discussion_cards(db, p, [(thread, a, section)])[0]
 
@@ -3947,7 +5631,9 @@ def directory(db: Session, p: Principal, q: str) -> list[dict[str, Any]]:
     stmt = select(User).where(User.institution_id == p.institution_id, User.status == "active", User.id != p.id)
     if all(k in ("student", "parent") for k in p.role_keys):
         if "parent" in p.role_keys:
-            allowed = select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active")
+            allowed: Any = select(GuardianLink.student_id).where(
+                GuardianLink.guardian_id == p.id, GuardianLink.status == "active"
+            )
         else:
             mine = enrolled_section_ids_stmt(p.id)
             allowed = union(
@@ -3958,17 +5644,31 @@ def directory(db: Session, p: Principal, q: str) -> list[dict[str, Any]]:
         stmt = stmt.where(User.id.in_(allowed))
     if q.strip():
         like = f"%{escape_like(q.strip().lower())}%"
-        stmt = stmt.where(or_(func.lower(User.full_name).like(like, escape="\\"), func.lower(User.email).like(like, escape="\\")))
+        stmt = stmt.where(
+            or_(func.lower(User.full_name).like(like, escape="\\"), func.lower(User.email).like(like, escape="\\"))
+        )
     users = list(db.scalars(stmt.order_by(User.full_name).limit(50)))
     labels = h.role_labels(db, [u.id for u in users])
-    return [{"id": str(u.id), "name": u.full_name, "email": u.email, "role": labels.get(u.id, "Student"),
-             "initials": initials_of(u.full_name)} for u in users]
+    return [
+        {
+            "id": str(u.id),
+            "name": u.full_name,
+            "email": u.email,
+            "role": labels.get(u.id, "Student"),
+            "initials": initials_of(u.full_name),
+        }
+        for u in users
+    ]
 
 
 def _conversation_cards(db: Session, p: Principal, ids: list[uuid.UUID] | None = None) -> list[dict[str, Any]]:
-    stmt = (select(Conversation, ConversationMember).join(ConversationMember, ConversationMember.conversation_id == Conversation.id)
-            .where(ConversationMember.user_id == p.id).options(selectinload(Conversation.members))
-            .order_by(Conversation.last_message_at.desc().nulls_last()))
+    stmt = (
+        select(Conversation, ConversationMember)
+        .join(ConversationMember, ConversationMember.conversation_id == Conversation.id)
+        .where(ConversationMember.user_id == p.id)
+        .options(selectinload(Conversation.members))
+        .order_by(Conversation.last_message_at.desc().nulls_last())
+    )
     if ids is not None:
         stmt = stmt.where(Conversation.id.in_(ids))
     rows = db.execute(stmt).all()
@@ -3978,27 +5678,49 @@ def _conversation_cards(db: Session, p: Principal, ids: list[uuid.UUID] | None =
     others = {c.id: [m.user_id for m in c.members if m.user_id != p.id] for c, _ in rows}
     people = load_users(db, {u for ids_ in others.values() for u in ids_})
     labels = h.role_labels(db, list(people))
-    latest = (select(Message.conversation_id, Message.body, Message.sent_at,
-                     func.row_number().over(partition_by=Message.conversation_id, order_by=Message.sent_at.desc()).label("rn"))
-              .where(Message.conversation_id.in_(conversation_ids)).subquery())
-    last = {cid: (body, at) for cid, body, at in db.execute(select(latest.c.conversation_id, latest.c.body, latest.c.sent_at).where(latest.c.rn == 1))}
+    latest = (
+        select(
+            Message.conversation_id,
+            Message.body,
+            Message.sent_at,
+            func.row_number().over(partition_by=Message.conversation_id, order_by=Message.sent_at.desc()).label("rn"),
+        )
+        .where(Message.conversation_id.in_(conversation_ids))
+        .subquery()
+    )
+    last = {
+        cid: (body, at)
+        for cid, body, at in db.execute(
+            select(latest.c.conversation_id, latest.c.body, latest.c.sent_at).where(latest.c.rn == 1)
+        )
+    }
     read_at = {c.id: mine.last_read_at for c, mine in rows}
     unread: dict[uuid.UUID, int] = defaultdict(int)
-    for cid, sent_at in db.execute(select(Message.conversation_id, Message.sent_at).where(
-            Message.conversation_id.in_(conversation_ids), Message.sender_id != p.id)):
+    for cid, sent_at in db.execute(
+        select(Message.conversation_id, Message.sent_at).where(
+            Message.conversation_id.in_(conversation_ids), Message.sender_id != p.id
+        )
+    ):
         if read_at[cid] is None or sent_at > read_at[cid]:
             unread[cid] += 1
     now, out = utcnow(), []
     for c, _ in rows:
         who = [people[u] for u in others[c.id] if u in people]
         body, at = last.get(c.id, ("", c.created_at))
-        out.append({
-            "id": str(c.id), "withName": ", ".join(u.full_name for u in who) or "Just you", "subject": c.subject,
-            "role": labels.get(who[0].id, "") if who else "", "initials": initials_of(who[0].full_name) if who else "?",
-            "color": AVATAR_COLORS[int(c.id.hex, 16) % len(AVATAR_COLORS)], "lastMessage": body[:140], "lastAt": iso(at),
-            "unread": unread[c.id],
-            "online": any(u.last_active_at and now - u.last_active_at < timedelta(minutes=5) for u in who),
-        })
+        out.append(
+            {
+                "id": str(c.id),
+                "withName": ", ".join(u.full_name for u in who) or "Just you",
+                "subject": c.subject,
+                "role": labels.get(who[0].id, "") if who else "",
+                "initials": initials_of(who[0].full_name) if who else "?",
+                "color": AVATAR_COLORS[int(c.id.hex, 16) % len(AVATAR_COLORS)],
+                "lastMessage": body[:140],
+                "lastAt": iso(at),
+                "unread": unread[c.id],
+                "online": any(u.last_active_at and now - u.last_active_at < timedelta(minutes=5) for u in who),
+            }
+        )
     return out
 
 
@@ -4016,11 +5738,25 @@ def _membership(db: Session, p: Principal, conversation_id: uuid.UUID) -> Conver
 def messages(db: Session, p: Principal, conversation_id: uuid.UUID) -> list[dict[str, Any]]:
     """The conversation's messages; opening it marks it read."""
     member = _membership(db, p, conversation_id)
-    rows = db.execute(select(Message, User.full_name).outerjoin(User, User.id == Message.sender_id)
-                      .where(Message.conversation_id == conversation_id).order_by(Message.sent_at).limit(500))
+    rows = db.execute(
+        select(Message, User.full_name)
+        .outerjoin(User, User.id == Message.sender_id)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(Message.sent_at)
+        .limit(500)
+    )
     member.last_read_at = utcnow()
-    return [{"id": str(m.id), "senderId": str(m.sender_id) if m.sender_id else None, "sender": name or "Deleted user",
-             "mine": m.sender_id == p.id, "body": m.body, "at": iso(m.sent_at)} for m, name in rows]
+    return [
+        {
+            "id": str(m.id),
+            "senderId": str(m.sender_id) if m.sender_id else None,
+            "sender": name or "Deleted user",
+            "mine": m.sender_id == p.id,
+            "body": m.body,
+            "at": iso(m.sent_at),
+        }
+        for m, name in rows
+    ]
 
 
 def send_message(db: Session, p: Principal, conversation_id: uuid.UUID, body: str) -> dict[str, Any]:
@@ -4035,10 +5771,19 @@ def send_message(db: Session, p: Principal, conversation_id: uuid.UUID, body: st
     assert conversation is not None
     conversation.last_message_at, member.last_read_at = now, now
     db.flush()
-    return {"id": str(message.id), "senderId": str(p.id), "sender": p.user.full_name, "mine": True, "body": message.body, "at": iso(now)}
+    return {
+        "id": str(message.id),
+        "senderId": str(p.id),
+        "sender": p.user.full_name,
+        "mine": True,
+        "body": message.body,
+        "at": iso(now),
+    }
 
 
-def start_conversation(db: Session, p: Principal, recipient_ids: list[uuid.UUID], subject: str, body: str) -> dict[str, Any]:
+def start_conversation(
+    db: Session, p: Principal, recipient_ids: list[uuid.UUID], subject: str, body: str
+) -> dict[str, Any]:
     """Students and guardians may only message people in their directory."""
     restricted = all(k in ("student", "parent") for k in p.role_keys)
     allowed = {d["id"] for d in directory(db, p, "")} if restricted else None
@@ -4047,10 +5792,17 @@ def start_conversation(db: Session, p: Principal, recipient_ids: list[uuid.UUID]
         raise ValidationFailed("Choose at least one recipient.")
     for rid in recipient_ids:
         person = people.get(rid)
-        if person is None or person.institution_id != p.institution_id or (allowed is not None and str(rid) not in allowed):
+        if (
+            person is None
+            or person.institution_id != p.institution_id
+            or (allowed is not None and str(rid) not in allowed)
+        ):
             raise ValidationFailed("You can't message that person.", code="RECIPIENT_NOT_ALLOWED")
-    conversation = Conversation(institution_id=p.institution_id, subject=subject.strip()[:200],
-                                members=[ConversationMember(user_id=u) for u in [p.id, *people]])
+    conversation = Conversation(
+        institution_id=p.institution_id,
+        subject=subject.strip()[:200],
+        members=[ConversationMember(user_id=u) for u in [p.id, *people]],
+    )
     db.add(conversation)
     db.flush()
     send_message(db, p, conversation.id, body)
@@ -4083,25 +5835,47 @@ def submission_analytics(db: Session, p: Principal) -> dict[str, Any]:
     effort: dict[uuid.UUID, dict[str, Any]] = {}
     for r in rows:
         if r["actual_hours"] is not None:
-            e = effort.setdefault(r["assessment_id"], {"label": f"{r['course_code']} {r['assessment'][:18]}",
-                                                       "estimated": r["estimated_hours"], "actual": []})
+            e = effort.setdefault(
+                r["assessment_id"],
+                {
+                    "label": f"{r['course_code']} {r['assessment'][:18]}",
+                    "estimated": r["estimated_hours"],
+                    "actual": [],
+                },
+            )
             e["actual"].append(r["actual_hours"])
     weeks: dict[date, dict[str, int]] = defaultdict(lambda: {"on_time": 0, "late": 0, "missing": 0})
     for r in rows:
         weeks[r["week"]][r["status"]] += 1
     if suppressed:
-        return {"suppressed": True, "cohortSize": cohort, "onTimeRate": 0.0, "lateRate": 0.0, "missingRate": 0.0,
-                "avgCompletionHours": 0.0, "gradeDistribution": [], "effortComparison": [], "submissionTrend": []}
+        return {
+            "suppressed": True,
+            "cohortSize": cohort,
+            "onTimeRate": 0.0,
+            "lateRate": 0.0,
+            "missingRate": 0.0,
+            "avgCompletionHours": 0.0,
+            "gradeDistribution": [],
+            "effortComparison": [],
+            "submissionTrend": [],
+        }
     return {
-        "suppressed": False, "cohortSize": cohort,
-        **{key: round(100 * counts[k] / total, 1) if rows else 0.0
-           for key, k in (("onTimeRate", "on_time"), ("lateRate", "late"), ("missingRate", "missing"))},
+        "suppressed": False,
+        "cohortSize": cohort,
+        **{
+            key: round(100 * counts[k] / total, 1) if rows else 0.0
+            for key, k in (("onTimeRate", "on_time"), ("lateRate", "late"), ("missingRate", "missing"))
+        },
         "avgCompletionHours": round(percentile(leads, 50) or 0.0, 1),
         "gradeDistribution": [{"grade": k, "count": v} for k, v in bands.items()],
-        "effortComparison": [{"week": e["label"], "estimated": e["estimated"], "actual": percentile(e["actual"], 50) or 0}
-                             for e in effort.values()][:12],
-        "submissionTrend": [{"week": f"{w:%d %b}", "onTime": c["on_time"], "late": c["late"], "missing": c["missing"]}
-                            for w, c in sorted(weeks.items())],
+        "effortComparison": [
+            {"week": e["label"], "estimated": e["estimated"], "actual": percentile(e["actual"], 50) or 0}
+            for e in effort.values()
+        ][:12],
+        "submissionTrend": [
+            {"week": f"{w:%d %b}", "onTime": c["on_time"], "late": c["late"], "missing": c["missing"]}
+            for w, c in sorted(weeks.items())
+        ],
     }
 
 
@@ -4111,8 +5885,11 @@ def study_hours(db: Session, p: Principal) -> list[dict[str, Any]]:
     first = week_start(utcnow().astimezone(tz).date())
     current: dict[int, float] = defaultdict(float)
     previous: dict[int, float] = defaultdict(float)
-    for started, seconds in db.execute(select(TimeEntry.started_at, TimeEntry.accumulated_seconds).where(
-            TimeEntry.student_id == p.id, TimeEntry.started_at >= h.local_midnight(first - timedelta(days=7), tz))):
+    for started, seconds in db.execute(
+        select(TimeEntry.started_at, TimeEntry.accumulated_seconds).where(
+            TimeEntry.student_id == p.id, TimeEntry.started_at >= h.local_midnight(first - timedelta(days=7), tz)
+        )
+    ):
         day = started.astimezone(tz).date()
         (current if day >= first else previous)[day.weekday()] += seconds / 3600
     return [{"day": WEEKDAYS[i][:3], "hours": round(current[i], 1), "prev": round(previous[i], 1)} for i in range(7)]
@@ -4131,28 +5908,65 @@ def monthly_activity(db: Session, p: Principal) -> list[dict[str, Any]]:
     start = h.local_midnight(months[0], tz)
     hours: dict[tuple[int, int], float] = defaultdict(float)
     tasks: dict[tuple[int, int], int] = defaultdict(int)
-    for started, seconds in db.execute(select(TimeEntry.started_at, TimeEntry.accumulated_seconds).where(
-            TimeEntry.student_id == p.id, TimeEntry.started_at >= start)):
+    for started, seconds in db.execute(
+        select(TimeEntry.started_at, TimeEntry.accumulated_seconds).where(
+            TimeEntry.student_id == p.id, TimeEntry.started_at >= start
+        )
+    ):
         local = started.astimezone(tz)
         hours[(local.year, local.month)] += seconds / 3600
-    for (submitted,) in db.execute(select(Submission.submitted_at).where(Submission.student_id == p.id, Submission.submitted_at >= start)):
+    for (submitted,) in db.execute(
+        select(Submission.submitted_at).where(Submission.student_id == p.id, Submission.submitted_at >= start)
+    ):
         local = submitted.astimezone(tz)
         tasks[(local.year, local.month)] += 1
-    return [{"month": f"{m:%b}", "hours": round(hours[(m.year, m.month)], 1), "tasks": tasks[(m.year, m.month)]} for m in months]
+    return [
+        {"month": f"{m:%b}", "hours": round(hours[(m.year, m.month)], 1), "tasks": tasks[(m.year, m.month)]}
+        for m in months
+    ]
 
 
 def recent_activity(db: Session, p: Principal) -> list[dict[str, Any]]:
     """The caller's latest submissions, grades and announcements."""
     items: list[dict[str, Any]] = []
-    rows = db.execute(join_section_course(select(Submission, Assessment, Course.code).join(Assessment, Assessment.id == Submission.assessment_id))
-                      .where(Submission.student_id == p.id).order_by(Submission.submitted_at.desc()).limit(10))
+    rows = db.execute(
+        join_section_course(
+            select(Submission, Assessment, Course.code).join(Assessment, Assessment.id == Submission.assessment_id)
+        )
+        .where(Submission.student_id == p.id)
+        .order_by(Submission.submitted_at.desc())
+        .limit(10)
+    )
     for sub, a, code in rows:
-        items.append({"id": f"s-{sub.id}", "type": "submission", "title": f"Submitted {a.title}", "course": code, "at": iso(sub.submitted_at)})
+        items.append(
+            {
+                "id": f"s-{sub.id}",
+                "type": "submission",
+                "title": f"Submitted {a.title}",
+                "course": code,
+                "at": iso(sub.submitted_at),
+            }
+        )
         if sub.grade is not None:
-            items.append({"id": f"g-{sub.id}", "type": "grade", "title": f"Graded: {a.title}", "course": code, "at": iso(sub.grade.graded_at)})
+            items.append(
+                {
+                    "id": f"g-{sub.id}",
+                    "type": "grade",
+                    "title": f"Graded: {a.title}",
+                    "course": code,
+                    "at": iso(sub.grade.graded_at),
+                }
+            )
     for card in announcements(db, p)[:5]:
-        items.append({"id": f"n-{card['id']}", "type": "announcement", "title": card["title"], "course": card["courseCode"] or "",
-                      "at": card["at"]})
+        items.append(
+            {
+                "id": f"n-{card['id']}",
+                "type": "announcement",
+                "title": card["title"],
+                "course": card["courseCode"] or "",
+                "at": card["at"],
+            }
+        )
     return sorted(items, key=lambda i: i["at"] or "", reverse=True)[:12]
 
 
@@ -4165,32 +5979,68 @@ def department_performance(db: Session, p: Principal) -> list[dict[str, Any]]:
         return []
     min_n = int(get_setting(db, p.institution_id, "analytics.min_cohort_size"))
     members: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
-    for sid, student in db.execute(select(Enrollment.section_id, Enrollment.student_id).where(
-            Enrollment.section_id.in_(sections), Enrollment.status == "active")):
+    for sid, student in db.execute(
+        select(Enrollment.section_id, Enrollment.student_id).where(
+            Enrollment.section_id.in_(sections), Enrollment.status == "active"
+        )
+    ):
         members[sid].add(student)
     large = [s for s in sections if len(members[s]) >= min_n]
     if not large:
         return []
     now = utcnow()
-    published = dict(db.execute(select(Assessment.section_id, func.count()).where(
-        Assessment.section_id.in_(large), Assessment.state == "published", Assessment.due_at < now).group_by(Assessment.section_id)).tuples().all())
-    submitted = dict(db.execute(select(Assessment.section_id, func.count()).select_from(Submission).join(
-        Assessment, Assessment.id == Submission.assessment_id).where(Assessment.section_id.in_(large), Assessment.due_at < now)
-        .group_by(Assessment.section_id)).tuples().all())
-    scores = dict(db.execute(select(Assessment.section_id, func.avg(Grade.adjusted_score * 100.0 / Assessment.max_marks))
-                             .select_from(Grade).join(Submission, Submission.id == Grade.submission_id)
-                             .join(Assessment, Assessment.id == Submission.assessment_id)
-                             .where(Assessment.section_id.in_(large), Assessment.max_marks > 0).group_by(Assessment.section_id)).tuples().all())
+    published = dict(
+        db.execute(
+            select(Assessment.section_id, func.count())
+            .where(Assessment.section_id.in_(large), Assessment.state == "published", Assessment.due_at < now)
+            .group_by(Assessment.section_id)
+        )
+        .tuples()
+        .all()
+    )
+    submitted = dict(
+        db.execute(
+            select(Assessment.section_id, func.count())
+            .select_from(Submission)
+            .join(Assessment, Assessment.id == Submission.assessment_id)
+            .where(Assessment.section_id.in_(large), Assessment.due_at < now)
+            .group_by(Assessment.section_id)
+        )
+        .tuples()
+        .all()
+    )
+    scores = dict(
+        db.execute(
+            select(Assessment.section_id, func.avg(Grade.adjusted_score * 100.0 / Assessment.max_marks))
+            .select_from(Grade)
+            .join(Submission, Submission.id == Grade.submission_id)
+            .join(Assessment, Assessment.id == Submission.assessment_id)
+            .where(Assessment.section_id.in_(large), Assessment.max_marks > 0)
+            .group_by(Assessment.section_id)
+        )
+        .tuples()
+        .all()
+    )
     students = load_users(db, {u for s in large for u in members[s]})
-    risky = {sid for sid, r in h.risk_for_students(db, list(students.values()), now).items() if r["level"] in ("elevated", "high")}
+    risky = {
+        sid
+        for sid, r in h.risk_for_students(db, list(students.values()), now).items()
+        if r["level"] in ("elevated", "high")
+    }
     out = []
     for section in db.scalars(select(Section).where(Section.id.in_(large)).options(selectinload(Section.course))):
         n = len(members[section.id])
         due = published.get(section.id, 0)
-        out.append({"code": section.course.code, "name": section.course.title,
-                    "avgScore": round(float(scores[section.id]), 1) if scores.get(section.id) is not None else 0.0,
-                    "completion": round(100 * submitted.get(section.id, 0) / (due * n), 1) if due else 0.0,
-                    "atRisk": len(members[section.id] & risky), "color": section.course.color})
+        out.append(
+            {
+                "code": section.course.code,
+                "name": section.course.title,
+                "avgScore": round(float(scores[section.id]), 1) if scores.get(section.id) is not None else 0.0,
+                "completion": round(100 * submitted.get(section.id, 0) / (due * n), 1) if due else 0.0,
+                "atRisk": len(members[section.id] & risky),
+                "color": section.course.color,
+            }
+        )
     return out
 
 
@@ -4207,8 +6057,9 @@ def advisor_risk_review(db: Session, now: datetime | None = None) -> int:
     """Worker job (weekly): tell each advisor how many advisees are at high risk. Names stay on the dashboard."""
     now = now or utcnow()
     by_advisor: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
-    for advisor_id, student_id in db.execute(select(AdvisorAssignment.advisor_id, AdvisorAssignment.student_id)
-                                             .where(AdvisorAssignment.active.is_(True))):
+    for advisor_id, student_id in db.execute(
+        select(AdvisorAssignment.advisor_id, AdvisorAssignment.student_id).where(AdvisorAssignment.active.is_(True))
+    ):
         by_advisor[advisor_id].append(student_id)
     people = load_users(db, set(by_advisor) | {s for ids in by_advisor.values() for s in ids})
     sent = 0
@@ -4217,7 +6068,13 @@ def advisor_risk_review(db: Session, now: datetime | None = None) -> int:
         risks = h.risk_for_students(db, students, now) if students else {}
         high = sum(1 for r in risks.values() if r["level"] == "high")
         advisor = people.get(advisor_id)
-        if high and advisor and h.notify(db, advisor, "risk_review", {"count": high}, idempotency_key=f"risk-review:{advisor_id}:{now:%G-W%V}"):
+        if (
+            high
+            and advisor
+            and h.notify(
+                db, advisor, "risk_review", {"count": high}, idempotency_key=f"risk-review:{advisor_id}:{now:%G-W%V}"
+            )
+        ):
             sent += 1
     return sent
 
@@ -4225,8 +6082,10 @@ def advisor_risk_review(db: Session, now: datetime | None = None) -> int:
 def students_at_risk(db: Session, p: Principal) -> list[dict[str, Any]]:
     """Named early-warning list (risk.read in scope, or assigned advisees). Viewing is audited."""
     if not (p.has("risk.read") or p.has("student.read_assigned")):
-        raise PermissionDenied("Individual early-warning details aren't available at your scope; you can see aggregates only.",
-                               code="AGGREGATE_ONLY")
+        raise PermissionDenied(
+            "Individual early-warning details aren't available at your scope; you can see aggregates only.",
+            code="AGGREGATE_ONLY",
+        )
     students = h.risk_population(db, p)
     risks = h.risk_for_students(db, students)
     flagged = [s for s in students if risks[s.id]["level"] != "none"]
@@ -4240,38 +6099,90 @@ def _risk_cards(db: Session, students: list[User], risks: dict[uuid.UUID, dict[s
     if not students:
         return []
     ids = [s.id for s in students]
-    latest = (select(StudentRiskScore.student_id, StudentRiskScore.probability_high,
-                     func.row_number().over(partition_by=StudentRiskScore.student_id, order_by=StudentRiskScore.computed_at.desc()).label("rn"))
-              .where(StudentRiskScore.student_id.in_(ids)).subquery())
+    latest = (
+        select(
+            StudentRiskScore.student_id,
+            StudentRiskScore.probability_high,
+            func.row_number()
+            .over(partition_by=StudentRiskScore.student_id, order_by=StudentRiskScore.computed_at.desc())
+            .label("rn"),
+        )
+        .where(StudentRiskScore.student_id.in_(ids))
+        .subquery()
+    )
     ml = dict(db.execute(select(latest.c.student_id, latest.c.probability_high).where(latest.c.rn == 1)).tuples().all())
-    last_iv = (select(AdvisorIntervention.student_id, AdvisorIntervention.created_at, AdvisorIntervention.follow_up_on,
-                      func.row_number().over(partition_by=AdvisorIntervention.student_id, order_by=AdvisorIntervention.created_at.desc()).label("rn"))
-               .where(AdvisorIntervention.student_id.in_(ids)).subquery())
-    interventions = {sid: (at, follow) for sid, at, follow in db.execute(
-        select(last_iv.c.student_id, last_iv.c.created_at, last_iv.c.follow_up_on).where(last_iv.c.rn == 1))}
+    last_iv = (
+        select(
+            AdvisorIntervention.student_id,
+            AdvisorIntervention.created_at,
+            AdvisorIntervention.follow_up_on,
+            func.row_number()
+            .over(partition_by=AdvisorIntervention.student_id, order_by=AdvisorIntervention.created_at.desc())
+            .label("rn"),
+        )
+        .where(AdvisorIntervention.student_id.in_(ids))
+        .subquery()
+    )
+    interventions = {
+        sid: (at, follow)
+        for sid, at, follow in db.execute(
+            select(last_iv.c.student_id, last_iv.c.created_at, last_iv.c.follow_up_on).where(last_iv.c.rn == 1)
+        )
+    }
     present = func.count().filter(AttendanceRecord.status.in_(("present", "late", "excused")))
-    attendance = {sid: round(100.0 * ok / total, 1) for sid, total, ok in db.execute(
-        select(AttendanceRecord.student_id, func.count(), present).where(AttendanceRecord.student_id.in_(ids)).group_by(AttendanceRecord.student_id)) if total}
-    programs = dict(db.execute(select(Enrollment.student_id, Program.name).join(Section, Section.id == Enrollment.section_id)
-                               .join(Cohort, Cohort.id == Section.cohort_id).join(Program, Program.id == Cohort.program_id)
-                               .where(Enrollment.student_id.in_(ids)).distinct()).tuples().all())
+    attendance = {
+        sid: round(100.0 * ok / total, 1)
+        for sid, total, ok in db.execute(
+            select(AttendanceRecord.student_id, func.count(), present)
+            .where(AttendanceRecord.student_id.in_(ids))
+            .group_by(AttendanceRecord.student_id)
+        )
+        if total
+    }
+    programs = dict(
+        db.execute(
+            select(Enrollment.student_id, Program.name)
+            .join(Section, Section.id == Enrollment.section_id)
+            .join(Cohort, Cohort.id == Section.cohort_id)
+            .join(Program, Program.id == Cohort.program_id)
+            .where(Enrollment.student_id.in_(ids))
+            .distinct()
+        )
+        .tuples()
+        .all()
+    )
     gpa = h.period_scores(db, ids, 6, 30)
     weekly = h.period_scores(db, ids, 8, 7)
     today, out = utcnow().date(), []
     for s in students:
         risk, probability = risks[s.id], ml.get(s.id)
         iv = interventions.get(s.id)
-        status = ("monitoring" if risk["level"] != "none" else "none") if iv is None else (
-            "meeting_scheduled" if iv[1] and iv[1] >= today else "contacted")
-        out.append({
-            "id": str(s.id), "name": s.full_name, "studentId": s.external_id or "", "department": s.department,
-            "program": programs.get(s.id), "riskScore": round(100 * probability) if probability is not None else RISK_LEVEL_SCORE[risk["level"]],
-            "riskSource": "ml" if probability is not None else "rules", "riskLevel": RISK_LEVEL_UI[risk["level"]],
-            "reasons": [r["text"] for r in risk["reasons"]], "missedDeadlines": risk["inputs"]["missing"],
-            "lateSubmissions": risk["inputs"]["late"], "gpaTrend": [gpa_from_percent(x) for x in gpa[s.id]],
-            "attendance": attendance.get(s.id, 0.0), "workloadStatus": risk["current_week_level"], "performanceTrend": weekly[s.id],
-            "lastIntervention": iso(iv[0]) if iv else None, "interventionStatus": status,
-        })
+        status = (
+            ("monitoring" if risk["level"] != "none" else "none")
+            if iv is None
+            else ("meeting_scheduled" if iv[1] and iv[1] >= today else "contacted")
+        )
+        out.append(
+            {
+                "id": str(s.id),
+                "name": s.full_name,
+                "studentId": s.external_id or "",
+                "department": s.department,
+                "program": programs.get(s.id),
+                "riskScore": round(100 * probability) if probability is not None else RISK_LEVEL_SCORE[risk["level"]],
+                "riskSource": "ml" if probability is not None else "rules",
+                "riskLevel": RISK_LEVEL_UI[risk["level"]],
+                "reasons": [r["text"] for r in risk["reasons"]],
+                "missedDeadlines": risk["inputs"]["missing"],
+                "lateSubmissions": risk["inputs"]["late"],
+                "gpaTrend": [gpa_from_percent(x) for x in gpa[s.id]],
+                "attendance": attendance.get(s.id, 0.0),
+                "workloadStatus": risk["current_week_level"],
+                "performanceTrend": weekly[s.id],
+                "lastIntervention": iso(iv[0]) if iv else None,
+                "interventionStatus": status,
+            }
+        )
     return out
 
 
@@ -4289,7 +6200,10 @@ def risk_distribution(db: Session, p: Principal) -> list[dict[str, Any]]:
     counts: dict[str, int] = defaultdict(int)
     for risk in h.risk_for_students(db, students).values():
         counts[risk["level"]] += 1
-    return [{"level": RISK_LEVEL_UI[k].title(), "count": counts[k], "color": RISK_COLORS[RISK_LEVEL_UI[k]]} for k in RISK_LEVEL_ORDER]
+    return [
+        {"level": RISK_LEVEL_UI[k].title(), "count": counts[k], "color": RISK_COLORS[RISK_LEVEL_UI[k]]}
+        for k in RISK_LEVEL_ORDER
+    ]
 
 
 # ============================================================
@@ -4300,8 +6214,16 @@ REPORT_MEDIA = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadshe
 
 
 def _report_row(r: ReportExport) -> dict[str, Any]:
-    return {"id": r.id, "kind": r.kind, "file_format": r.file_format, "status": r.status, "row_count": r.row_count,
-            "error": r.error, "created_at": r.created_at, "finished_at": r.finished_at}
+    return {
+        "id": r.id,
+        "kind": r.kind,
+        "file_format": r.file_format,
+        "status": r.status,
+        "row_count": r.row_count,
+        "error": r.error,
+        "created_at": r.created_at,
+        "finished_at": r.finished_at,
+    }
 
 
 def _require_report_access(db: Session, p: Principal, kind: str, student_id: uuid.UUID | None) -> None:
@@ -4316,7 +6238,9 @@ def _require_report_access(db: Session, p: Principal, kind: str, student_id: uui
 
 def my_reports(db: Session, p: Principal) -> list[dict[str, Any]]:
     p.require_any("report.export", "report.export_student")
-    rows = db.scalars(select(ReportExport).where(ReportExport.requested_by == p.id).order_by(ReportExport.created_at.desc()).limit(50))
+    rows = db.scalars(
+        select(ReportExport).where(ReportExport.requested_by == p.id).order_by(ReportExport.created_at.desc()).limit(50)
+    )
     return [_report_row(r) for r in rows]
 
 
@@ -4325,14 +6249,25 @@ def request_report(db: Session, p: Principal, kind: str, file_format: str, scope
     p.require_any("report.export", "report.export_student")
     _require_report_access(db, p, kind, scope.student_id)
     scope.check()
-    filters = {"date_from": scope.date_from.isoformat(), "date_to": scope.date_to.isoformat(),
-               "section_id": str(scope.section_id) if scope.section_id else None,
-               "student_id": str(scope.student_id) if scope.student_id else None}
+    filters = {
+        "date_from": scope.date_from.isoformat(),
+        "date_to": scope.date_to.isoformat(),
+        "section_id": str(scope.section_id) if scope.section_id else None,
+        "student_id": str(scope.student_id) if scope.student_id else None,
+    }
     export = ReportExport(requested_by=p.id, kind=kind, file_format=file_format, filters=filters)
     db.add(export)
     db.flush()
-    h.audit(db, p, "export.report_requested", "export", f"{kind} report requested", target_type="report", target_id=export.id,
-            meta={"format": file_format, "filters": filters})
+    h.audit(
+        db,
+        p,
+        "export.report_requested",
+        "export",
+        f"{kind} report requested",
+        target_type="report",
+        target_id=export.id,
+        meta={"format": file_format, "filters": filters},
+    )
     return _report_row(export)
 
 
@@ -4346,14 +6281,23 @@ def build_report(db: Session, export_id: uuid.UUID) -> None:
     p = load_principal(db, user, None)
     try:
         f = export.filters
-        scope = h.AnalyticsScope(date.fromisoformat(f["date_from"]), date.fromisoformat(f["date_to"]),
-                                 uuid.UUID(f["section_id"]) if f.get("section_id") else None,
-                                 uuid.UUID(f["student_id"]) if f.get("student_id") else None)
+        scope = h.AnalyticsScope(
+            date.fromisoformat(f["date_from"]),
+            date.fromisoformat(f["date_to"]),
+            uuid.UUID(f["section_id"]) if f.get("section_id") else None,
+            uuid.UUID(f["student_id"]) if f.get("student_id") else None,
+        )
         _require_report_access(db, p, export.kind, scope.student_id)
         columns, rows, meta = _report_rows(db, p, export.kind, scope)
-        meta = {"Generated (UTC)": utcnow().strftime("%Y-%m-%d %H:%M"), "Period": f"{scope.date_from} to {scope.date_to}", **meta}
+        meta = {
+            "Generated (UTC)": utcnow().strftime("%Y-%m-%d %H:%M"),
+            "Period": f"{scope.date_from} to {scope.date_to}",
+            **meta,
+        }
         title = export.kind.replace("_", " ").capitalize() + " report"
-        data = to_xlsx(title, columns, rows, meta) if export.file_format == "xlsx" else to_pdf(title, columns, rows, meta)
+        data = (
+            to_xlsx(title, columns, rows, meta) if export.file_format == "xlsx" else to_pdf(title, columns, rows, meta)
+        )
         name = f"{export.id.hex}.{export.file_format}"
         providers.save_report_file(name, data)
         export.status, export.storage_key, export.row_count = "ready", name, len(rows)
@@ -4370,19 +6314,29 @@ def _fmt(value: datetime | None) -> str:
     return value.strftime("%Y-%m-%d %H:%M") if value else ""
 
 
-def _report_rows(db: Session, p: Principal, kind: str, scope: h.AnalyticsScope) -> tuple[list[str], list[list[Any]], dict[str, Any]]:
+def _report_rows(
+    db: Session, p: Principal, kind: str, scope: h.AnalyticsScope
+) -> tuple[list[str], list[list[Any]], dict[str, Any]]:
     if kind == "student_progress":
         return _progress_rows(db, p, scope)
     if kind in ("workload", "department_workload"):
-        sections = h.scoped_sections(db, p, "workload.read", scope.section_id) or h.scoped_sections(db, p, "analytics.read", scope.section_id)
+        sections = h.scoped_sections(db, p, "workload.read", scope.section_id) or h.scoped_sections(
+            db, p, "analytics.read", scope.section_id
+        )
         tz = zone(institution_timezone(db, p.institution_id))
         min_weight, major_kinds, _, _ = h.clash_settings(db, p.institution_id)
         totals: dict[str, list[Any]] = {}
         for code, title, kind_, weight, hours in db.execute(
             select(Course.code, Course.title, Assessment.kind, Assessment.weight, Assessment.estimated_effort_hours)
-            .join(Section, Section.course_id == Course.id).join(Assessment, Assessment.section_id == Section.id)
-            .where(Section.id.in_(sections), Assessment.state == "published", Assessment.canceled_at.is_(None),
-                   Assessment.due_at >= h.local_midnight(scope.date_from, tz), Assessment.due_at < h.local_midnight(scope.date_to, tz))
+            .join(Section, Section.course_id == Course.id)
+            .join(Assessment, Assessment.section_id == Section.id)
+            .where(
+                Section.id.in_(sections),
+                Assessment.state == "published",
+                Assessment.canceled_at.is_(None),
+                Assessment.due_at >= h.local_midnight(scope.date_from, tz),
+                Assessment.due_at < h.local_midnight(scope.date_to, tz),
+            )
         ):
             row = totals.setdefault(code, [code, title, 0, 0, 0.0])
             row[2] += 1
@@ -4392,39 +6346,105 @@ def _report_rows(db: Session, p: Principal, kind: str, scope: h.AnalyticsScope) 
         return ["Course", "Title", "Assessments", "Major", "Estimated hours"], rows, {"Rows": len(rows)}
     if kind == "deadlines":
         sections = h.scoped_sections(db, p, "analytics.read", scope.section_id)
-        found = db.execute(join_section_course(select(Course.code, Assessment.title, Assessment.kind, Assessment.due_at,
-                                                      Assessment.weight, Assessment.estimated_effort_hours, Assessment.state))
-                           .where(Section.id.in_(sections), Assessment.canceled_at.is_(None)).order_by(Assessment.due_at)).all()
-        return (["Course", "Assessment", "Type", "Due (UTC)", "Weight %", "Estimated hours", "State"],
-                [[c, t, k, _fmt(d), float(w), e, s] for c, t, k, d, w, e, s in found], {"Rows": len(found)})
+        found = db.execute(
+            join_section_course(
+                select(
+                    Course.code,
+                    Assessment.title,
+                    Assessment.kind,
+                    Assessment.due_at,
+                    Assessment.weight,
+                    Assessment.estimated_effort_hours,
+                    Assessment.state,
+                )
+            )
+            .where(Section.id.in_(sections), Assessment.canceled_at.is_(None))
+            .order_by(Assessment.due_at)
+        ).all()
+        return (
+            ["Course", "Assessment", "Type", "Due (UTC)", "Weight %", "Estimated hours", "State"],
+            [[c, t, k, _fmt(d), float(w), e, s] for c, t, k, d, w, e, s in found],
+            {"Rows": len(found)},
+        )
     if kind == "extension_history":  # reasons are excluded on purpose (data minimisation)
         sections = h.scoped_sections(db, p, "extension.read", scope.section_id)
         found = db.execute(
-            join_section_course(select(Course.code, Assessment.title, User.full_name, ExtensionRequest.status,
-                                       ExtensionRequest.original_due_at, ExtensionRequest.requested_due_at,
-                                       ExtensionRequest.approved_due_at, ExtensionRequest.created_at, ExtensionRequest.decided_at)
-                                .join(Assessment, Assessment.id == ExtensionRequest.assessment_id))
-            .join(User, User.id == ExtensionRequest.student_id).where(Section.id.in_(sections)).order_by(ExtensionRequest.created_at)
+            join_section_course(
+                select(
+                    Course.code,
+                    Assessment.title,
+                    User.full_name,
+                    ExtensionRequest.status,
+                    ExtensionRequest.original_due_at,
+                    ExtensionRequest.requested_due_at,
+                    ExtensionRequest.approved_due_at,
+                    ExtensionRequest.created_at,
+                    ExtensionRequest.decided_at,
+                ).join(Assessment, Assessment.id == ExtensionRequest.assessment_id)
+            )
+            .join(User, User.id == ExtensionRequest.student_id)
+            .where(Section.id.in_(sections))
+            .order_by(ExtensionRequest.created_at)
         ).all()
-        return (["Course", "Assessment", "Student", "Status", "Original due", "Requested", "Approved", "Requested at", "Decided at"],
-                [[c, t, n, s, _fmt(o), _fmt(r), _fmt(a), _fmt(cr), _fmt(de)] for c, t, n, s, o, r, a, cr, de in found],
-                {"Rows": len(found)})
+        return (
+            [
+                "Course",
+                "Assessment",
+                "Student",
+                "Status",
+                "Original due",
+                "Requested",
+                "Approved",
+                "Requested at",
+                "Decided at",
+            ],
+            [[c, t, n, s, _fmt(o), _fmt(r), _fmt(a), _fmt(cr), _fmt(de)] for c, t, n, s, o, r, a, cr, de in found],
+            {"Rows": len(found)},
+        )
     if kind == "late_submissions":
-        items = [r for r in h.due_items(db, p, scope, h.scoped_sections(db, p, "submission.read", scope.section_id)) if r["status"] == "late"]
+        items = [
+            r
+            for r in h.due_items(db, p, scope, h.scoped_sections(db, p, "submission.read", scope.section_id))
+            if r["status"] == "late"
+        ]
         names = user_names(db, {r["student_id"] for r in items})
-        return (["Course", "Assessment", "Student", "Effective due", "Submitted"],
-                [[r["course_code"], r["assessment"], names.get(r["student_id"], ""), _fmt(r["effective_due_at"]), _fmt(r["submitted_at"])]
-                 for r in items], {"Rows": len(items)})
+        return (
+            ["Course", "Assessment", "Student", "Effective due", "Submitted"],
+            [
+                [
+                    r["course_code"],
+                    r["assessment"],
+                    names.get(r["student_id"], ""),
+                    _fmt(r["effective_due_at"]),
+                    _fmt(r["submitted_at"]),
+                ]
+                for r in items
+            ],
+            {"Rows": len(items)},
+        )
     # risk_list
     students = h.risk_population(db, p)
     risks = h.risk_for_students(db, students)
-    rows = [[s.full_name, risks[s.id]["level"], "; ".join(x["text"] for x in risks[s.id]["reasons"]),
-             " ".join(risks[s.id]["support_actions"])] for s in sorted(students, key=lambda u: u.full_name) if risks[s.id]["level"] != "none"]
-    return (["Student", "Level", "Reasons", "Suggested support"], rows,
-            {"Rows": len(rows), "Note": "Rule-based indicators for human review only."})
+    rows = [
+        [
+            s.full_name,
+            risks[s.id]["level"],
+            "; ".join(x["text"] for x in risks[s.id]["reasons"]),
+            " ".join(risks[s.id]["support_actions"]),
+        ]
+        for s in sorted(students, key=lambda u: u.full_name)
+        if risks[s.id]["level"] != "none"
+    ]
+    return (
+        ["Student", "Level", "Reasons", "Suggested support"],
+        rows,
+        {"Rows": len(rows), "Note": "Rule-based indicators for human review only."},
+    )
 
 
-def _progress_rows(db: Session, p: Principal, scope: h.AnalyticsScope) -> tuple[list[str], list[list[Any]], dict[str, Any]]:
+def _progress_rows(
+    db: Session, p: Principal, scope: h.AnalyticsScope
+) -> tuple[list[str], list[list[Any]], dict[str, Any]]:
     """One student's progress. Guardians see only the fields their link permits and never study logs."""
     assert scope.student_id is not None
     student = db.get(User, scope.student_id)
@@ -4435,14 +6455,27 @@ def _progress_rows(db: Session, p: Principal, scope: h.AnalyticsScope) -> tuple[
         raise PermissionDenied("The student hasn't shared deadlines with you.")
     tz = zone(student.timezone)
     start, end, now = h.local_midnight(scope.date_from, tz), h.local_midnight(scope.date_to, tz), utcnow()
-    items = [i for i in student_work_items(db, [student], start, end)[student.id] if i.source == "assessment" and i.due_at < end]
+    items = [
+        i
+        for i in student_work_items(db, [student], start, end)[student.id]
+        if i.source == "assessment" and i.due_at < end
+    ]
     logged: dict[Any, float] = {}
     if not is_guardian:
-        logged = {aid: (secs or 0) / 3600 for aid, secs in db.execute(
-            select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds))
-            .where(TimeEntry.student_id == student.id, TimeEntry.state == "stopped").group_by(TimeEntry.assessment_id))}
+        logged = {
+            aid: (secs or 0) / 3600
+            for aid, secs in db.execute(
+                select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds))
+                .where(TimeEntry.student_id == student.id, TimeEntry.state == "stopped")
+                .group_by(TimeEntry.assessment_id)
+            )
+        }
     show_status = not is_guardian or "submission_status" in (shared or set())
-    columns = ["Course", "Assessment", "Type", "Due"] + (["Status"] if show_status else []) + ([] if is_guardian else ["Estimated hours", "Logged hours"])
+    columns = (
+        ["Course", "Assessment", "Type", "Due"]
+        + (["Status"] if show_status else [])
+        + ([] if is_guardian else ["Estimated hours", "Logged hours"])
+    )
     rows = []
     for it in sorted(items, key=lambda i: i.due_at):
         row: list[Any] = [it.course_code, it.title, it.kind, it.due_at.astimezone(tz).strftime("%Y-%m-%d %H:%M")]
@@ -4451,7 +6484,15 @@ def _progress_rows(db: Session, p: Principal, scope: h.AnalyticsScope) -> tuple[
         if not is_guardian:
             row += [round(float(it.effort_hours or 0), 1), round(logged.get(it.id, 0.0), 1)]
         rows.append(row)
-    h.audit(db, p, "read.student_progress_report", "read", "Student progress report built", target_type="user", target_id=student.id)
+    h.audit(
+        db,
+        p,
+        "read.student_progress_report",
+        "read",
+        "Student progress report built",
+        target_type="user",
+        target_id=student.id,
+    )
     return columns, rows, {"Rows": len(rows), "Student": student.full_name}
 
 
@@ -4460,10 +6501,23 @@ def report_students(db: Session, p: Principal) -> list[dict[str, Any]]:
     p.require_any("report.export", "report.export_student")
     ids: set[uuid.UUID] = set()
     if p.has("report.export_student"):
-        ids |= set(db.scalars(select(AdvisorAssignment.student_id).where(AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))))
-        ids |= set(db.scalars(select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active")))
+        ids |= set(
+            db.scalars(
+                select(AdvisorAssignment.student_id).where(
+                    AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True)
+                )
+            )
+        )
+        ids |= set(
+            db.scalars(
+                select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active")
+            )
+        )
     users = load_users(db, [i for i in ids if can_export_student(db, p, i)])
-    return sorted(({"id": str(u.id), "name": u.full_name, "studentId": u.external_id or ""} for u in users.values()), key=lambda x: x["name"])
+    return sorted(
+        ({"id": str(u.id), "name": u.full_name, "studentId": u.external_id or ""} for u in users.values()),
+        key=lambda x: x["name"],
+    )
 
 
 def download_report(db: Session, p: Principal, report_id: uuid.UUID) -> tuple[str, str, bytes]:
@@ -4476,7 +6530,15 @@ def download_report(db: Session, p: Principal, report_id: uuid.UUID) -> tuple[st
         data = providers.load_report_file(export.storage_key)
     except FileNotFoundError as exc:
         raise NotFound("The report file has expired. Generate it again.") from exc
-    h.audit(db, p, "export.report_downloaded", "export", f"{export.kind} report downloaded", target_type="report", target_id=export.id)
+    h.audit(
+        db,
+        p,
+        "export.report_downloaded",
+        "export",
+        f"{export.kind} report downloaded",
+        target_type="report",
+        target_id=export.id,
+    )
     return f"{export.kind}.{export.file_format}", REPORT_MEDIA[export.file_format], data
 
 
@@ -4486,12 +6548,20 @@ def download_report(db: Session, p: Principal, report_id: uuid.UUID) -> tuple[st
 
 
 def _connection_row(c: CalendarConnection) -> dict[str, Any]:
-    return {"id": c.id, "provider": c.provider, "status": c.status, "simulated": c.simulated,
-            "last_sync_at": c.last_sync_at, "last_error": c.last_error}
+    return {
+        "id": c.id,
+        "provider": c.provider,
+        "status": c.status,
+        "simulated": c.simulated,
+        "last_sync_at": c.last_sync_at,
+        "last_error": c.last_error,
+    }
 
 
 def calendar_connections(db: Session, p: Principal) -> list[dict[str, Any]]:
-    return [_connection_row(c) for c in db.scalars(select(CalendarConnection).where(CalendarConnection.user_id == p.id))]
+    return [
+        _connection_row(c) for c in db.scalars(select(CalendarConnection).where(CalendarConnection.user_id == p.id))
+    ]
 
 
 def _calendar_owner(p: Principal) -> None:
@@ -4503,15 +6573,21 @@ def calendar_connect_start(p: Principal, provider: str) -> tuple[str, str]:
     """Google's consent URL (live sync) and the browser binder for the state cookie."""
     _calendar_owner(p)
     if provider != "google" or not providers.google_configured():
-        raise AppError("This calendar provider isn't set up for live sync.", code="CALENDAR_NOT_CONFIGURED", status_code=501)
+        raise AppError(
+            "This calendar provider isn't set up for live sync.", code="CALENDAR_NOT_CONFIGURED", status_code=501
+        )
     state, _, binder = h.oauth_state("calendar", provider, p.id)
     return providers.google_calendar_authorization_url(state), binder
 
 
-def calendar_connect(db: Session, p: Principal, provider: str, code: str, state: str | None, binder: str | None) -> dict[str, Any]:
+def calendar_connect(
+    db: Session, p: Principal, provider: str, code: str, state: str | None, binder: str | None
+) -> dict[str, Any]:
     """Live Google once configured (code and browser state checked); otherwise a simulated connection."""
     _calendar_owner(p)
-    connection = db.scalar(select(CalendarConnection).where(CalendarConnection.user_id == p.id, CalendarConnection.provider == provider))
+    connection = db.scalar(
+        select(CalendarConnection).where(CalendarConnection.user_id == p.id, CalendarConnection.provider == provider)
+    )
     if connection is None:
         connection = CalendarConnection(user_id=p.id, provider=provider)
         db.add(connection)
@@ -4536,8 +6612,15 @@ def calendar_connect(db: Session, p: Principal, provider: str, code: str, state:
         connection.simulated, connection.refresh_token_encrypted = True, None
         connection.access_token_encrypted = encrypt(code)
     connection.status, connection.last_error = "active", None
-    h.audit(db, p, "integration.calendar_connected", "access", f"{provider} calendar connected", target_type="calendar_connection",
-            target_id=connection.id)
+    h.audit(
+        db,
+        p,
+        "integration.calendar_connected",
+        "access",
+        f"{provider} calendar connected",
+        target_type="calendar_connection",
+        target_id=connection.id,
+    )
     db.flush()
     return _connection_row(connection)
 
@@ -4551,15 +6634,33 @@ def _own_connection(db: Session, p: Principal, connection_id: uuid.UUID) -> Cale
 
 def _sync_events(db: Session, user: User) -> list[dict[str, Any]]:
     now = utcnow()
-    events = [{"source_type": "assessment", "source_id": it.id, "title": f"{it.course_code}: {it.title} due",
-               "start": it.due_at - timedelta(minutes=30), "end": it.due_at,
-               "description": f"{it.kind.title()} for {it.course_code}. Weight {it.weight:g}%."}
-              for it in student_work_items(db, [user], now - timedelta(days=30), now + timedelta(days=120))[user.id]
-              if it.source == "assessment"]
-    events += [{"source_type": "study_block", "source_id": b.id, "title": "Study block", "start": b.start_at, "end": b.end_at,
-                "description": "Planned study time."}
-               for b in db.scalars(select(StudyBlock).where(StudyBlock.student_id == user.id, StudyBlock.status == "accepted",
-                                                            StudyBlock.end_at > now))]
+    events = [
+        {
+            "source_type": "assessment",
+            "source_id": it.id,
+            "title": f"{it.course_code}: {it.title} due",
+            "start": it.due_at - timedelta(minutes=30),
+            "end": it.due_at,
+            "description": f"{it.kind.title()} for {it.course_code}. Weight {it.weight:g}%.",
+        }
+        for it in student_work_items(db, [user], now - timedelta(days=30), now + timedelta(days=120))[user.id]
+        if it.source == "assessment"
+    ]
+    events += [
+        {
+            "source_type": "study_block",
+            "source_id": b.id,
+            "title": "Study block",
+            "start": b.start_at,
+            "end": b.end_at,
+            "description": "Planned study time.",
+        }
+        for b in db.scalars(
+            select(StudyBlock).where(
+                StudyBlock.student_id == user.id, StudyBlock.status == "accepted", StudyBlock.end_at > now
+            )
+        )
+    ]
     return events
 
 
@@ -4571,18 +6672,30 @@ def sync_calendar(db: Session, p: Principal, connection_id: uuid.UUID) -> dict[s
     if connection.status != "active":
         return stats
     provider = providers.calendar_provider_for(connection)
-    existing = {(r.source_type, r.source_id): r for r in db.scalars(select(CalendarSyncRecord).where(CalendarSyncRecord.connection_id == connection.id))}
+    existing = {
+        (r.source_type, r.source_id): r
+        for r in db.scalars(select(CalendarSyncRecord).where(CalendarSyncRecord.connection_id == connection.id))
+    }
     seen = set()
     try:
         for event in _sync_events(db, p.user):
             key = (event["source_type"], event["source_id"])
             seen.add(key)
-            digest = hashlib.sha256(f"{event['title']}|{event['start'].isoformat()}|{event['end'].isoformat()}|{event['description']}".encode()).hexdigest()
+            digest = hashlib.sha256(
+                f"{event['title']}|{event['start'].isoformat()}|{event['end'].isoformat()}|{event['description']}".encode()
+            ).hexdigest()
             record_ = existing.get(key)
             if record_ is None:
                 external = provider.create_event(connection, event)
-                db.add(CalendarSyncRecord(connection_id=connection.id, source_type=key[0], source_id=key[1],
-                                          external_event_id=external, content_hash=digest))
+                db.add(
+                    CalendarSyncRecord(
+                        connection_id=connection.id,
+                        source_type=key[0],
+                        source_id=key[1],
+                        external_event_id=external,
+                        content_hash=digest,
+                    )
+                )
                 stats["created"] += 1
             elif record_.status == "canceled" or record_.content_hash != digest:
                 record_.external_event_id = provider.update_event(connection, record_.external_event_id, event)
@@ -4613,8 +6726,15 @@ def revoke_calendar(db: Session, p: Principal, connection_id: uuid.UUID) -> dict
     finally:
         provider.close()
     connection.status, connection.access_token_encrypted, connection.refresh_token_encrypted = "revoked", None, None
-    h.audit(db, p, "integration.calendar_revoked", "access", f"{connection.provider} calendar disconnected",
-            target_type="calendar_connection", target_id=connection.id)
+    h.audit(
+        db,
+        p,
+        "integration.calendar_revoked",
+        "access",
+        f"{connection.provider} calendar disconnected",
+        target_type="calendar_connection",
+        target_id=connection.id,
+    )
     return _connection_row(connection)
 
 
@@ -4639,19 +6759,42 @@ def audit_logs(db: Session, p: Principal, limit: int = 300) -> list[dict[str, An
     for r in rows:
         failed = any(w in r.action for w in ("fail", "denied", "locked", "rejected", "reuse"))
         warning = any(w in r.action for w in ("reset", "revoke", "escalat", "disable"))
-        role = next((k for k in ROLE_PRECEDENCE if k in keys.get(r.actor_id, set())), "system") if r.actor_id else "system"
-        out.append({"id": str(r.id), "timestamp": iso(r.at), "user": names.get(r.actor_id, "System") if r.actor_id else "System",
-                    "role": role, "action": r.action, "category": r.category,
-                    "resource": f"{r.target_type}:{r.target_id}" if r.target_type else "", "ip": (r.ip or "") if full else "",
-                    "status": "failed" if failed else "warning" if warning else "success", "details": r.summary})
+        role = (
+            next((k for k in ROLE_PRECEDENCE if k in keys.get(r.actor_id, set())), "system") if r.actor_id else "system"
+        )
+        out.append(
+            {
+                "id": str(r.id),
+                "timestamp": iso(r.at),
+                "user": names.get(r.actor_id, "System") if r.actor_id else "System",
+                "role": role,
+                "action": r.action,
+                "category": r.category,
+                "resource": f"{r.target_type}:{r.target_id}" if r.target_type else "",
+                "ip": (r.ip or "") if full else "",
+                "status": "failed" if failed else "warning" if warning else "success",
+                "details": r.summary,
+            }
+        )
     return out
 
 
 def settings_rows(db: Session, p: Principal) -> list[dict[str, Any]]:
     p.require("config.manage")
-    stored = {r.key for r in db.scalars(select(InstitutionSetting).where(InstitutionSetting.institution_id == p.institution_id))}
-    return [{"key": key, "value": get_setting(db, p.institution_id, key), "default": d.default, "description": d.description,
-             "overridden": key in stored} for key, d in SETTINGS_REGISTRY.items()]
+    stored = {
+        r.key
+        for r in db.scalars(select(InstitutionSetting).where(InstitutionSetting.institution_id == p.institution_id))
+    }
+    return [
+        {
+            "key": key,
+            "value": get_setting(db, p.institution_id, key),
+            "default": d.default,
+            "description": d.description,
+            "overridden": key in stored,
+        }
+        for key, d in SETTINGS_REGISTRY.items()
+    ]
 
 
 def update_setting(db: Session, p: Principal, key: str, value: Any) -> dict[str, Any]:
@@ -4664,7 +6807,13 @@ def update_setting(db: Session, p: Principal, key: str, value: Any) -> dict[str,
 def reset_setting(db: Session, p: Principal, key: str) -> dict[str, Any]:
     p.require("config.manage")
     default = h.reset_setting(db, p, key)
-    return {"key": key, "value": default, "default": default, "description": SETTINGS_REGISTRY[key].description, "overridden": False}
+    return {
+        "key": key,
+        "value": default,
+        "default": default,
+        "description": SETTINGS_REGISTRY[key].description,
+        "overridden": False,
+    }
 
 
 def system_thresholds(db: Session, p: Principal) -> list[dict[str, Any]]:
@@ -4674,8 +6823,16 @@ def system_thresholds(db: Session, p: Principal) -> list[dict[str, Any]]:
         value = get_setting(db, p.institution_id, key)
         if sub is not None:
             value = value.get(sub) if isinstance(value, dict) else None
-        out.append({"id": tid, "name": name, "description": SETTINGS_REGISTRY[key].description,
-                    "value": "" if value is None else str(value), "unit": unit, "category": category})
+        out.append(
+            {
+                "id": tid,
+                "name": name,
+                "description": SETTINGS_REGISTRY[key].description,
+                "value": "" if value is None else str(value),
+                "unit": unit,
+                "category": category,
+            }
+        )
     return out
 
 
@@ -4696,7 +6853,6 @@ def update_threshold(db: Session, p: Principal, threshold_id: str, raw: str) -> 
     return next(t for t in system_thresholds(db, p) if t["id"] == threshold_id)
 
 
-
 def retention_cleanup(db: Session, now: datetime | None = None) -> dict[str, int]:
     """Worker job (nightly): expired sessions and one-time tokens go after 30 days; stored copies of simulated
     email bodies after 7 days."""
@@ -4706,9 +6862,14 @@ def retention_cleanup(db: Session, now: datetime | None = None) -> dict[str, int
         "sessions": db.execute(delete(AuthSession).where(AuthSession.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
         "otp": db.execute(delete(OtpChallenge).where(OtpChallenge.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
         "reset_tokens": db.execute(delete(PasswordResetToken).where(PasswordResetToken.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
-        "verification_tokens": db.execute(delete(EmailVerificationToken).where(EmailVerificationToken.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
-        "bodies_scrubbed": db.execute(update(NotificationDelivery).where(
-            NotificationDelivery.created_at < now - timedelta(days=7), NotificationDelivery.body.is_not(None)).values(body=None)).rowcount,  # type: ignore[attr-defined]
+        "verification_tokens": db.execute(
+            delete(EmailVerificationToken).where(EmailVerificationToken.expires_at < cutoff)
+        ).rowcount,  # type: ignore[attr-defined]
+        "bodies_scrubbed": db.execute(
+            update(NotificationDelivery)
+            .where(NotificationDelivery.created_at < now - timedelta(days=7), NotificationDelivery.body.is_not(None))
+            .values(body=None)
+        ).rowcount,  # type: ignore[attr-defined]
     }
     return {k: int(v or 0) for k, v in counts.items()}
 
@@ -4725,22 +6886,53 @@ def admin_overview(db: Session, p: Principal) -> dict[str, Any]:
             year, month = year - 1, month + 12
         end = datetime(year + (month == 12), month % 12 + 1, 1, tzinfo=tz)
         growth.append({"month": f"{date(year, month, 1):%b}", "users": sum(1 for c in created if c < end)})
-    per_role = db.execute(select(Role.key, func.count(func.distinct(UserRole.user_id))).join(UserRole, UserRole.role_id == Role.id)
-                          .join(User, User.id == UserRole.user_id).where(User.institution_id == p.institution_id).group_by(Role.key)).all()
-    jobs = db.execute(select(JobRun.job_name, func.max(JobRun.finished_at)).where(JobRun.status == "succeeded").group_by(JobRun.job_name)).all()
-    active = db.scalar(select(func.count()).where(User.institution_id == p.institution_id,
-                                                  User.last_active_at >= utcnow() - timedelta(minutes=15))) or 0
-    open_tickets = db.scalar(select(func.count()).where(SupportTicket.institution_id == p.institution_id,
-                                                        SupportTicket.status.in_(OPEN_TICKET_STATES))) or 0
+    per_role = db.execute(
+        select(Role.key, func.count(func.distinct(UserRole.user_id)))
+        .join(UserRole, UserRole.role_id == Role.id)
+        .join(User, User.id == UserRole.user_id)
+        .where(User.institution_id == p.institution_id)
+        .group_by(Role.key)
+    ).all()
+    jobs = db.execute(
+        select(JobRun.job_name, func.max(JobRun.finished_at))
+        .where(JobRun.status == "succeeded")
+        .group_by(JobRun.job_name)
+    ).all()
+    active = (
+        db.scalar(
+            select(func.count()).where(
+                User.institution_id == p.institution_id, User.last_active_at >= utcnow() - timedelta(minutes=15)
+            )
+        )
+        or 0
+    )
+    open_tickets = (
+        db.scalar(
+            select(func.count()).where(
+                SupportTicket.institution_id == p.institution_id, SupportTicket.status.in_(OPEN_TICKET_STATES)
+            )
+        )
+        or 0
+    )
     overrides = h.template_overrides(db, p.institution_id)
     return {
         "userGrowth": growth,
-        "roleDistribution": [{"name": ROLE_LABELS.get(k, k), "value": n, "color": AVATAR_COLORS[i % len(AVATAR_COLORS)]}
-                             for i, (k, n) in enumerate(sorted(per_role))],
-        "activeNow": active, "totalUsers": len(created), "openTickets": open_tickets,
+        "roleDistribution": [
+            {"name": ROLE_LABELS.get(k, k), "value": n, "color": AVATAR_COLORS[i % len(AVATAR_COLORS)]}
+            for i, (k, n) in enumerate(sorted(per_role))
+        ],
+        "activeNow": active,
+        "totalUsers": len(created),
+        "openTickets": open_tickets,
         "jobs": [{"job": j, "lastFinishedAt": iso(t)} for j, t in jobs],
-        "notificationTemplates": [{"kind": k, "title": (overrides.get(k) or {}).get("title", TEMPLATES[k]["title"]),
-                                   "body": (overrides.get(k) or {}).get("body", TEMPLATES[k]["body"])} for k in TEMPLATES],
+        "notificationTemplates": [
+            {
+                "kind": k,
+                "title": (overrides.get(k) or {}).get("title", TEMPLATES[k]["title"]),
+                "body": (overrides.get(k) or {}).get("body", TEMPLATES[k]["body"]),
+            }
+            for k in TEMPLATES
+        ],
     }
 
 
@@ -4760,55 +6952,105 @@ def parent_summary(db: Session, p: Principal) -> dict[str, Any]:
     """The guardian dashboard for the linked student, limited to the fields the link (and institution) permit.
     Study logs and risk information are never shared with guardians."""
     p.require("guardian.read_linked")
-    student_id = db.scalar(select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active"))
+    student_id = db.scalar(
+        select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active")
+    )
     student = db.get(User, student_id) if student_id else None
     if student is None:
         raise NotFound("No active link to a student yet. Ask the student for an invite code.")
     fields = guardian_fields(db, p, student.id) or set()
     term = current_term(db, student.institution_id)
     now = utcnow()
-    items = [i for i in student_work_items(db, [student], now - timedelta(days=120), now + timedelta(days=7))[student.id]
-             if i.source == "assessment"]
+    items = [
+        i
+        for i in student_work_items(db, [student], now - timedelta(days=120), now + timedelta(days=7))[student.id]
+        if i.source == "assessment"
+    ]
     out: dict[str, Any] = {
-        "student": {"name": student.full_name, "studentId": student.external_id or "", "program": student.department or "",
-                    "semester": term.name if term else "",
-                    "year": f"{term.start_date.year} / {term.start_date.year + 1}" if term else "",
-                    "avatarInitials": student.avatar_initials or initials_of(student.full_name)},
+        "student": {
+            "name": student.full_name,
+            "studentId": student.external_id or "",
+            "program": student.department or "",
+            "semester": term.name if term else "",
+            "year": f"{term.start_date.year} / {term.start_date.year + 1}" if term else "",
+            "avatarInitials": student.avatar_initials or initials_of(student.full_name),
+        },
         "permittedFields": sorted(fields),
         "privacyNote": "You see only what the student and the institution have authorized. Study logs and risk "
-                       "information are never shared with guardians.",
-        "gpa": None, "gpaTrend": [], "attendance": None, "assignmentsCompleted": None, "assignmentsTotal": None,
-        "courseProgress": [], "upcomingDeadlines": [], "announcements": [], "weeklyActivity": [], "workloadLevel": None,
+        "information are never shared with guardians.",
+        "gpa": None,
+        "gpaTrend": [],
+        "attendance": None,
+        "assignmentsCompleted": None,
+        "assignmentsTotal": None,
+        "courseProgress": [],
+        "upcomingDeadlines": [],
+        "announcements": [],
+        "weeklyActivity": [],
+        "workloadLevel": None,
     }
     if "workload_level" in fields:
         first = week_start(now.astimezone(zone(student.timezone)).date())
         out["workloadLevel"] = h.week_summary(db, student, first, items)["level"]
     if "grades" in fields:
-        overall = db.scalar(select(func.avg(Grade.adjusted_score * 100.0 / Assessment.max_marks)).select_from(Grade)
-                            .join(Submission, Submission.id == Grade.submission_id).join(Assessment, Assessment.id == Submission.assessment_id)
-                            .where(Submission.student_id == student.id, Assessment.max_marks > 0))
+        overall = db.scalar(
+            select(func.avg(Grade.adjusted_score * 100.0 / Assessment.max_marks))
+            .select_from(Grade)
+            .join(Submission, Submission.id == Grade.submission_id)
+            .join(Assessment, Assessment.id == Submission.assessment_id)
+            .where(Submission.student_id == student.id, Assessment.max_marks > 0)
+        )
         out["gpa"] = gpa_from_percent(float(overall or 0))
         out["gpaTrend"] = [gpa_from_percent(x) for x in h.period_scores(db, [student.id], 6, 30)[student.id]]
     if "submission_status" in fields:
         due = [i for i in items if i.due_at < now]
         out["assignmentsCompleted"], out["assignmentsTotal"] = sum(1 for i in due if i.submitted), len(due)
         sections = h.readable_sections(db, load_principal(db, student, None), active_only=True)
-        totals = dict(db.execute(select(Assessment.section_id, func.count()).where(
-            Assessment.section_id.in_([s.id for s in sections]), Assessment.state == "published", Assessment.canceled_at.is_(None))
-            .group_by(Assessment.section_id)).tuples().all())
-        done = dict(db.execute(select(Assessment.section_id, func.count()).select_from(Submission).join(
-            Assessment, Assessment.id == Submission.assessment_id).where(Submission.student_id == student.id)
-            .group_by(Assessment.section_id)).tuples().all())
-        cards = {c["id"]: c for c in h.course_cards(db, load_principal(db, student, None), sections, now)} if "grades" in fields else {}
+        totals = dict(
+            db.execute(
+                select(Assessment.section_id, func.count())
+                .where(
+                    Assessment.section_id.in_([s.id for s in sections]),
+                    Assessment.state == "published",
+                    Assessment.canceled_at.is_(None),
+                )
+                .group_by(Assessment.section_id)
+            )
+            .tuples()
+            .all()
+        )
+        done = dict(
+            db.execute(
+                select(Assessment.section_id, func.count())
+                .select_from(Submission)
+                .join(Assessment, Assessment.id == Submission.assessment_id)
+                .where(Submission.student_id == student.id)
+                .group_by(Assessment.section_id)
+            )
+            .tuples()
+            .all()
+        )
+        cards = (
+            {c["id"]: c for c in h.course_cards(db, load_principal(db, student, None), sections, now)}
+            if "grades" in fields
+            else {}
+        )
         out["courseProgress"] = [
-            {"code": s.course.code, "name": s.course.title, "color": s.course.color,
-             "grade": (cards.get(str(s.id)) or {}).get("grade") or "—",
-             "progress": round(100 * done.get(s.id, 0) / totals[s.id]) if totals.get(s.id) else 0}
+            {
+                "code": s.course.code,
+                "name": s.course.title,
+                "color": s.course.color,
+                "grade": (cards.get(str(s.id)) or {}).get("grade") or "—",
+                "progress": round(100 * done.get(s.id, 0) / totals[s.id]) if totals.get(s.id) else 0,
+            }
             for s in sections
         ]
     if "deadlines" in fields:
-        out["upcomingDeadlines"] = [{"title": i.title, "course": i.course_code, "dueAt": iso(i.due_at), "submitted": i.submitted}
-                                    for i in sorted(items, key=lambda i: i.due_at) if now <= i.due_at < now + timedelta(days=7)]
+        out["upcomingDeadlines"] = [
+            {"title": i.title, "course": i.course_code, "dueAt": iso(i.due_at), "submitted": i.submitted}
+            for i in sorted(items, key=lambda i: i.due_at)
+            if now <= i.due_at < now + timedelta(days=7)
+        ]
         out["announcements"] = announcements(db, load_principal(db, student, None))[:5]
     return out
 
@@ -4835,11 +7077,22 @@ def _exam_rows(db: Session, term: Term) -> list[dict[str, Any]]:
     ).all()
     members: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
     if rows:
-        for sid, student in db.execute(select(Enrollment.section_id, Enrollment.student_id).where(
-                Enrollment.section_id.in_({a.section_id for a, *_ in rows}), Enrollment.status == "active")):
+        for sid, student in db.execute(
+            select(Enrollment.section_id, Enrollment.student_id).where(
+                Enrollment.section_id.in_({a.section_id for a, *_ in rows}), Enrollment.status == "active"
+            )
+        ):
             members[sid].add(student)
-    return [{"assessment": a, "course_code": code, "course_title": title, "session": session, "students": members[a.section_id]}
-            for a, code, title, session in rows]
+    return [
+        {
+            "assessment": a,
+            "course_code": code,
+            "course_title": title,
+            "session": session,
+            "students": members[a.section_id],
+        }
+        for a, code, title, session in rows
+    ]
 
 
 def _exam_clashes(rows: list[dict[str, Any]], tz_name: str) -> list[dict[str, Any]]:
@@ -4848,13 +7101,14 @@ def _exam_clashes(rows: list[dict[str, Any]], tz_name: str) -> list[dict[str, An
     scheduled = [r for r in rows if r["session"] is not None]
     out = []
     for i, a in enumerate(scheduled):
-        for b in scheduled[i + 1:]:
+        for b in scheduled[i + 1 :]:
             shared = a["students"] & b["students"]
             if not shared:
                 continue
             sa, sb = a["session"], b["session"]
-            overlap = sa.starts_at < sb.starts_at + timedelta(minutes=sb.duration_minutes) and \
-                sb.starts_at < sa.starts_at + timedelta(minutes=sa.duration_minutes)
+            overlap = sa.starts_at < sb.starts_at + timedelta(
+                minutes=sb.duration_minutes
+            ) and sb.starts_at < sa.starts_at + timedelta(minutes=sa.duration_minutes)
             if overlap or sa.starts_at.astimezone(tz).date() == sb.starts_at.astimezone(tz).date():
                 out.append({"severity": "overlap" if overlap else "same_day", "a": a, "b": b, "shared": len(shared)})
     return out
@@ -4876,16 +7130,38 @@ def exams(db: Session, p: Principal) -> list[dict[str, Any]]:
     for r in rows:
         a, session = r["assessment"], r["session"]
         start = (session.starts_at if session else a.due_at).astimezone(tz)
-        status = ("draft" if session is None else "clash" if a.id in clash_with
-                  else "published" if term.timetable_published_at else "scheduled")
-        out.append({
-            "id": str(a.id), "assessmentId": str(a.id), "courseCode": r["course_code"], "courseName": r["course_title"],
-            "title": a.title, "date": start.date().isoformat(), "startTime": f"{start:%H:%M}",
-            "durationMinutes": session.duration_minutes if session else 120, "room": session.room if session else "",
-            "seats": (session.seats if session and session.seats else len(r["students"])), "enrolled": len(r["students"]),
-            "invigilators": [invigilators[uuid.UUID(i)] for i in (session.invigilator_ids if session else []) if uuid.UUID(i) in invigilators],
-            "status": status, "clashWith": clash_with.get(a.id), "term": term.name,
-        })
+        status = (
+            "draft"
+            if session is None
+            else "clash"
+            if a.id in clash_with
+            else "published"
+            if term.timetable_published_at
+            else "scheduled"
+        )
+        out.append(
+            {
+                "id": str(a.id),
+                "assessmentId": str(a.id),
+                "courseCode": r["course_code"],
+                "courseName": r["course_title"],
+                "title": a.title,
+                "date": start.date().isoformat(),
+                "startTime": f"{start:%H:%M}",
+                "durationMinutes": session.duration_minutes if session else 120,
+                "room": session.room if session else "",
+                "seats": (session.seats if session and session.seats else len(r["students"])),
+                "enrolled": len(r["students"]),
+                "invigilators": [
+                    invigilators[uuid.UUID(i)]
+                    for i in (session.invigilator_ids if session else [])
+                    if uuid.UUID(i) in invigilators
+                ],
+                "status": status,
+                "clashWith": clash_with.get(a.id),
+                "term": term.name,
+            }
+        )
     return out
 
 
@@ -4901,18 +7177,26 @@ def schedule_exam(db: Session, p: Principal, fields: dict[str, Any]) -> dict[str
     else:
         row = next((r for r in rows if r["course_code"] == fields["course_code"] and r["session"] is None), None)
     if row is None:
-        raise ValidationFailed("That course has no unscheduled exam this term. Ask the instructor to create one first.",
-                               code="NO_EXAM_ASSESSMENT")
+        raise ValidationFailed(
+            "That course has no unscheduled exam this term. Ask the instructor to create one first.",
+            code="NO_EXAM_ASSESSMENT",
+        )
     tz = zone(institution_timezone(db, p.institution_id))
     try:
-        starts = datetime.combine(date.fromisoformat(fields["date"]), time.fromisoformat(fields["start_time"]), tzinfo=tz)
+        starts = datetime.combine(
+            date.fromisoformat(fields["date"]), time.fromisoformat(fields["start_time"]), tzinfo=tz
+        )
     except ValueError as exc:
         raise ValidationFailed("Give a valid date and start time.") from exc
     if not term.start_date <= starts.date() <= term.end_date:
         raise ValidationFailed("The exam must be inside the term dates.", code="OUTSIDE_TERM")
     staff = []
     for name in fields["invigilators"]:
-        person = db.scalar(select(User).where(User.institution_id == p.institution_id, func.lower(User.full_name) == name.strip().lower()))
+        person = db.scalar(
+            select(User).where(
+                User.institution_id == p.institution_id, func.lower(User.full_name) == name.strip().lower()
+            )
+        )
         if person is None:
             raise ValidationFailed(f"No staff member called {name!r}.", code="UNKNOWN_INVIGILATOR")
         staff.append(str(person.id))
@@ -4922,11 +7206,23 @@ def schedule_exam(db: Session, p: Principal, fields: dict[str, Any]) -> dict[str
     if session is None:
         session = ExamSession(assessment_id=a.id, term_id=term.id)
         db.add(session)
-    session.starts_at, session.duration_minutes, session.room = starts, fields["duration_minutes"], fields["room"].strip()
+    session.starts_at, session.duration_minutes, session.room = (
+        starts,
+        fields["duration_minutes"],
+        fields["room"].strip(),
+    )
     session.seats, session.invigilator_ids, session.scheduled_by = fields["seats"], staff, p.id
     db.flush()
-    h.audit(db, p, "academic.exam_scheduled", "academic", f"Exam session scheduled for '{a.title}'", target_type="assessment",
-            target_id=a.id, meta={"before": before, "after": starts.isoformat(), "room": session.room})
+    h.audit(
+        db,
+        p,
+        "academic.exam_scheduled",
+        "academic",
+        f"Exam session scheduled for '{a.title}'",
+        target_type="assessment",
+        target_id=a.id,
+        meta={"before": before, "after": starts.isoformat(), "room": session.room},
+    )
     return next(x for x in exams(db, p) if x["id"] == str(a.id))
 
 
@@ -4939,17 +7235,37 @@ def publish_exam_timetable(db: Session, p: Principal, confirm: bool) -> dict[str
     rows = _exam_rows(db, term)
     if not any(r["session"] for r in rows):
         raise ValidationFailed("Schedule at least one exam before publishing.", code="NOTHING_TO_PUBLISH")
-    overlaps = sum(1 for c in _exam_clashes(rows, institution_timezone(db, p.institution_id)) if c["severity"] == "overlap")
+    overlaps = sum(
+        1 for c in _exam_clashes(rows, institution_timezone(db, p.institution_id)) if c["severity"] == "overlap"
+    )
     if overlaps and not confirm:
-        raise AppError(f"{overlaps} exam clashes overlap in time for shared students. Resolve them or confirm.",
-                       code="EXAM_CLASHES", status_code=409, details={"overlap_clashes": overlaps})
+        raise AppError(
+            f"{overlaps} exam clashes overlap in time for shared students. Resolve them or confirm.",
+            code="EXAM_CLASHES",
+            status_code=409,
+            details={"overlap_clashes": overlaps},
+        )
     now = utcnow()
     term.timetable_published_at, term.timetable_published_by = now, p.id
     students = load_users(db, set().union(*(r["students"] for r in rows if r["session"])))
-    notified = h.notify_many(db, list(students.values()), "exam_timetable_published", {"term": term.name},
-                             f"exam-tt:{term.id}:{now.isoformat()}", data={"term_id": str(term.id)})
-    h.audit(db, p, "academic.exam_timetable_published", "academic", f"Exam timetable published for {term.code}",
-            target_type="term", target_id=term.id, meta={"overlap_clashes": overlaps, "students": len(students)})
+    notified = h.notify_many(
+        db,
+        list(students.values()),
+        "exam_timetable_published",
+        {"term": term.name},
+        f"exam-tt:{term.id}:{now.isoformat()}",
+        data={"term_id": str(term.id)},
+    )
+    h.audit(
+        db,
+        p,
+        "academic.exam_timetable_published",
+        "academic",
+        f"Exam timetable published for {term.code}",
+        target_type="term",
+        target_id=term.id,
+        meta={"overlap_clashes": overlaps, "students": len(students)},
+    )
     return {"ok": True, "publishedAt": iso(now), "notified": notified}
 
 
@@ -4960,32 +7276,63 @@ def publish_exam_timetable(db: Session, p: Principal, confirm: bool) -> dict[str
 
 def _ticket_cards(db: Session, p: Principal, tickets: list[SupportTicket]) -> list[dict[str, Any]]:
     agent = p.has("support.read")
-    people = {t.requester_id for t in tickets} | {t.assignee_id for t in tickets if t.assignee_id} | \
-        {e.actor_id for t in tickets for e in t.events if e.actor_id}
+    people = (
+        {t.requester_id for t in tickets}
+        | {t.assignee_id for t in tickets if t.assignee_id}
+        | {e.actor_id for t in tickets for e in t.events if e.actor_id}
+    )
     names = user_names(db, people)
     labels = h.role_labels(db, [t.requester_id for t in tickets])
     out = []
     for t in tickets:
-        conversation = [{"author": names.get(t.requester_id, ""), "role": "requester", "text": t.description, "at": iso(t.created_at)}]
-        conversation += [{"author": names.get(e.actor_id, "System") if e.actor_id else "System",
-                          "role": "requester" if e.actor_id == t.requester_id else "support", "text": e.body,
-                          "at": iso(e.created_at), "internal": e.internal}
-                         for e in t.events if e.kind == "comment" and (agent or not e.internal)]
+        conversation: list[dict[str, Any]] = [
+            {
+                "author": names.get(t.requester_id, ""),
+                "role": "requester",
+                "text": t.description,
+                "at": iso(t.created_at),
+            }
+        ]
+        conversation += [
+            {
+                "author": names.get(e.actor_id, "System") if e.actor_id else "System",
+                "role": "requester" if e.actor_id == t.requester_id else "support",
+                "text": e.body,
+                "at": iso(e.created_at),
+                "internal": e.internal,
+            }
+            for e in t.events
+            if e.kind == "comment" and (agent or not e.internal)
+        ]
         escalated = t.priority == "urgent" and t.status in ("open", "in_progress")
-        out.append({
-            "id": str(t.id), "userId": str(t.requester_id), "userName": names.get(t.requester_id, ""),
-            "userRole": labels.get(t.requester_id, ""), "category": UI_TICKET_CATEGORY.get(t.category, "general"),
-            "subject": t.subject, "description": t.description, "priority": UI_TICKET_PRIORITY.get(t.priority, "medium"),
-            "status": "escalated" if escalated else UI_TICKET_STATUS.get(t.status, "open"),
-            "assignee": names.get(t.assignee_id, "Unassigned") if t.assignee_id else "Unassigned",
-            "createdAt": iso(t.created_at), "updatedAt": iso(t.updated_at), "version": t.version, "conversation": conversation,
-        })
+        out.append(
+            {
+                "id": str(t.id),
+                "userId": str(t.requester_id),
+                "userName": names.get(t.requester_id, ""),
+                "userRole": labels.get(t.requester_id, ""),
+                "category": UI_TICKET_CATEGORY.get(t.category, "general"),
+                "subject": t.subject,
+                "description": t.description,
+                "priority": UI_TICKET_PRIORITY.get(t.priority, "medium"),
+                "status": "escalated" if escalated else UI_TICKET_STATUS.get(t.status, "open"),
+                "assignee": names.get(t.assignee_id, "Unassigned") if t.assignee_id else "Unassigned",
+                "createdAt": iso(t.created_at),
+                "updatedAt": iso(t.updated_at),
+                "version": t.version,
+                "conversation": conversation,
+            }
+        )
     return out
 
 
 def tickets(db: Session, p: Principal) -> list[dict[str, Any]]:
     """Agents see the institution's queue; everyone else sees their own tickets."""
-    stmt = select(SupportTicket).where(SupportTicket.institution_id == p.institution_id).options(selectinload(SupportTicket.events))
+    stmt = (
+        select(SupportTicket)
+        .where(SupportTicket.institution_id == p.institution_id)
+        .options(selectinload(SupportTicket.events))
+    )
     if not p.has("support.read"):
         stmt = stmt.where(SupportTicket.requester_id == p.id)
     return _ticket_cards(db, p, list(db.scalars(stmt.order_by(SupportTicket.updated_at.desc()).limit(500))))
@@ -4993,17 +7340,34 @@ def tickets(db: Session, p: Principal) -> list[dict[str, Any]]:
 
 def _ticket(db: Session, p: Principal, ticket_id: uuid.UUID) -> SupportTicket:
     ticket = db.scalar(select(SupportTicket).where(SupportTicket.id == ticket_id).with_for_update(of=SupportTicket))
-    if ticket is None or ticket.institution_id != p.institution_id or not (ticket.requester_id == p.id or p.has("support.read")):
+    if (
+        ticket is None
+        or ticket.institution_id != p.institution_id
+        or not (ticket.requester_id == p.id or p.has("support.read"))
+    ):
         raise NotFound()
     return ticket
 
 
-def create_ticket(db: Session, p: Principal, subject: str, description: str, category: str, priority: str) -> dict[str, Any]:
-    open_count = db.scalar(select(func.count()).where(SupportTicket.requester_id == p.id, SupportTicket.status.in_(OPEN_TICKET_STATES))) or 0
+def create_ticket(
+    db: Session, p: Principal, subject: str, description: str, category: str, priority: str
+) -> dict[str, Any]:
+    open_count = (
+        db.scalar(
+            select(func.count()).where(SupportTicket.requester_id == p.id, SupportTicket.status.in_(OPEN_TICKET_STATES))
+        )
+        or 0
+    )
     if open_count >= 10:
         raise TooManyRequests("You already have 10 open tickets. Add to an existing one instead.")
-    ticket = SupportTicket(institution_id=p.institution_id, requester_id=p.id, subject=subject.strip(), description=description.strip(),
-                           category=UI_TICKET_CATEGORY_IN.get(category, "other"), priority=UI_TICKET_PRIORITY_IN.get(priority, "normal"))
+    ticket = SupportTicket(
+        institution_id=p.institution_id,
+        requester_id=p.id,
+        subject=subject.strip(),
+        description=description.strip(),
+        category=UI_TICKET_CATEGORY_IN.get(category, "other"),
+        priority=UI_TICKET_PRIORITY_IN.get(priority, "normal"),
+    )
     ticket.events.append(TicketEvent(actor_id=p.id, kind="created", to_value="open"))
     db.add(ticket)
     db.flush()
@@ -5032,8 +7396,14 @@ def reply_ticket(db: Session, p: Principal, ticket_id: uuid.UUID, text: str, int
 def _notify_requester(db: Session, ticket: SupportTicket) -> None:
     requester = db.get(User, ticket.requester_id)
     if requester is not None:
-        h.notify(db, requester, "ticket_update", {"subject": ticket.subject, "status": ticket.status.replace("_", " ")},
-                 data={"ticket_id": str(ticket.id)}, idempotency_key=f"ticket:{ticket.id}:v{ticket.version}")
+        h.notify(
+            db,
+            requester,
+            "ticket_update",
+            {"subject": ticket.subject, "status": ticket.status.replace("_", " ")},
+            data={"ticket_id": str(ticket.id)},
+            idempotency_key=f"ticket:{ticket.id}:v{ticket.version}",
+        )
 
 
 def set_ticket_status(db: Session, p: Principal, ticket_id: uuid.UUID, status: str) -> dict[str, Any]:
@@ -5055,7 +7425,15 @@ def set_ticket_status(db: Session, p: Principal, ticket_id: uuid.UUID, status: s
     if changed and not own:
         _notify_requester(db, ticket)
     if agent:
-        h.audit(db, p, "support.ticket_updated", "access", f"Ticket updated ({ticket.status})", target_type="support_ticket", target_id=ticket.id)
+        h.audit(
+            db,
+            p,
+            "support.ticket_updated",
+            "access",
+            f"Ticket updated ({ticket.status})",
+            target_type="support_ticket",
+            target_id=ticket.id,
+        )
     db.flush()
     return _ticket_cards(db, p, [ticket])[0]
 
@@ -5067,11 +7445,25 @@ def support_user_lookup(db: Session, p: Principal, q: str) -> list[dict[str, Any
     if len(term) < 2:
         return []
     like = f"%{escape_like(term)}%"
-    users = list(db.scalars(select(User).where(User.institution_id == p.institution_id, or_(
-        func.lower(User.full_name).like(like, escape="\\"), func.lower(User.email).like(like, escape="\\")))
-        .order_by(User.full_name).limit(25)))
+    users = list(
+        db.scalars(
+            select(User)
+            .where(
+                User.institution_id == p.institution_id,
+                or_(func.lower(User.full_name).like(like, escape="\\"), func.lower(User.email).like(like, escape="\\")),
+            )
+            .order_by(User.full_name)
+            .limit(25)
+        )
+    )
     h.audit(db, p, "support.user_lookup", "read", f"Looked up accounts ({len(users)} found)", meta={"q_len": len(term)})
-    with_mfa = set(db.scalars(select(MfaFactor.user_id).where(MfaFactor.user_id.in_([u.id for u in users]), MfaFactor.confirmed_at.is_not(None))))
+    with_mfa = set(
+        db.scalars(
+            select(MfaFactor.user_id).where(
+                MfaFactor.user_id.in_([u.id for u in users]), MfaFactor.confirmed_at.is_not(None)
+            )
+        )
+    )
     rows = h.users_public(db, users)
     for row, user in zip(rows, users, strict=True):
         flags = ui_flags(load_principal(db, user, None))
@@ -5088,7 +7480,13 @@ def support_user_lookup(db: Session, p: Principal, q: str) -> list[dict[str, Any
 def advisees(db: Session, p: Principal) -> list[dict[str, Any]]:
     """The advisor's students with early-warning detail (trends only where the student allows "detail")."""
     p.require("student.read_assigned")
-    ids = list(db.scalars(select(AdvisorAssignment.student_id).where(AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))))
+    ids = list(
+        db.scalars(
+            select(AdvisorAssignment.student_id).where(
+                AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True)
+            )
+        )
+    )
     students = list(load_users(db, ids).values())
     risks = h.risk_for_students(db, students)
     out = []
@@ -5106,15 +7504,32 @@ def advisees(db: Session, p: Principal) -> list[dict[str, Any]]:
 def add_intervention(db: Session, p: Principal, student_id: uuid.UUID, fields: dict[str, Any]) -> dict[str, Any]:
     p.require("intervention.manage")
     student, _ = require_assigned(db, p, student_id)
-    intervention = AdvisorIntervention(advisor_id=p.id, student_id=student.id, kind=fields["kind"], summary=fields["summary"].strip(),
-                                       notes=fields["notes"].strip(), follow_up_on=fields["follow_up_on"],
-                                       risk_level_at_time=student_risk(db, student)["level"])
+    intervention = AdvisorIntervention(
+        advisor_id=p.id,
+        student_id=student.id,
+        kind=fields["kind"],
+        summary=fields["summary"].strip(),
+        notes=fields["notes"].strip(),
+        follow_up_on=fields["follow_up_on"],
+        risk_level_at_time=student_risk(db, student)["level"],
+    )
     db.add(intervention)
     db.flush()
-    h.audit(db, p, "academic.intervention_recorded", "academic", f"Advisor intervention recorded ({fields['kind']})",
-            target_type="user", target_id=student.id)
-    return {"id": str(intervention.id), "kind": intervention.kind, "summary": intervention.summary,
-            "followUpOn": iso(intervention.follow_up_on)}
+    h.audit(
+        db,
+        p,
+        "academic.intervention_recorded",
+        "academic",
+        f"Advisor intervention recorded ({fields['kind']})",
+        target_type="user",
+        target_id=student.id,
+    )
+    return {
+        "id": str(intervention.id),
+        "kind": intervention.kind,
+        "summary": intervention.summary,
+        "followUpOn": iso(intervention.follow_up_on),
+    }
 
 
 # ============================================================
@@ -5123,15 +7538,37 @@ def add_intervention(db: Session, p: Principal, student_id: uuid.UUID, fields: d
 
 
 def _provenance(db: Session, task: str) -> dict[str, Any]:
-    version = db.scalar(select(ModelVersion).where(ModelVersion.task == task, ModelVersion.status == "active")
-                        .order_by(ModelVersion.version.desc()))
+    version = db.scalar(
+        select(ModelVersion)
+        .where(ModelVersion.task == task, ModelVersion.status == "active")
+        .order_by(ModelVersion.version.desc())
+    )
     if version is None:
-        return {"name": MODEL_TITLES[task] + " (rule fallback)", "task": task, "algorithm": "rules", "features": [],
-                "metrics": {}, "trainedAt": None, "version": None, "dataLabel": None, "method": "rule_fallback"}
-    numbers = {k: v for k, v in (version.metrics or {}).items() if isinstance(v, int | float) and not isinstance(v, bool)}
-    return {"name": MODEL_TITLES[task], "task": task, "algorithm": version.algorithm, "features": list(version.feature_names or []),
-            "metrics": numbers, "trainedAt": iso(version.activated_at or version.created_at), "version": version.version,
-            "dataLabel": version.data_label, "method": "ml"}
+        return {
+            "name": MODEL_TITLES[task] + " (rule fallback)",
+            "task": task,
+            "algorithm": "rules",
+            "features": [],
+            "metrics": {},
+            "trainedAt": None,
+            "version": None,
+            "dataLabel": None,
+            "method": "rule_fallback",
+        }
+    numbers = {
+        k: v for k, v in (version.metrics or {}).items() if isinstance(v, int | float) and not isinstance(v, bool)
+    }
+    return {
+        "name": MODEL_TITLES[task],
+        "task": task,
+        "algorithm": version.algorithm,
+        "features": list(version.feature_names or []),
+        "metrics": numbers,
+        "trainedAt": iso(version.activated_at or version.created_at),
+        "version": version.version,
+        "dataLabel": version.data_label,
+        "method": "ml",
+    }
 
 
 def _band3(p: float) -> str:
@@ -5144,46 +7581,117 @@ def _predict_student(db: Session, p: Principal) -> dict[str, Any]:
     cards = my_assignments(db, p)
     pending = [c for c in cards if c["status"] == "pending" and c["state"] == "published"]
     overdue = sum(1 for c in cards if c["status"] == "overdue")
-    items = student_work_items(db, [me], now - timedelta(days=8), now + timedelta(days=8), include_submitted=False)[me.id]
+    items = student_work_items(db, [me], now - timedelta(days=8), now + timedelta(days=8), include_submitted=False)[
+        me.id
+    ]
     week = h.week_summary(db, me, now.astimezone(zone(me.timezone)).date(), items)
     available = (me.preferences.available_hours_per_week if me.preferences else 0) or 20.0
-    logged = dict(db.execute(select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds)).where(
-        TimeEntry.student_id == me.id).group_by(TimeEntry.assessment_id)).tuples().all())
+    logged = dict(
+        db.execute(
+            select(TimeEntry.assessment_id, func.sum(TimeEntry.accumulated_seconds))
+            .where(TimeEntry.student_id == me.id)
+            .group_by(TimeEntry.assessment_id)
+        )
+        .tuples()
+        .all()
+    )
     present = func.count().filter(AttendanceRecord.status.in_(("present", "late", "excused")))
-    attendance = {sid: 100.0 * ok / total for sid, total, ok in db.execute(select(
-        AttendanceRecord.section_id, func.count(), present).where(AttendanceRecord.student_id == me.id)
-        .group_by(AttendanceRecord.section_id)) if total}
-    kinds = dict(db.execute(select(Assessment.id, Assessment.kind).where(Assessment.id.in_([uuid.UUID(c["id"]) for c in pending]))).tuples().all()) if pending else {}
-    features = [{"days_until": max(0.0, (datetime.fromisoformat(c["dueAt"]) - now).total_seconds() / 86400),
-                 "est_hours": c["estimatedHours"] or 1.0, "weekly_load": float(week["hours"]), "capacity": float(available),
-                 "overdue": float(overdue), "progress": min(1.0, (logged.get(uuid.UUID(c["id"])) or 0) / 3600 / (c["estimatedHours"] or 1.0)),
-                 "attendance": attendance.get(uuid.UUID(c["courseId"]), 85.0), "kind": kinds.get(uuid.UUID(c["id"]), "assignment")}
-                for c in pending]
+    attendance = {
+        sid: 100.0 * ok / total
+        for sid, total, ok in db.execute(
+            select(AttendanceRecord.section_id, func.count(), present)
+            .where(AttendanceRecord.student_id == me.id)
+            .group_by(AttendanceRecord.section_id)
+        )
+        if total
+    }
+    kinds = (
+        dict(
+            db.execute(
+                select(Assessment.id, Assessment.kind).where(Assessment.id.in_([uuid.UUID(c["id"]) for c in pending]))
+            )
+            .tuples()
+            .all()
+        )
+        if pending
+        else {}
+    )
+    features = [
+        {
+            "days_until": max(0.0, (datetime.fromisoformat(c["dueAt"]) - now).total_seconds() / 86400),
+            "est_hours": c["estimatedHours"] or 1.0,
+            "weekly_load": float(week["hours"]),
+            "capacity": float(available),
+            "overdue": float(overdue),
+            "progress": min(1.0, (logged.get(uuid.UUID(c["id"])) or 0) / 3600 / (c["estimatedHours"] or 1.0)),
+            "attendance": attendance.get(uuid.UUID(c["courseId"]), 85.0),
+            "kind": kinds.get(uuid.UUID(c["id"]), "assignment"),
+        }
+        for c in pending
+    ]
     risks = h.model_scores(db, "deadline_miss", features, lambda f: float(ml.deadline_miss_rule(pd.DataFrame([f]))[0]))
-    at_risk = sorted(({"assignmentId": c["id"], "title": c["title"], "courseCode": c["courseCode"], "dueAt": c["dueAt"],
-                       "missRisk": round(r, 3)} for c, r in zip(pending, risks, strict=True)), key=lambda r: -r["missRisk"])
+    at_risk = sorted(
+        (
+            {
+                "assignmentId": c["id"],
+                "title": c["title"],
+                "courseCode": c["courseCode"],
+                "dueAt": c["dueAt"],
+                "missRisk": round(r, 3),
+            }
+            for c, r in zip(pending, risks, strict=True)
+        ),
+        key=lambda r: -r["missRisk"],
+    )
     overall = round(max((r["missRisk"] for r in sorted(at_risk, key=lambda r: r["dueAt"])[:3]), default=0.0), 3)
     top = at_risk[0] if at_risk else None
-    return {"overallMissRisk": overall, "riskBand": _band3(overall), "assignmentsAtRisk": at_risk[:8],
-            "recommendedDailyHours": round(float(week["hours"]) / 7, 1),
-            "summary": f"{top['title']} has the highest miss risk ({round(top['missRisk'] * 100)}%). Start it first."
-            if top and top["missRisk"] >= 0.25 else "No upcoming deadline looks likely to be missed."}
+    return {
+        "overallMissRisk": overall,
+        "riskBand": _band3(overall),
+        "assignmentsAtRisk": at_risk[:8],
+        "recommendedDailyHours": round(float(week["hours"]) / 7, 1),
+        "summary": f"{top['title']} has the highest miss risk ({round(top['missRisk'] * 100)}%). Start it first."
+        if top and top["missRisk"] >= 0.25
+        else "No upcoming deadline looks likely to be missed.",
+    }
 
 
 def _predict_grader(db: Session, p: Principal) -> dict[str, Any]:
     queue = [g for g in grading_queue(db, p) if g["status"] == "ungraded"][:60]
     ids = [uuid.UUID(g["submissionId"]) for g in queue]
-    rows = {s.id: (s, a) for s, a in db.execute(select(Submission, Assessment).join(Assessment, Assessment.id == Submission.assessment_id)
-                                                .where(Submission.id.in_(ids)))} if ids else {}
+    rows = (
+        {
+            s.id: (s, a)
+            for s, a in db.execute(
+                select(Submission, Assessment)
+                .join(Assessment, Assessment.id == Submission.assessment_id)
+                .where(Submission.id.in_(ids))
+            )
+        }
+        if ids
+        else {}
+    )
     minutes = h.model_scores(db, "grading", [h.grading_features(rows[i][1], rows[i][0]) for i in ids], h.grading_rule)
-    items = sorted(({**g, "predictedMinutes": round(m)} for g, m in zip(queue, minutes, strict=True)), key=lambda g: -g["predictedMinutes"])
+    items = sorted(
+        ({**g, "predictedMinutes": round(m)} for g, m in zip(queue, minutes, strict=True)),
+        key=lambda g: -g["predictedMinutes"],
+    )
     risky = []
     if p.has("risk.read") or p.has("student.read_assigned"):
-        risky = [{"id": r["id"], "name": r["name"], "riskLevel": r["riskLevel"]} for r in students_at_risk(db, p)
-                 if r["riskLevel"] in ("high", "critical")]
+        risky = [
+            {"id": r["id"], "name": r["name"], "riskLevel": r["riskLevel"]}
+            for r in students_at_risk(db, p)
+            if r["riskLevel"] in ("high", "critical")
+        ]
     total = round(sum(minutes) / 60, 1)
-    return {"gradingQueue": items, "totalGradingHours": total, "atRiskStudents": risky,
-            "summary": f"About {total} h of marking for {len(items)} ungraded submissions." if items else "Nothing waiting to be graded."}
+    return {
+        "gradingQueue": items,
+        "totalGradingHours": total,
+        "atRiskStudents": risky,
+        "summary": f"About {total} h of marking for {len(items)} ungraded submissions."
+        if items
+        else "Nothing waiting to be graded.",
+    }
 
 
 def _predict_coordinator(db: Session, p: Principal) -> dict[str, Any]:
@@ -5196,63 +7704,134 @@ def _predict_coordinator(db: Session, p: Principal) -> dict[str, Any]:
     start = h.local_midnight(today, tz)
     due = [a for a, _ in h.deadlines_in(db, sections, start - timedelta(days=1), start + timedelta(days=15))]
     days = [today + timedelta(days=k) for k in range(14)]
-    features = []
+    features: list[dict[str, Any]] = []
     for d in days:
         same = [a for a in due if a.due_at.astimezone(tz).date() == d]
         near = [a for a in due if abs((a.due_at.astimezone(tz).date() - d).days) <= 1]
-        features.append({"due_count": float(len(same)), "majors_due": float(sum(float(a.weight) >= min_weight for a in same)),
-                         "exams_due": float(sum(a.kind == "exam" for a in same)),
-                         "total_hours": float(sum(a.estimated_effort_hours for a in near)),
-                         "week_of_term": float((d - term.start_date).days // 7 + 1) if term else 8.0, "weekday": ml.WEEKDAYS[d.weekday()]})
+        features.append(
+            {
+                "due_count": float(len(same)),
+                "majors_due": float(sum(float(a.weight) >= min_weight for a in same)),
+                "exams_due": float(sum(a.kind == "exam" for a in same)),
+                "total_hours": float(sum(a.estimated_effort_hours for a in near)),
+                "week_of_term": float((d - term.start_date).days // 7 + 1) if term else 8.0,
+                "weekday": ml.WEEKDAYS[d.weekday()],
+            }
+        )
     chances = h.model_scores(db, "clash_day", features, lambda f: float(ml.clash_day_rule(pd.DataFrame([f]))[0]))
-    forecast = [{"date": d.isoformat(), "clashProbability": round(c, 3), "deadlines": int(f["due_count"]),
-                 "band": "critical" if c >= 0.75 else "high" if c >= 0.5 else "medium" if c >= 0.25 else "low"}
-                for d, f, c in zip(days, features, chances, strict=True)]
+    forecast = [
+        {
+            "date": d.isoformat(),
+            "clashProbability": round(c, 3),
+            "deadlines": int(f["due_count"]),
+            "band": "critical" if c >= 0.75 else "high" if c >= 0.5 else "medium" if c >= 0.25 else "low",
+        }
+        for d, f, c in zip(days, features, chances, strict=True)
+    ]
     high = [x for x in forecast if x["band"] in ("high", "critical")]
-    return {"clashForecast": forecast, "highRiskDays": high,
-            "summary": f"{len(high)} day(s) in the next two weeks are likely to overload the cohort." if high
-            else "No high-risk clash days in the next two weeks."}
+    return {
+        "clashForecast": forecast,
+        "highRiskDays": high,
+        "summary": f"{len(high)} day(s) in the next two weeks are likely to overload the cohort."
+        if high
+        else "No high-risk clash days in the next two weeks.",
+    }
 
 
 def _predict_head(db: Session, p: Principal) -> dict[str, Any]:
     """End-of-term average per course in the department."""
     p.require("analytics.read")
     rows = department_performance(db, p)
-    sections = {s.course.code: s for s in db.scalars(select(Section).where(Section.id.in_(h.scoped_sections(db, p, "analytics.read")))
-                                                       .options(selectinload(Section.course)))}
-    features = [{"prior_avg": r["avgScore"] or 70.0, "late_rate": 0.0, "missing_rate": 1 - r["completion"] / 100,
-                 "weekly_hours": 9.0, "attendance": 85.0, "class_size": float(len(h.section_students(db, sections[r["code"]].id)))}
-                for r in rows]
+    sections = {
+        s.course.code: s
+        for s in db.scalars(
+            select(Section)
+            .where(Section.id.in_(h.scoped_sections(db, p, "analytics.read")))
+            .options(selectinload(Section.course))
+        )
+    }
+    features = [
+        {
+            "prior_avg": r["avgScore"] or 70.0,
+            "late_rate": 0.0,
+            "missing_rate": 1 - r["completion"] / 100,
+            "weekly_hours": 9.0,
+            "attendance": 85.0,
+            "class_size": float(len(h.section_students(db, sections[r["code"]].id))),
+        }
+        for r in rows
+    ]
     predicted = h.model_scores(db, "course_performance", features, lambda f: f["prior_avg"])
-    out = sorted(({"courseCode": r["code"], "courseName": r["name"], "predictedAverage": round(v, 1), "currentAverage": round(f["prior_avg"], 1),
-                   "predictedCompletion": round(r["completion"]), "predictedAtRiskShare": round(r["atRisk"] / max(1, f["class_size"]), 3)}
-                  for r, f, v in zip(rows, features, predicted, strict=True)), key=lambda c: c["predictedAverage"])
+    out = sorted(
+        (
+            {
+                "courseCode": r["code"],
+                "courseName": r["name"],
+                "predictedAverage": round(v, 1),
+                "currentAverage": round(f["prior_avg"], 1),
+                "predictedCompletion": round(r["completion"]),
+                "predictedAtRiskShare": round(r["atRisk"] / max(1, f["class_size"]), 3),
+            }
+            for r, f, v in zip(rows, features, predicted, strict=True)
+        ),
+        key=lambda c: c["predictedAverage"],
+    )
     low = out[0] if out else None
-    return {"courseForecasts": out, "summary": f"{low['courseCode']} is forecast lowest at {low['predictedAverage']}% "
-                                               f"(now {low['currentAverage']}%)." if low else "No courses in scope."}
+    return {
+        "courseForecasts": out,
+        "summary": f"{low['courseCode']} is forecast lowest at {low['predictedAverage']}% "
+        f"(now {low['currentAverage']}%)."
+        if low
+        else "No courses in scope.",
+    }
 
 
 def _predict_advisor(db: Session, p: Principal) -> dict[str, Any]:
-    rows = [{"id": r["id"], "name": r["name"], "successProbability": r["successProbability"],
-             "priorityScore": round(min(1.0, r["priorityScore"] / 100), 2), "riskLevel": r["riskLevel"], "reasons": r["reasons"]}
-            for r in advisees(db, p)]
+    rows = [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "successProbability": r["successProbability"],
+            "priorityScore": round(min(1.0, r["priorityScore"] / 100), 2),
+            "riskLevel": r["riskLevel"],
+            "reasons": r["reasons"],
+        }
+        for r in advisees(db, p)
+    ]
     urgent = [r for r in rows if r["priorityScore"] >= 0.5]
-    return {"interventionList": rows, "avgSuccessProbability": round(sum(r["successProbability"] for r in rows) / len(rows), 2) if rows else None,
-            "summary": f"{len(urgent)} advisee(s) to contact first." if urgent else "No advisee needs urgent contact."}
+    return {
+        "interventionList": rows,
+        "avgSuccessProbability": round(sum(r["successProbability"] for r in rows) / len(rows), 2) if rows else None,
+        "summary": f"{len(urgent)} advisee(s) to contact first." if urgent else "No advisee needs urgent contact.",
+    }
 
 
 def _predict_parent(db: Session, p: Principal) -> dict[str, Any]:
     p.require("guardian.read_linked")
-    student_id = db.scalar(select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active"))
+    student_id = db.scalar(
+        select(GuardianLink.student_id).where(GuardianLink.guardian_id == p.id, GuardianLink.status == "active")
+    )
     student = db.get(User, student_id) if student_id else None
     if student is None or "workload_level" not in (guardian_fields(db, p, student.id) or set()):
-        return {"stressIndex": None, "band": "low", "drivers": {}, "summary": "The student hasn't shared their workload level."}
+        return {
+            "stressIndex": None,
+            "band": "low",
+            "drivers": {},
+            "summary": "The student hasn't shared their workload level.",
+        }
     features = h.week_pressure_features(db, student, week_start(utcnow().astimezone(zone(student.timezone)).date()))
     index = round(h.model_scores(db, "week_pressure", [features], h.week_pressure_rule)[0] * 100)
-    return {"stressIndex": index, "band": "high" if index >= 66 else "medium" if index >= 40 else "low",
-            "drivers": {"weeklyLoad": round(features["scheduled_hours"], 1), "overdue": 0, "upcomingExams": int(features["exams"]),
-                        "deadlines": int(features["deadlines"])},
-            "summary": "A heavy week: check in about planning." if index >= 66 else "A manageable week."}
+    return {
+        "stressIndex": index,
+        "band": "high" if index >= 66 else "medium" if index >= 40 else "low",
+        "drivers": {
+            "weeklyLoad": round(features["scheduled_hours"], 1),
+            "overdue": 0,
+            "upcomingExams": int(features["exams"]),
+            "deadlines": int(features["deadlines"]),
+        },
+        "summary": "A heavy week: check in about planning." if index >= 66 else "A manageable week.",
+    }
 
 
 def _predict_registrar(db: Session, p: Principal) -> dict[str, Any]:
@@ -5262,16 +7841,50 @@ def _predict_registrar(db: Session, p: Principal) -> dict[str, Any]:
     calendar = h.exam_calendar(db, p.institution_id, tz, today - timedelta(days=7), today + timedelta(days=75))
     term = current_term(db, p.institution_id)
     upcoming = sorted((e for e in calendar if e["day"] >= today), key=lambda e: e["day"])[:12]
-    risks = h.model_scores(db, "exam_slot", [h.exam_slot_features(e, calendar, term.end_date if term else None) for e in upcoming],
-                           lambda f: float(ml.exam_slot_rule(pd.DataFrame([f]))[0]))
-    codes = dict(db.execute(select(Section.id, Course.code).join(Course, Course.id == Section.course_id).where(
-        Section.id.in_({e["a"].section_id for e in upcoming}))).tuples().all()) if upcoming else {}
-    out = sorted(({"examId": str(e["a"].id), "courseCode": codes.get(e["a"].section_id, ""), "date": e["day"].isoformat(),
-                   "startTime": f"{e['starts'].astimezone(tz):%H:%M}" if e["starts"] else "", "conflictRisk": round(r, 3),
-                   "sameDayExams": sum(1 for o in calendar if o["day"] == e["day"] and o["a"].id != e["a"].id and o["students"] & e["students"])}
-                  for e, r in zip(upcoming, risks, strict=True)), key=lambda s: -s["conflictRisk"])
+    risks = h.model_scores(
+        db,
+        "exam_slot",
+        [h.exam_slot_features(e, calendar, term.end_date if term else None) for e in upcoming],
+        lambda f: float(ml.exam_slot_rule(pd.DataFrame([f]))[0]),
+    )
+    codes = (
+        dict(
+            db.execute(
+                select(Section.id, Course.code)
+                .join(Course, Course.id == Section.course_id)
+                .where(Section.id.in_({e["a"].section_id for e in upcoming}))
+            )
+            .tuples()
+            .all()
+        )
+        if upcoming
+        else {}
+    )
+    out = sorted(
+        (
+            {
+                "examId": str(e["a"].id),
+                "courseCode": codes.get(e["a"].section_id, ""),
+                "date": e["day"].isoformat(),
+                "startTime": f"{e['starts'].astimezone(tz):%H:%M}" if e["starts"] else "",
+                "conflictRisk": round(r, 3),
+                "sameDayExams": sum(
+                    1
+                    for o in calendar
+                    if o["day"] == e["day"] and o["a"].id != e["a"].id and o["students"] & e["students"]
+                ),
+            }
+            for e, r in zip(upcoming, risks, strict=True)
+        ),
+        key=lambda s: -s["conflictRisk"],
+    )
     risky = [s for s in out if s["conflictRisk"] >= 0.5]
-    return {"slotRisks": out, "summary": f"{len(risky)} exam(s) likely to clash for shared students." if risky else "No exam looks likely to clash."}
+    return {
+        "slotRisks": out,
+        "summary": f"{len(risky)} exam(s) likely to clash for shared students."
+        if risky
+        else "No exam looks likely to clash.",
+    }
 
 
 def _predict_admin(db: Session, p: Principal) -> dict[str, Any]:
@@ -5280,58 +7893,138 @@ def _predict_admin(db: Session, p: Principal) -> dict[str, Any]:
     tz = zone(p.user.timezone)
     today = utcnow().astimezone(tz).date()
     counts: dict[date, float] = defaultdict(float)
-    for (created,) in db.execute(select(SupportTicket.created_at).where(
-            SupportTicket.institution_id == p.institution_id, SupportTicket.created_at >= h.local_midnight(today - timedelta(days=14), tz))):
+    for (created,) in db.execute(
+        select(SupportTicket.created_at).where(
+            SupportTicket.institution_id == p.institution_id,
+            SupportTicket.created_at >= h.local_midnight(today - timedelta(days=14), tz),
+        )
+    ):
         counts[created.astimezone(tz).date()] += 1
     history = {today - timedelta(days=k): counts[today - timedelta(days=k)] for k in range(1, 15)}
-    active = float(db.scalar(select(func.count()).where(User.institution_id == p.institution_id,
-                                                        User.last_active_at >= utcnow() - timedelta(days=1))) or 0)
-    sections = list(db.scalars(select(Section.id).join(Course, Course.id == Section.course_id).where(Course.institution_id == p.institution_id)))
-    upcoming = [a.due_at.astimezone(tz).date() for a, _ in h.deadlines_in(db, sections, h.local_midnight(today, tz),
-                                                                           h.local_midnight(today + timedelta(days=9), tz))] if sections else []
-    first, forecast = min(history), []
+    active = float(
+        db.scalar(
+            select(func.count()).where(
+                User.institution_id == p.institution_id, User.last_active_at >= utcnow() - timedelta(days=1)
+            )
+        )
+        or 0
+    )
+    sections = list(
+        db.scalars(
+            select(Section.id)
+            .join(Course, Course.id == Section.course_id)
+            .where(Course.institution_id == p.institution_id)
+        )
+    )
+    upcoming = (
+        [
+            a.due_at.astimezone(tz).date()
+            for a, _ in h.deadlines_in(
+                db, sections, h.local_midnight(today, tz), h.local_midnight(today + timedelta(days=9), tz)
+            )
+        ]
+        if sections
+        else []
+    )
+    first = min(history)
+    forecast: list[dict[str, Any]] = []
     for k in range(7):
         d = today + timedelta(days=k)
-        features = {"day_index": float((d - first).days + 700), "deadlines_next_2d": float(sum(d <= x <= d + timedelta(days=1) for x in upcoming)),
-                    "exam_week": 0.0, "active_users": active, "lag_1": history.get(d - timedelta(days=1), 0.0),
-                    "lag_7": history.get(d - timedelta(days=7), 0.0), "weekday": ml.WEEKDAYS[d.weekday()]}
+        features = {
+            "day_index": float((d - first).days + 700),
+            "deadlines_next_2d": float(sum(d <= x <= d + timedelta(days=1) for x in upcoming)),
+            "exam_week": 0.0,
+            "active_users": active,
+            "lag_1": history.get(d - timedelta(days=1), 0.0),
+            "lag_7": history.get(d - timedelta(days=7), 0.0),
+            "weekday": ml.WEEKDAYS[d.weekday()],
+        }
         history[d] = h.model_scores(db, "ticket_load", [features], lambda f: f["lag_7"])[0]
         forecast.append({"date": d.isoformat(), "predictedTickets": round(history[d], 1)})
     past = [history[today - timedelta(days=k)] for k in range(1, 15)]
     spread = statistics.pstdev(past) or 1.0
     z = round((counts[today] - statistics.fmean(past)) / spread, 2)
     total = round(sum(x["predictedTickets"] for x in forecast))
-    return {"ticketForecast": forecast, "weeklyTotal": total, "anomalyZScore": z, "anomaly": abs(z) >= 2,
-            "summary": f"About {total} tickets expected this week."}
+    return {
+        "ticketForecast": forecast,
+        "weeklyTotal": total,
+        "anomalyZScore": z,
+        "anomaly": abs(z) >= 2,
+        "summary": f"About {total} tickets expected this week.",
+    }
 
 
 def _predict_support(db: Session, p: Principal) -> dict[str, Any]:
     p.require("support.read")
-    open_tickets = list(db.scalars(select(SupportTicket).where(SupportTicket.institution_id == p.institution_id,
-                                                               SupportTicket.status.in_(OPEN_TICKET_STATES)).limit(40)))
-    history = dict(db.execute(select(SupportTicket.requester_id, func.count()).where(
-        SupportTicket.requester_id.in_({t.requester_id for t in open_tickets})).group_by(SupportTicket.requester_id)).tuples().all()) if open_tickets else {}
-    features = [{"words": float(len((t.description or "").split())), "attachments": 0.0, "prior_tickets": float(history.get(t.requester_id, 1) - 1),
-                 "open_queue": float(len(open_tickets)), "hour_created": float(t.created_at.hour),
-                 "category": t.category if t.category in ml.TRIAGE_CATEGORIES else "other",
-                 "priority": t.priority if t.priority in ml.TRIAGE_PRIORITIES else "normal"} for t in open_tickets]
+    open_tickets = list(
+        db.scalars(
+            select(SupportTicket)
+            .where(SupportTicket.institution_id == p.institution_id, SupportTicket.status.in_(OPEN_TICKET_STATES))
+            .limit(40)
+        )
+    )
+    history = (
+        dict(
+            db.execute(
+                select(SupportTicket.requester_id, func.count())
+                .where(SupportTicket.requester_id.in_({t.requester_id for t in open_tickets}))
+                .group_by(SupportTicket.requester_id)
+            )
+            .tuples()
+            .all()
+        )
+        if open_tickets
+        else {}
+    )
+    features = [
+        {
+            "words": float(len((t.description or "").split())),
+            "attachments": 0.0,
+            "prior_tickets": float(history.get(t.requester_id, 1) - 1),
+            "open_queue": float(len(open_tickets)),
+            "hour_created": float(t.created_at.hour),
+            "category": t.category if t.category in ml.TRIAGE_CATEGORIES else "other",
+            "priority": t.priority if t.priority in ml.TRIAGE_PRIORITIES else "normal",
+        }
+        for t in open_tickets
+    ]
     base = {"account": 4, "access": 6, "extension_dispute": 30, "deadline": 18, "technical": 14, "other": 10}
     hours = h.model_scores(db, "resolution_time", features, lambda f: base.get(f["category"], 10))
     rows = []
     for t, hrs in zip(open_tickets, hours, strict=True):
         suggestion = h.triage_suggestion(db, t.subject, t.description)
-        rows.append({"ticketId": str(t.id), "subject": t.subject, "predictedResolutionHours": round(hrs, 1),
-                     "escalationProbability": {"urgent": 0.85, "high": 0.6, "normal": 0.3, "low": 0.1}.get(suggestion["priority"] or t.priority, 0.3),
-                     "suggestedPriority": suggestion["priority"], "suggestedCategory": suggestion["category"]})
+        rows.append(
+            {
+                "ticketId": str(t.id),
+                "subject": t.subject,
+                "predictedResolutionHours": round(hrs, 1),
+                "escalationProbability": {"urgent": 0.85, "high": 0.6, "normal": 0.3, "low": 0.1}.get(
+                    suggestion["priority"] or t.priority, 0.3
+                ),
+                "suggestedPriority": suggestion["priority"],
+                "suggestedCategory": suggestion["category"],
+            }
+        )
     rows.sort(key=lambda r: -r["escalationProbability"])
-    return {"triage": rows, "summary": f"{len(rows)} open tickets; the slowest is expected to take ~{max(hours):.0f} h." if rows
-            else "The queue is empty."}
+    return {
+        "triage": rows,
+        "summary": f"{len(rows)} open tickets; the slowest is expected to take ~{max(hours):.0f} h."
+        if rows
+        else "The queue is empty.",
+    }
 
 
 ROLE_PREDICTORS = {
-    "student": _predict_student, "instructor": _predict_grader, "teaching_assistant": _predict_grader,
-    "coordinator": _predict_coordinator, "department_head": _predict_head, "advisor": _predict_advisor,
-    "parent": _predict_parent, "registrar": _predict_registrar, "admin": _predict_admin, "support": _predict_support,
+    "student": _predict_student,
+    "instructor": _predict_grader,
+    "teaching_assistant": _predict_grader,
+    "coordinator": _predict_coordinator,
+    "department_head": _predict_head,
+    "advisor": _predict_advisor,
+    "parent": _predict_parent,
+    "registrar": _predict_registrar,
+    "admin": _predict_admin,
+    "support": _predict_support,
 }
 
 
@@ -5356,12 +8049,24 @@ def ml_models(db: Session, p: Principal) -> list[dict[str, Any]]:
     out = []
     for task in ml.TRAINERS:
         model, newest, role = _provenance(db, task), latest.get(task), ml.ROLE_TASKS[task]
-        out.append({"role": role, "model": MODEL_TITLES[task], "task": task, "algorithm": model["algorithm"],
-                    "features": model["features"], "metrics": model["metrics"], "trainedAt": model["trainedAt"],
-                    "status": "active" if model["method"] == "ml" else "no active model", "activeVersion": model["version"],
-                    "latestVersion": newest.version if newest else None, "latestStatus": newest.status if newest else None,
-                    "gateFailures": list((newest.metrics or {}).get("gate_failures", [])) if newest else [],
-                    "dataLabel": model["dataLabel"], "endpoint": f"/api/v1/app/ml/{role}"})
+        out.append(
+            {
+                "role": role,
+                "model": MODEL_TITLES[task],
+                "task": task,
+                "algorithm": model["algorithm"],
+                "features": model["features"],
+                "metrics": model["metrics"],
+                "trainedAt": model["trainedAt"],
+                "status": "active" if model["method"] == "ml" else "no active model",
+                "activeVersion": model["version"],
+                "latestVersion": newest.version if newest else None,
+                "latestStatus": newest.status if newest else None,
+                "gateFailures": list((newest.metrics or {}).get("gate_failures", [])) if newest else [],
+                "dataLabel": model["dataLabel"],
+                "endpoint": f"/api/v1/app/ml/{role}",
+            }
+        )
     return out
 
 
@@ -5371,8 +8076,13 @@ def request_retraining(db: Session, p: Principal) -> dict[str, Any]:
     now = utcnow()
     jobs = []
     for task in ml.TRAINERS:
-        run = JobRun(job_name="train_model", run_key=f"{task}:{now:%Y%m%dT%H%M%S}", status="queued", started_at=now,
-                     detail={"task": task, "actor_id": str(p.id)})
+        run = JobRun(
+            job_name="train_model",
+            run_key=f"{task}:{now:%Y%m%dT%H%M%S}",
+            status="queued",
+            started_at=now,
+            detail={"task": task, "actor_id": str(p.id)},
+        )
         db.add(run)
         db.flush()
         jobs.append({"task": task, "jobId": str(run.id), "status": "queued"})
@@ -5380,7 +8090,39 @@ def request_retraining(db: Session, p: Principal) -> dict[str, Any]:
     return {"ok": True, "requestedAt": iso(now), "jobs": jobs}
 
 
-def train_model(db: Session, task: str, actor_id: uuid.UUID | None, rows: int = 3000, seed: int = 7, fast: bool = False) -> ModelVersion:
+def activate_models(db: Session, tasks: list[str] | None = None, actor_id: uuid.UUID | None = None) -> dict[str, int]:
+    """Operator command (python -m app.seed activate-models): activate the newest candidate of each task that
+    passed its gates and whose artifact still verifies. The previous active version is retired. Tasks without
+    such a candidate are left alone, so their cards keep the rule fallback. Returns {task: activated version}."""
+    out: dict[str, int] = {}
+    for task in tasks or list(ml.TRAINERS):
+        candidate = db.scalar(
+            select(ModelVersion)
+            .where(ModelVersion.task == task, ModelVersion.status == "candidate")
+            .order_by(ModelVersion.version.desc())
+            .limit(1)
+        )
+        if candidate is None or not (candidate.metrics or {}).get("gate_passed"):
+            continue
+        try:
+            ml.load(candidate.artifact_path, candidate.artifact_sha256)
+        except (ml.ArtifactIntegrityError, OSError):  # a missing or tampered artifact is never activated
+            continue
+        db.execute(
+            update(ModelVersion)
+            .where(ModelVersion.task == task, ModelVersion.status == "active")
+            .values(status="retired")
+        )
+        db.flush()
+        candidate.status, candidate.activated_at, candidate.activated_by = "active", utcnow(), actor_id
+        out[task] = candidate.version
+    db.flush()
+    return out
+
+
+def train_model(
+    db: Session, task: str, actor_id: uuid.UUID | None, rows: int = 3000, seed: int = 7, fast: bool = False
+) -> ModelVersion:
     """Train a candidate version on synthetic data (worker job). Activation is a separate, gated decision."""
     result = ml.TRAINERS[task](ml.SYNTHETIC_FRAMES[task](rows, seed), seed=seed, fast=fast)
     if task == "triage":
@@ -5389,15 +8131,35 @@ def train_model(db: Session, task: str, actor_id: uuid.UUID | None, rows: int = 
     else:
         importances = ml.global_importance(result.estimator, result.X_test, result.y_test, ml.SCORING[task], seed)
     version = (db.scalar(select(func.max(ModelVersion.version)).where(ModelVersion.task == task)) or 0) + 1
-    artifact = {"task": task, "estimator": result.estimator, "features": result.feature_names, "numeric": result.numeric,
-                "categorical": result.categorical, "baseline_values": ml.baselines(result.X_train, result.numeric, result.categorical)}
+    artifact = {
+        "task": task,
+        "estimator": result.estimator,
+        "features": result.feature_names,
+        "numeric": result.numeric,
+        "categorical": result.categorical,
+        "baseline_values": ml.baselines(result.X_train, result.numeric, result.categorical),
+    }
     path, digest = ml.save(task, version, artifact)
     failures = ml.gate_failures(task, result.metrics)
-    model = ModelVersion(task=task, version=version, algorithm=result.algorithm, params=result.params,
-                         metrics={**result.metrics, "gate_failures": failures, "gate_passed": not failures}, cv=result.cv,
-                         feature_names=result.feature_names, importances=importances, baseline=ml.baseline(result.X_train, result.numeric),
-                         training_rows=result.train_rows, test_rows=result.test_rows, data_label=ml.DATA_LABEL, artifact_path=path,
-                         artifact_sha256=digest, status="candidate", trained_by=actor_id, notes=f"seed={seed} rows={rows} fast={fast}")
+    model = ModelVersion(
+        task=task,
+        version=version,
+        algorithm=result.algorithm,
+        params=result.params,
+        metrics={**result.metrics, "gate_failures": failures, "gate_passed": not failures},
+        cv=result.cv,
+        feature_names=result.feature_names,
+        importances=importances,
+        baseline=ml.baseline(result.X_train, result.numeric),
+        training_rows=result.train_rows,
+        test_rows=result.test_rows,
+        data_label=ml.DATA_LABEL,
+        artifact_path=path,
+        artifact_sha256=digest,
+        status="candidate",
+        trained_by=actor_id,
+        notes=f"seed={seed} rows={rows} fast={fast}",
+    )
     db.add(model)
     db.flush()
     return model
@@ -5405,8 +8167,13 @@ def train_model(db: Session, task: str, actor_id: uuid.UUID | None, rows: int = 
 
 def model_chat_info(db: Session, p: Principal, role: str) -> dict[str, Any]:
     card = role_predictions(db, p, role)
-    return {"role": card["role"], "model": card["model"]["name"], "suggestions": h.CHAT_SPECS[card["role"]].questions,
-            "engine": providers.chat_engine_status(), "disclaimer": card["predictions"].get("disclaimer")}
+    return {
+        "role": card["role"],
+        "model": card["model"]["name"],
+        "suggestions": h.CHAT_SPECS[card["role"]].questions,
+        "engine": providers.chat_engine_status(),
+        "disclaimer": card["predictions"].get("disclaimer"),
+    }
 
 
 def ask_model(db: Session, p: Principal, role: str, messages: list[dict[str, str]]) -> dict[str, Any]:
@@ -5415,11 +8182,17 @@ def ask_model(db: Session, p: Principal, role: str, messages: list[dict[str, str
     card = role_predictions(db, p, role)
     source, reason, engine_model = "rules", None, None
     try:
-        text = providers.chat(h.chat_system_prompt(card["role"], card), messages[-h.CHAT_HISTORY:])
+        text = providers.chat(h.chat_system_prompt(card["role"], card), messages[-h.CHAT_HISTORY :])
         source = "open_source_model"
         engine_model = "test" if providers.chat_engine_override else get_settings().chat_model
     except providers.EngineUnavailable as exc:
         reason = str(exc) or "unavailable"
         text = h.rule_answer(card["role"], card, messages[-1]["content"])
-    return {"answer": text[:h.CHAT_MAX_ANSWER], "source": source, "engineModel": engine_model, "fallbackReason": reason,
-            "model": card["model"]["name"], "disclaimer": card["predictions"].get("disclaimer")}
+    return {
+        "answer": text[: h.CHAT_MAX_ANSWER],
+        "source": source,
+        "engineModel": engine_model,
+        "fallbackReason": reason,
+        "model": card["model"]["name"],
+        "disclaimer": card["predictions"].get("disclaimer"),
+    }

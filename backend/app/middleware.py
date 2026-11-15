@@ -49,7 +49,9 @@ class Metrics:
     @classmethod
     def render(cls) -> str:
         lines = ["# TYPE lms_http_requests_total counter"]
-        lines += [f'lms_http_requests_total{{route="{r}",status="{s}"}} {n}' for (r, s), n in sorted(cls.requests.items())]
+        lines += [
+            f'lms_http_requests_total{{route="{r}",status="{s}"}} {n}' for (r, s), n in sorted(cls.requests.items())
+        ]
         lines.append("# TYPE lms_http_request_seconds_sum counter")
         lines += [f'lms_http_request_seconds_sum{{route="{r}"}} {t:.6f}' for r, t in sorted(cls.latency_sum.items())]
         return "\n".join(lines) + "\n"
@@ -130,7 +132,12 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             Metrics.latency_sum[route] += elapsed
             http_log.info(
                 "request",
-                extra={"method": request.method, "route": route, "status": status, "duration_ms": round(elapsed * 1000, 1)},
+                extra={
+                    "method": request.method,
+                    "route": route,
+                    "status": status,
+                    "duration_ms": round(elapsed * 1000, 1),
+                },
             )
             request_id_ctx.reset(token)
 

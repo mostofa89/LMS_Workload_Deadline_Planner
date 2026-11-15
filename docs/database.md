@@ -1,6 +1,6 @@
 # Database documentation
 
-PostgreSQL 16. 74 tables, 138 foreign keys, and indexes on every foreign key used for lookups. Full diagram: `er-diagram.svg` (source `er-diagram.mmd`, regenerated from the SQLAlchemy metadata
+PostgreSQL 16. 84 tables, 158 foreign-key relationships, and indexes on every foreign key used for lookups. Full diagram: `er-diagram.svg` (source `er-diagram.mmd`, regenerated from the SQLAlchemy metadata
 with `cd backend && PYTHONPATH=. python ../ops/gen_er.py`). Schema changes only through Alembic.
 
 ## Conventions
@@ -81,15 +81,28 @@ Secrets are never stored in clear: refresh, reset and verification tokens are st
 | 0004 self_signup | `registration_keys` (staff sign-up) and `guardian_invites` (student-issued parent codes) |
 | 0005 personal_models | `personal_models` (one fitted model per user and kind, pooled to the population) |
 | 0006 role_models | widens `model_versions.task` and `ml_predictions.task` to 30 characters for the role models; downgrade removes role-model rows first |
+| 0007 workloadhub_identity | Built-in role keys renamed to the UI's names, profile fields, per-role permission overrides |
+| 0008 workloadhub_ui_domain | Course content (modules, lessons, progress), attendance, discussion likes, direct messages, presentation fields |
+| 0009 group_project_chat | Project roles and project-group conversations |
+| 0010 email_verification_code | Hashed 6-digit verification code and wrong-attempt counter on verification tokens |
+| 0011 student_estimates | Student effort estimates with revision history (F10) |
+| 0012 calendar_live_tokens | Encrypted refresh token and app calendar id for live calendar providers (F24) |
 
-Verified in CI and in tests: upgrade 0001 → 0006 on an empty database, `alembic check` (models = migrations), downgrade
-to base, and upgrade of a populated 0001 database (MIG-01) and of 0002 data through 0003 (MIG-TEST-001).
+The backend rebuild (2026-11-15) changed no tables: `models/models.py` matches head `0012` exactly
+(`alembic check` on `lms_dev`: "No new upgrade operations detected"). The test suite builds its database with
+`alembic upgrade head` on every run, and CI also runs upgrade, check and downgrade to base on an empty database.
+No existing rows were changed or removed.
 
 ## Transactions
 
-One transaction per use case (the view commits). Audit records and real-time events are written in the same
-transaction as the change; events and post-commit tasks are released only after commit and dropped on
-rollback. Long-running work (exports, training) runs in workers with their own sessions.
+One transaction per request: controllers only flush and the view commits, so audit records are written in
+the same transaction as the change they describe. The only early commits record failures that must survive
+the error response (failed sign-ins, throttling). Background work (deliveries, exports, training) runs in the
+worker or in FastAPI background tasks, each with its own session.
+
+`job_runs` is the background-job ledger: a unique `(job_name, run_key)` makes each periodic job run once per
+period, and training jobs are queued rows (`status = 'queued'`) that the worker claims with
+`FOR UPDATE SKIP LOCKED`.
 
 ## Backup and restore
 

@@ -84,7 +84,7 @@ Classification: **Complete** (the actor can finish the workflow from the screens
 authorized) · **Simulated** (works against a labelled stand-in). A first pass on 2026-11-07 marked several
 features Complete from backend tests alone; a screen-by-screen check found missing screens in F1, F4–F6,
 F8–F10, F14, F18 and F22, which were then built the same day. Per-feature model/controller/view links:
-[mvc-feature-map.md](mvc-feature-map.md). Evidence: backend 273 passed; frontend vitest 15 passed, `tsc` and
+[feature-registry.md](feature-registry.md). Evidence: backend 273 passed; frontend vitest 15 passed, `tsc` and
 ESLint clean, `next build` success; each new screen's route exercised against the running app. Playwright
 was not re-run (browsers not installed).
 

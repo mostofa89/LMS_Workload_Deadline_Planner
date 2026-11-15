@@ -102,12 +102,12 @@ def email_provider() -> SimulatedEmailProvider | SmtpEmailProvider:
 # ============================================================
 
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105 - endpoint URL, not a secret
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"  # noqa: S105  # nosec B105 - endpoint URL, not a secret
 GOOGLE_REVOKE_URL = "https://oauth2.googleapis.com/revoke"
 GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
 APPLE_AUTH_URL = "https://appleid.apple.com/auth/authorize"
-APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token"  # noqa: S105 - endpoint URL, not a secret
+APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token"  # noqa: S105  # nosec B105 - endpoint URL, not a secret
 APPLE_JWKS_URL = "https://appleid.apple.com/auth/keys"
 APPLE_ISSUER = "https://appleid.apple.com"
 
@@ -158,7 +158,7 @@ SSO_LABELS = {"google": "Google", "apple": "Apple", "simulated": "Simulated SSO 
 
 
 def sso_status(provider: str) -> str:
-    """"configured" | "not_configured" | "simulated"."""
+    """ "configured" | "not_configured" | "simulated"."""
     if provider == "simulated":
         return "simulated"
     configured = google_configured() if provider == "google" else apple_configured()
@@ -202,6 +202,7 @@ def sso_exchange(provider: str, code: str, nonce: str | None) -> SsoAssertion:
         return SsoAssertion(provider, subject, email.lower(), True)
     if sso_status(provider) != "configured":
         raise SsoNotConfigured(provider)
+    issuers: tuple[str, ...]
     if provider == "google":
         assert s.google_client_secret is not None
         client_id, client_secret = str(s.google_client_id), s.google_client_secret.get_secret_value()
@@ -382,10 +383,15 @@ class GoogleCalendarProvider:
             raise CalendarProviderError(RECONNECT_MESSAGE, reconnect=True)
         return self._access
 
-    def _call(self, conn: CalendarConnection, method: str, path: str, body: dict[str, Any] | None = None) -> httpx.Response:
+    def _call(
+        self, conn: CalendarConnection, method: str, path: str, body: dict[str, Any] | None = None
+    ) -> httpx.Response:
         try:
             r = self._client().request(
-                method, f"{GOOGLE_CALENDAR_API}{path}", json=body, headers={"Authorization": f"Bearer {self._token(conn)}"}
+                method,
+                f"{GOOGLE_CALENDAR_API}{path}",
+                json=body,
+                headers={"Authorization": f"Bearer {self._token(conn)}"},
             )
         except httpx.HTTPError as exc:
             raise CalendarProviderError("Couldn't reach Google Calendar. Try again in a moment.") from exc
@@ -510,8 +516,10 @@ def google_calendar_exchange(code: str) -> str:
         raise CalendarProviderError("Calendar access wasn't granted. Connect again and allow calendar access.")
     refresh = body.get("refresh_token")
     if not refresh:
-        raise CalendarProviderError("Google didn't grant ongoing access. Remove WorkloadHub under your Google Account's "
-                                    "third-party access, then connect again.")
+        raise CalendarProviderError(
+            "Google didn't grant ongoing access. Remove WorkloadHub under your Google Account's "
+            "third-party access, then connect again."
+        )
     return str(refresh)
 
 
@@ -569,7 +577,12 @@ def chat_engine_status() -> dict[str, Any]:
         models = r.json().get("models", [])
         names = {m.get("name") for m in models} | {m.get("model") for m in models}
         ok = s.chat_model in names or f"{s.chat_model}:latest" in names
-        return {"engine": "ollama", "model": s.chat_model, "available": ok, "reason": None if ok else "model_not_pulled"}
+        return {
+            "engine": "ollama",
+            "model": s.chat_model,
+            "available": ok,
+            "reason": None if ok else "model_not_pulled",
+        }
     except (httpx.HTTPError, ValueError):
         return {"engine": "ollama", "model": s.chat_model, "available": False, "reason": "ollama_not_running"}
 

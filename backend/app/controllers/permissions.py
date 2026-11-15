@@ -117,54 +117,151 @@ STUDENT_CAPS = [
 ]
 _STAFF_READ = ["course.read", "assessment.read", "submission.read", "extension.read"]
 _ADMIN_CAPS = [
-    "audit.read", "audit.read_minimal", "config.manage", "role.manage", "user.manage", "mfa.reset",
-    "integration.manage", "course.read", "course.manage", "enrollment.manage", "term.archive", "term.manage",
-    "submission.read", "extension.read", "analytics.read", "risk.read", "report.export", "support.read",
-    "support.manage", "ml.read", "ml.manage", "announcement.manage", "discussion.moderate",
+    "audit.read",
+    "audit.read_minimal",
+    "config.manage",
+    "role.manage",
+    "user.manage",
+    "mfa.reset",
+    "integration.manage",
+    "course.read",
+    "course.manage",
+    "enrollment.manage",
+    "term.archive",
+    "term.manage",
+    "submission.read",
+    "extension.read",
+    "analytics.read",
+    "risk.read",
+    "report.export",
+    "support.read",
+    "support.manage",
+    "ml.read",
+    "ml.manage",
+    "announcement.manage",
+    "discussion.moderate",
 ]
 
 # key -> (display name, default grant scope, capabilities)
 SYSTEM_ROLES: dict[str, tuple[str, str, list[str]]] = {
     "student": ("Student", "self", STUDENT_CAPS),
-    "instructor": ("Instructor", "section", [
-        *_STAFF_READ, "assessment.create", "assessment.update", "assessment.publish", "submission.grade",
-        "penalty.waive", "extension.approve", "deadline_swap.decide", "workload.read", "analytics.read",
-        "risk.read", "report.export", "announcement.manage", "discussion.moderate", "board.manage",
-        "enrollment.manage",
-    ]),
+    "instructor": (
+        "Instructor",
+        "section",
+        [
+            *_STAFF_READ,
+            "assessment.create",
+            "assessment.update",
+            "assessment.publish",
+            "submission.grade",
+            "penalty.waive",
+            "extension.approve",
+            "deadline_swap.decide",
+            "workload.read",
+            "analytics.read",
+            "risk.read",
+            "report.export",
+            "announcement.manage",
+            "discussion.moderate",
+            "board.manage",
+            "enrollment.manage",
+        ],
+    ),
     # Upper bound for TAs; each TA grant can narrow it via granted_capabilities.
-    "teaching_assistant": ("Teaching Assistant", "section", [
-        *_STAFF_READ, "submission.grade", "workload.read", "discussion.moderate", "assessment.create",
-        "assessment.update", "analytics.read", "board.manage", "announcement.manage",
-    ]),
-    "coordinator": ("Course Coordinator", "program", [
-        *_STAFF_READ, "extension.coordinate", "extension.approve", "workload.read", "analytics.read", "risk.read",
-        "report.export", "deadline_swap.decide", "announcement.manage", "latepolicy.manage", "penalty.waive",
-    ]),
-    "department_head": ("Department Head", "department", [
-        "course.read", "assessment.read", "workload.read", "analytics.read", "report.export", "announcement.manage",
-    ]),
-    "advisor": ("Academic Advisor", "institution", [
-        "student.read_assigned", "risk.read", "intervention.manage", "extension.review", "timelog.read_assigned",
-        "report.export_student",
-    ]),
+    "teaching_assistant": (
+        "Teaching Assistant",
+        "section",
+        [
+            *_STAFF_READ,
+            "submission.grade",
+            "workload.read",
+            "discussion.moderate",
+            "assessment.create",
+            "assessment.update",
+            "analytics.read",
+            "board.manage",
+            "announcement.manage",
+        ],
+    ),
+    "coordinator": (
+        "Course Coordinator",
+        "program",
+        [
+            *_STAFF_READ,
+            "extension.coordinate",
+            "extension.approve",
+            "workload.read",
+            "analytics.read",
+            "risk.read",
+            "report.export",
+            "deadline_swap.decide",
+            "announcement.manage",
+            "latepolicy.manage",
+            "penalty.waive",
+        ],
+    ),
+    "department_head": (
+        "Department Head",
+        "department",
+        [
+            "course.read",
+            "assessment.read",
+            "workload.read",
+            "analytics.read",
+            "report.export",
+            "announcement.manage",
+        ],
+    ),
+    "advisor": (
+        "Academic Advisor",
+        "institution",
+        [
+            "student.read_assigned",
+            "risk.read",
+            "intervention.manage",
+            "extension.review",
+            "timelog.read_assigned",
+            "report.export_student",
+        ],
+    ),
     "parent": ("Parent / Guardian", "institution", ["guardian.read_linked", "report.export_student"]),
-    "registrar": ("Registrar", "institution", ["exam.read", "exam.manage", "course.read", "term.archive", "term.manage"]),
+    "registrar": (
+        "Registrar",
+        "institution",
+        ["exam.read", "exam.manage", "course.read", "term.archive", "term.manage"],
+    ),
     "admin": ("System Administrator", "institution", _ADMIN_CAPS),
     "superadmin": ("Super Administrator", "institution", [*_ADMIN_CAPS, "admin.manage"]),
-    "support": ("Support / Help Desk", "institution", [
-        "support.read", "support.manage", "audit.read_minimal", "extension.review",
-    ]),
+    "support": (
+        "Support / Help Desk",
+        "institution",
+        [
+            "support.read",
+            "support.manage",
+            "audit.read_minimal",
+            "extension.review",
+        ],
+    ),
 }
 ROLE_LABELS = {key: name for key, (name, _, _) in SYSTEM_ROLES.items()}
 # A user holding several roles is shown as the first match in this order.
 ROLE_PRECEDENCE = [
-    "superadmin", "admin", "registrar", "department_head", "coordinator", "instructor",
-    "teaching_assistant", "advisor", "support", "parent", "student",
+    "superadmin",
+    "admin",
+    "registrar",
+    "department_head",
+    "coordinator",
+    "instructor",
+    "teaching_assistant",
+    "advisor",
+    "support",
+    "parent",
+    "student",
 ]
 # Capabilities only administrators hold: whoever grants a role must hold every one it carries.
 GOVERNANCE_CAPS = frozenset(
-    set(SYSTEM_ROLES["superadmin"][2]) - {c for k, (_, _, caps) in SYSTEM_ROLES.items() if k not in ADMIN_ROLES for c in caps}
+    set(SYSTEM_ROLES["superadmin"][2])
+    - {c for k, (_, _, caps) in SYSTEM_ROLES.items() if k not in ADMIN_ROLES for c in caps}
 )
 
 
@@ -280,7 +377,9 @@ def ensure_no_escalation(actor: Principal, caps: set[str], role_key: str | None 
     if (role_key in ADMIN_ROLES or "admin.manage" in caps) and "admin.manage" not in held:
         raise PermissionDenied("Only a super administrator can give administrator access.", code="ESCALATION_DENIED")
     if (caps & GOVERNANCE_CAPS) - held:
-        raise PermissionDenied("You can't give administrative access you don't hold yourself.", code="ESCALATION_DENIED")
+        raise PermissionDenied(
+            "You can't give administrative access you don't hold yourself.", code="ESCALATION_DENIED"
+        )
 
 
 # ============================================================
@@ -343,7 +442,11 @@ def section_ids_stmt(p: Principal, cap: str) -> Select[tuple[uuid.UUID]]:
         conds.append(Cohort.program_id.in_(s["program"]))
     if s.get("section"):
         conds.append(Section.id.in_(s["section"]))
-    stmt = select(Section.id).join(Course, Section.course_id == Course.id).outerjoin(Cohort, Section.cohort_id == Cohort.id)
+    stmt = (
+        select(Section.id)
+        .join(Course, Section.course_id == Course.id)
+        .outerjoin(Cohort, Section.cohort_id == Cohort.id)
+    )
     return stmt.where(or_(*conds)) if conds else stmt.where(false())
 
 
@@ -450,7 +553,9 @@ def can_access_student(
     return level is not None and (level == "detail" or not detail)
 
 
-def require_student(db: Session, p: Principal, student_id: uuid.UUID, staff_cap: str | None, *, detail: bool = True) -> None:
+def require_student(
+    db: Session, p: Principal, student_id: uuid.UUID, staff_cap: str | None, *, detail: bool = True
+) -> None:
     if not can_access_student(db, p, student_id, staff_cap, detail=detail):
         raise PermissionDenied()
 
@@ -567,14 +672,23 @@ UI_PERMISSIONS: dict[str, dict[str, Any]] = {
     "settings.access": {"always": True},
     "support.access": {"always": True},
     "courses.access": {"any": ["self.read", "course.read"], "grants": ["course.read"]},
-    "calendar.access": {"any": ["self.read", "course.read", "exam.read", "guardian.read_linked"], "grants": ["course.read"]},
+    "calendar.access": {
+        "any": ["self.read", "course.read", "exam.read", "guardian.read_linked"],
+        "grants": ["course.read"],
+    },
     "workload.access": {"any": ["self.read", "workload.read"], "grants": ["workload.read"]},
     "planner.access": {"any": ["studyplan.manage"], "grants": ["studyplan.manage"]},
     "analytics.access": {"any": ["analytics.read", "risk.read"], "grants": ["analytics.read"]},
     "assessments.access": {"any": ["self.read", "assessment.read"], "grants": ["assessment.read"]},
     "extensions.access": {"any": ["extension.request", "extension.read"], "grants": ["extension.read"]},
-    "projects.access": {"any": ["self.read", "course.read", "student.read_assigned", "board.manage"], "grants": ["board.manage"]},
-    "messages.access": {"any": ["self.read", "course.read", "student.read_assigned", "board.manage"], "grants": ["course.read"]},
+    "projects.access": {
+        "any": ["self.read", "course.read", "student.read_assigned", "board.manage"],
+        "grants": ["board.manage"],
+    },
+    "messages.access": {
+        "any": ["self.read", "course.read", "student.read_assigned", "board.manage"],
+        "grants": ["course.read"],
+    },
     "announcements.access": {"any": ["self.read", "course.read", "announcement.manage"], "grants": ["course.read"]},
     "advisees.access": {"any": ["student.read_assigned"], "grants": ["student.read_assigned"]},
     "exams.access": {"any": ["exam.read"], "grants": ["exam.read"]},
@@ -597,43 +711,96 @@ UI_PERMISSIONS: dict[str, dict[str, Any]] = {
 }
 
 NAV_TREE: list[dict[str, Any]] = [
-    {"title": "Overview", "items": [
-        {"label": "Dashboard", "href": "/dashboard", "icon": "LayoutDashboard", "permission": "dashboard.access",
-         "roleHome": True},
-        {"label": "Courses", "href": "/courses", "icon": "BookOpen", "permission": "courses.access"},
-        {"label": "Calendar", "href": "/calendar", "icon": "CalendarDays", "permission": "calendar.access"},
-        {"label": "Workload", "href": "/workload", "icon": "Gauge", "permission": "workload.access"},
-        {"label": "Planner", "href": "/planner", "icon": "GanttChartSquare", "permission": "planner.access"},
-        {"label": "Analytics", "href": "/analytics", "icon": "ChartColumnBig", "permission": "analytics.access"},
-        {"label": "Reports", "href": "/reports", "icon": "FileBarChart", "permission": "report_export"},
-        {"label": "Notifications", "href": "/notifications", "icon": "Bell", "permission": "notifications.access",
-         "badge": "notifications"},
-    ]},
-    {"title": "Teaching & learning", "items": [
-        {"label": "Assessments", "href": "/assessments", "icon": "ClipboardList", "permission": "assessments.access",
-         "badge": "grading"},
-        {"label": "Extensions", "href": "/extensions", "icon": "FileClock", "permission": "extensions.access"},
-        {"label": "Project boards", "href": "/projects", "icon": "KanbanSquare", "permission": "projects.access"},
-        {"label": "Groups", "href": "/projects", "icon": "Users", "permission": "projects.access"},
-        {"label": "Messages", "href": "/messages", "icon": "Mail", "permission": "messages.access"},
-        {"label": "Advisees", "href": "/advisees", "icon": "Users", "permission": "advisees.access"},
-        {"label": "Announcements", "href": "/announcements", "icon": "Megaphone", "permission": "announcements.access"},
-    ]},
-    {"title": "Administration", "items": [
-        {"label": "Examinations", "href": "/examinations", "icon": "FileSpreadsheet", "permission": "exams.access"},
-        {"label": "Super admin", "href": "/super-admin", "icon": "Crown", "permission": "admins.manage"},
-        {"label": "Course management", "href": "/course-management", "icon": "LibraryBig",
-         "permission": "courses.manage"},
-        {"label": "Terms & holidays", "href": "/terms", "icon": "CalendarRange", "permission": "terms.access"},
-        {"label": "Users", "href": "/users", "icon": "Users", "permission": "users.access"},
-        {"label": "Registration keys", "href": "/registration-keys", "icon": "KeyRound", "permission": "regkeys.access"},
-        {"label": "Roles & permissions", "href": "/roles-permissions", "icon": "ShieldCheck",
-         "permission": "roles.access"},
-        {"label": "System settings", "href": "/settings?tab=system", "icon": "Settings", "permission": "settings.manage"},
-        {"label": "ML models", "href": "/ml-models", "icon": "BrainCircuit", "permission": "ml.access"},
-        {"label": "Audit log", "href": "/audit-log", "icon": "ScrollText", "permission": "audit.access"},
-        {"label": "Support", "href": "/support", "icon": "LifeBuoy", "permission": "support.access", "badge": "tickets"},
-    ]},
+    {
+        "title": "Overview",
+        "items": [
+            {
+                "label": "Dashboard",
+                "href": "/dashboard",
+                "icon": "LayoutDashboard",
+                "permission": "dashboard.access",
+                "roleHome": True,
+            },
+            {"label": "Courses", "href": "/courses", "icon": "BookOpen", "permission": "courses.access"},
+            {"label": "Calendar", "href": "/calendar", "icon": "CalendarDays", "permission": "calendar.access"},
+            {"label": "Workload", "href": "/workload", "icon": "Gauge", "permission": "workload.access"},
+            {"label": "Planner", "href": "/planner", "icon": "GanttChartSquare", "permission": "planner.access"},
+            {"label": "Analytics", "href": "/analytics", "icon": "ChartColumnBig", "permission": "analytics.access"},
+            {"label": "Reports", "href": "/reports", "icon": "FileBarChart", "permission": "report_export"},
+            {
+                "label": "Notifications",
+                "href": "/notifications",
+                "icon": "Bell",
+                "permission": "notifications.access",
+                "badge": "notifications",
+            },
+        ],
+    },
+    {
+        "title": "Teaching & learning",
+        "items": [
+            {
+                "label": "Assessments",
+                "href": "/assessments",
+                "icon": "ClipboardList",
+                "permission": "assessments.access",
+                "badge": "grading",
+            },
+            {"label": "Extensions", "href": "/extensions", "icon": "FileClock", "permission": "extensions.access"},
+            {"label": "Project boards", "href": "/projects", "icon": "KanbanSquare", "permission": "projects.access"},
+            {"label": "Groups", "href": "/projects", "icon": "Users", "permission": "projects.access"},
+            {"label": "Messages", "href": "/messages", "icon": "Mail", "permission": "messages.access"},
+            {"label": "Advisees", "href": "/advisees", "icon": "Users", "permission": "advisees.access"},
+            {
+                "label": "Announcements",
+                "href": "/announcements",
+                "icon": "Megaphone",
+                "permission": "announcements.access",
+            },
+        ],
+    },
+    {
+        "title": "Administration",
+        "items": [
+            {"label": "Examinations", "href": "/examinations", "icon": "FileSpreadsheet", "permission": "exams.access"},
+            {"label": "Super admin", "href": "/super-admin", "icon": "Crown", "permission": "admins.manage"},
+            {
+                "label": "Course management",
+                "href": "/course-management",
+                "icon": "LibraryBig",
+                "permission": "courses.manage",
+            },
+            {"label": "Terms & holidays", "href": "/terms", "icon": "CalendarRange", "permission": "terms.access"},
+            {"label": "Users", "href": "/users", "icon": "Users", "permission": "users.access"},
+            {
+                "label": "Registration keys",
+                "href": "/registration-keys",
+                "icon": "KeyRound",
+                "permission": "regkeys.access",
+            },
+            {
+                "label": "Roles & permissions",
+                "href": "/roles-permissions",
+                "icon": "ShieldCheck",
+                "permission": "roles.access",
+            },
+            {
+                "label": "System settings",
+                "href": "/settings?tab=system",
+                "icon": "Settings",
+                "permission": "settings.manage",
+            },
+            {"label": "ML models", "href": "/ml-models", "icon": "BrainCircuit", "permission": "ml.access"},
+            {"label": "Audit log", "href": "/audit-log", "icon": "ScrollText", "permission": "audit.access"},
+            {
+                "label": "Support",
+                "href": "/support",
+                "icon": "LifeBuoy",
+                "permission": "support.access",
+                "badge": "tickets",
+            },
+        ],
+    },
 ]
 
 ROLE_HOME = {

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any, TypeVar
 
@@ -64,7 +65,7 @@ def load_users(db: Session, ids: list[uuid.UUID] | set[uuid.UUID]) -> dict[uuid.
     return {u.id: u for u in db.scalars(stmt)}
 
 
-def user_names(db: Session, ids: set[uuid.UUID | None]) -> dict[uuid.UUID, str]:
+def user_names(db: Session, ids: Iterable[uuid.UUID | None]) -> dict[uuid.UUID, str]:
     clean = [i for i in ids if i is not None]
     if not clean:
         return {}
@@ -75,7 +76,9 @@ def role_keys_by_user(db: Session, user_ids: list[uuid.UUID] | set[uuid.UUID]) -
     out: dict[uuid.UUID, set[str]] = defaultdict(set)
     if user_ids:
         rows = db.execute(
-            select(UserRole.user_id, Role.key).join(Role, Role.id == UserRole.role_id).where(UserRole.user_id.in_(list(user_ids)))
+            select(UserRole.user_id, Role.key)
+            .join(Role, Role.id == UserRole.role_id)
+            .where(UserRole.user_id.in_(list(user_ids)))
         )
         for uid, key in rows:
             out[uid].add(key)
@@ -144,7 +147,9 @@ def current_term(db: Session, institution_id: uuid.UUID) -> Term | None:
 def students_in_sections(db: Session, section_ids: list[uuid.UUID] | set[uuid.UUID]) -> set[uuid.UUID]:
     if not section_ids:
         return set()
-    stmt = select(Enrollment.student_id).where(Enrollment.section_id.in_(list(section_ids)), Enrollment.status == "active")
+    stmt = select(Enrollment.student_id).where(
+        Enrollment.section_id.in_(list(section_ids)), Enrollment.status == "active"
+    )
     return set(db.scalars(stmt))
 
 
@@ -174,12 +179,16 @@ def avg_score_pct_stmt() -> Select[Any]:
 def effective_due(db: Session, a: Assessment, student_id: uuid.UUID) -> datetime:
     """The due date for one student: an approved extension (override) can only move it later."""
     override = db.scalar(
-        select(DueDateOverride.due_at).where(DueDateOverride.assessment_id == a.id, DueDateOverride.student_id == student_id)
+        select(DueDateOverride.due_at).where(
+            DueDateOverride.assessment_id == a.id, DueDateOverride.student_id == student_id
+        )
     )
     return max(a.due_at, override) if override is not None else a.due_at
 
 
-def overrides_for(db: Session, student_ids: list[uuid.UUID], assessment_ids: list[uuid.UUID]) -> dict[tuple[uuid.UUID, uuid.UUID], datetime]:
+def overrides_for(
+    db: Session, student_ids: list[uuid.UUID], assessment_ids: list[uuid.UUID]
+) -> dict[tuple[uuid.UUID, uuid.UUID], datetime]:
     """(student, assessment) -> override due date."""
     if not student_ids or not assessment_ids:
         return {}
@@ -191,11 +200,15 @@ def overrides_for(db: Session, student_ids: list[uuid.UUID], assessment_ids: lis
     return {(sid, aid): due for sid, aid, due in rows}
 
 
-def submissions_for(db: Session, student_ids: list[uuid.UUID], assessment_ids: list[uuid.UUID]) -> dict[tuple[uuid.UUID, uuid.UUID], Submission]:
+def submissions_for(
+    db: Session, student_ids: list[uuid.UUID], assessment_ids: list[uuid.UUID]
+) -> dict[tuple[uuid.UUID, uuid.UUID], Submission]:
     """(student, assessment) -> submission."""
     if not student_ids or not assessment_ids:
         return {}
-    stmt = select(Submission).where(Submission.student_id.in_(student_ids), Submission.assessment_id.in_(assessment_ids))
+    stmt = select(Submission).where(
+        Submission.student_id.in_(student_ids), Submission.assessment_id.in_(assessment_ids)
+    )
     return {(s.student_id, s.assessment_id): s for s in db.scalars(stmt)}
 
 
@@ -223,7 +236,9 @@ def student_work_items(
             join_section_course(select(Assessment, Course.code, Course.id, Enrollment.student_id))
             .join(
                 Enrollment,
-                (Enrollment.section_id == Section.id) & Enrollment.student_id.in_(ids) & (Enrollment.status == "active"),
+                (Enrollment.section_id == Section.id)
+                & Enrollment.student_id.in_(ids)
+                & (Enrollment.status == "active"),
             )
             .where(
                 Assessment.state == "published",
@@ -242,8 +257,20 @@ def student_work_items(
                 continue
             major = is_major(a.kind, float(a.weight), min_weight, major_kinds)
             out[sid].append(
-                WorkItem("assessment", a.id, a.title, code, a.kind, float(a.weight), due, a.release_at,
-                         a.estimated_effort_hours, done, major, course_id)
+                WorkItem(
+                    "assessment",
+                    a.id,
+                    a.title,
+                    code,
+                    a.kind,
+                    float(a.weight),
+                    due,
+                    a.release_at,
+                    a.estimated_effort_hours,
+                    done,
+                    major,
+                    course_id,
+                )
             )
         cards = db.execute(
             select(Card, Course.code, Course.id, BoardMember.user_id)
@@ -256,8 +283,20 @@ def student_work_items(
         for card, code, course_id, uid in cards:
             if str(uid) in (card.assignee_ids or []) and card.due_at is not None:
                 out[uid].append(
-                    WorkItem("card", card.id, card.title, code, "task", 0.0, card.due_at, None, card.effort_hours,
-                             False, False, course_id)
+                    WorkItem(
+                        "card",
+                        card.id,
+                        card.title,
+                        code,
+                        "task",
+                        0.0,
+                        card.due_at,
+                        None,
+                        card.effort_hours,
+                        False,
+                        False,
+                        course_id,
+                    )
                 )
     return out
 

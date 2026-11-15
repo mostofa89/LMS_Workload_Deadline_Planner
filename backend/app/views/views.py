@@ -58,7 +58,9 @@ def login(body: schemas.LoginIn, request: Request, response: Response, db: Sessi
 
 
 @router.post("/auth/refresh", response_model=schemas.TokenOut, tags=["F01 authentication"])
-def refresh(request: Request, response: Response, body: schemas.RefreshIn | None = None, db: Session = DB) -> schemas.TokenOut:
+def refresh(
+    request: Request, response: Response, body: schemas.RefreshIn | None = None, db: Session = DB
+) -> schemas.TokenOut:
     raw = refresh_token_from(request, body)
     try:
         pair = c.refresh_session(db, raw, client_ip(request))
@@ -160,7 +162,9 @@ def change_password(body: schemas.ChangePasswordIn, p: Principal = P, db: Sessio
     return schemas.MessageOut(message="Password changed. Other devices were signed out.")
 
 
-@router.post("/auth/password-reset/request", response_model=schemas.MessageOut, status_code=202, tags=["F01 authentication"])
+@router.post(
+    "/auth/password-reset/request", response_model=schemas.MessageOut, status_code=202, tags=["F01 authentication"]
+)
 def password_reset_request(body: schemas.EmailIn, request: Request, db: Session = DB) -> schemas.MessageOut:
     enforce_email_send(body.email, client_ip(request))
     c.request_password_reset(db, body.email, client_ip(request))
@@ -189,12 +193,16 @@ def verify_email_code(body: schemas.VerifyEmailCodeIn, request: Request, db: Ses
     return schemas.MessageOut(message="Your email address is confirmed. You can sign in now.")
 
 
-@router.post("/auth/email-verification/resend", response_model=schemas.MessageOut, status_code=202, tags=["F01 authentication"])
+@router.post(
+    "/auth/email-verification/resend", response_model=schemas.MessageOut, status_code=202, tags=["F01 authentication"]
+)
 def resend_verification(body: schemas.EmailIn, request: Request, db: Session = DB) -> schemas.MessageOut:
     enforce_email_send(body.email, client_ip(request))
     c.resend_email_verification(db, body.email)
     db.commit()
-    return schemas.MessageOut(message="If that account needs confirming, we've sent a new code and link. Check your inbox.")
+    return schemas.MessageOut(
+        message="If that account needs confirming, we've sent a new code and link. Check your inbox."
+    )
 
 
 @router.get("/auth/demo-mode", response_model=schemas.DemoModeOut, tags=["F01 authentication"])
@@ -363,20 +371,38 @@ def signup_options(db: Session = DB) -> Json:
 def signup(body: schemas.SignupIn, request: Request, db: Session = DB) -> schemas.MessageOut:
     enforce_email_send(body.email, client_ip(request))
     c.signup(
-        db, account_type=body.account_type, full_name=body.full_name, email=body.email, password=body.password,
-        timezone=body.timezone, institution_id=body.institution_id, registration_key=body.registration_key,
-        role_key=body.role_key, guardian_code=body.guardian_code, ip=client_ip(request),
+        db,
+        account_type=body.account_type,
+        full_name=body.full_name,
+        email=body.email,
+        password=body.password,
+        timezone=body.timezone,
+        institution_id=body.institution_id,
+        registration_key=body.registration_key,
+        role_key=body.role_key,
+        guardian_code=body.guardian_code,
+        ip=client_ip(request),
     )
     db.commit()
-    return schemas.MessageOut(message="Check your inbox for a link to confirm your email address. You can sign in after confirming.")
+    return schemas.MessageOut(
+        message="Check your inbox for a link to confirm your email address. You can sign in after confirming."
+    )
 
 
 @router.post("/auth/signup/sso", response_model=schemas.LoginOut, status_code=201, tags=["F31 self sign-up"])
 def signup_sso(body: schemas.SsoSignupIn, request: Request, response: Response, db: Session = DB) -> schemas.LoginOut:
     outcome = c.sso_signup(
-        db, signup_token=body.signup_token, account_type=body.account_type, full_name=body.full_name,
-        timezone=body.timezone, institution_id=body.institution_id, registration_key=body.registration_key,
-        role_key=body.role_key, guardian_code=body.guardian_code, ip=client_ip(request), ua=user_agent(request),
+        db,
+        signup_token=body.signup_token,
+        account_type=body.account_type,
+        full_name=body.full_name,
+        timezone=body.timezone,
+        institution_id=body.institution_id,
+        registration_key=body.registration_key,
+        role_key=body.role_key,
+        guardian_code=body.guardian_code,
+        ip=client_ip(request),
+        ua=user_agent(request),
     )
     db.commit()
     return login_out(response, outcome)
@@ -532,7 +558,11 @@ def drop(section_id: uuid.UUID, student_id: uuid.UUID, p: Principal = P, db: Ses
 
 @router.post("/sections/{section_id}/enrollments/import", response_model=schemas.ImportReport, tags=["F04 courses"])
 async def import_roster(
-    section_id: uuid.UUID, file: UploadFile = File(...), dry_run: bool = Query(False), p: Principal = P, db: Session = DB
+    section_id: uuid.UUID,
+    file: UploadFile = File(...),
+    dry_run: bool = Query(False),
+    p: Principal = P,
+    db: Session = DB,
 ) -> Any:
     content = await read_upload_limited(file, 1024 * 1024, "Keep roster files under 1 MB.")
     report = await run_in_threadpool(c.import_roster, db, p, section_id, content, dry_run)
@@ -555,8 +585,11 @@ def set_staff(section_id: uuid.UUID, body: schemas.StaffIn, p: Principal = P, db
 
 @router.delete("/sections/{section_id}/staff/{user_id}", status_code=204, tags=["F04 courses"])
 def remove_staff(
-    section_id: uuid.UUID, user_id: uuid.UUID, role_key: Literal["instructor", "teaching_assistant"] = Query(...),
-    p: Principal = P, db: Session = DB,
+    section_id: uuid.UUID,
+    user_id: uuid.UUID,
+    role_key: Literal["instructor", "teaching_assistant"] = Query(...),
+    p: Principal = P,
+    db: Session = DB,
 ) -> Response:
     c.remove_section_staff(db, p, section_id, user_id, role_key)
     db.commit()
@@ -608,11 +641,21 @@ def get_assessment(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB)
 
 
 @router.patch("/assessments/{assessment_id}", response_model=schemas.AssessmentOut, tags=["F05 assessments"])
-def update_assessment(assessment_id: uuid.UUID, body: schemas.AssessmentPatch, p: Principal = P, db: Session = DB) -> Json:
-    changes = body.model_dump(exclude_unset=True, exclude={"expected_version", "confirm_reschedule", "confirm_warnings", "late_policy"})
+def update_assessment(
+    assessment_id: uuid.UUID, body: schemas.AssessmentPatch, p: Principal = P, db: Session = DB
+) -> Json:
+    changes = body.model_dump(
+        exclude_unset=True, exclude={"expected_version", "confirm_reschedule", "confirm_warnings", "late_policy"}
+    )
     out = c.update_assessment(
-        db, p, assessment_id, body.expected_version, changes, body.late_policy.model_dump() if body.late_policy else None,
-        body.confirm_reschedule, body.confirm_warnings,
+        db,
+        p,
+        assessment_id,
+        body.expected_version,
+        changes,
+        body.late_policy.model_dump() if body.late_policy else None,
+        body.confirm_reschedule,
+        body.confirm_warnings,
     )
     db.commit()
     return out
@@ -687,7 +730,9 @@ def request_extension(body: schemas.ExtensionIn, p: Principal = P, db: Session =
 
 
 @router.post("/app/extensions/{request_id}/review", tags=["F07 extensions"])
-def review_extension(request_id: uuid.UUID, body: schemas.ExtensionReviewIn, p: Principal = P, db: Session = DB) -> Json:
+def review_extension(
+    request_id: uuid.UUID, body: schemas.ExtensionReviewIn, p: Principal = P, db: Session = DB
+) -> Json:
     out = c.review_extension(db, p, request_id, body.decision, body.comment, body.approved_deadline)
     db.commit()
     return out
@@ -701,7 +746,9 @@ def withdraw_extension(request_id: uuid.UUID, p: Principal = P, db: Session = DB
 
 
 @router.post("/app/extensions/{request_id}/advise", tags=["F07 extensions"])
-def advise_extension(request_id: uuid.UUID, body: schemas.ExtensionAdviseIn, p: Principal = P, db: Session = DB) -> Json:
+def advise_extension(
+    request_id: uuid.UUID, body: schemas.ExtensionAdviseIn, p: Principal = P, db: Session = DB
+) -> Json:
     out = c.advise_extension(db, p, request_id, body.recommendation, body.comment)
     db.commit()
     return out
@@ -727,7 +774,9 @@ def support_disputes(p: Principal = P, db: Session = DB) -> list[Json]:
 @router.post("/files", response_model=schemas.FileOut, status_code=201, tags=["F08 submissions"])
 async def upload_file(
     purpose: Literal["submission", "extension", "card", "post", "assessment"] = Form(...),
-    file: UploadFile = File(...), p: Principal = P, db: Session = DB,
+    file: UploadFile = File(...),
+    p: Principal = P,
+    db: Session = DB,
 ) -> Any:
     limit = get_settings().max_upload_mb * 1024 * 1024
     data = await read_upload_limited(file, limit, f"Files must be under {get_settings().max_upload_mb} MB.")
@@ -790,21 +839,31 @@ def late_submissions(assessment_id: uuid.UUID, p: Principal = P, db: Session = D
 # ============================================================
 
 
-@router.get("/assessments/{assessment_id}/milestones", response_model=list[schemas.MilestoneOut], tags=["F09 milestones"])
+@router.get(
+    "/assessments/{assessment_id}/milestones", response_model=list[schemas.MilestoneOut], tags=["F09 milestones"]
+)
 def milestones(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> list[Json]:
     return c.milestones(db, p, assessment_id)
 
 
-@router.post("/assessments/{assessment_id}/milestones", response_model=list[schemas.MilestoneOut], status_code=201,
-             tags=["F09 milestones"])
-def add_milestone(assessment_id: uuid.UUID, body: schemas.MilestoneIn, p: Principal = P, db: Session = DB) -> list[Json]:
+@router.post(
+    "/assessments/{assessment_id}/milestones",
+    response_model=list[schemas.MilestoneOut],
+    status_code=201,
+    tags=["F09 milestones"],
+)
+def add_milestone(
+    assessment_id: uuid.UUID, body: schemas.MilestoneIn, p: Principal = P, db: Session = DB
+) -> list[Json]:
     out = c.save_milestone(db, p, body.model_dump(), assessment_id=assessment_id)
     db.commit()
     return out
 
 
 @router.put("/milestones/{milestone_id}", response_model=list[schemas.MilestoneOut], tags=["F09 milestones"])
-def edit_milestone(milestone_id: uuid.UUID, body: schemas.MilestoneIn, p: Principal = P, db: Session = DB) -> list[Json]:
+def edit_milestone(
+    milestone_id: uuid.UUID, body: schemas.MilestoneIn, p: Principal = P, db: Session = DB
+) -> list[Json]:
     out = c.save_milestone(db, p, body.model_dump(), milestone_id=milestone_id)
     db.commit()
     return out
@@ -827,8 +886,9 @@ def set_my_estimate(assessment_id: uuid.UUID, body: schemas.EstimateIn, p: Princ
     return out
 
 
-@router.get("/assessments/{assessment_id}/estimates/summary", response_model=schemas.EstimateSummaryOut,
-            tags=["F10 estimation"])
+@router.get(
+    "/assessments/{assessment_id}/estimates/summary", response_model=schemas.EstimateSummaryOut, tags=["F10 estimation"]
+)
 def estimate_summary(assessment_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
     return c.estimate_summary(db, p, assessment_id)
 
@@ -874,7 +934,9 @@ def coordinator_calendar(month: str | None = Query(None, max_length=7), p: Princ
 
 
 @router.get("/app/coordinator/heatmap", tags=["F12 heatmap"])
-def coordinator_heatmap(week: str | None = Query(None, max_length=10), p: Principal = P, db: Session = DB) -> list[Json]:
+def coordinator_heatmap(
+    week: str | None = Query(None, max_length=10), p: Principal = P, db: Session = DB
+) -> list[Json]:
     return c.coordinator_heatmap(db, p, week)
 
 
@@ -978,7 +1040,9 @@ def log_timer_session(body: schemas.TimerIn, p: Principal = P, db: Session = DB)
 
 
 @router.get("/app/advisees/{student_id}/time-tracking", tags=["F16 time tracking"])
-def advisee_time_tracking(student_id: uuid.UUID, days: int = Query(28, ge=7, le=120), p: Principal = P, db: Session = DB) -> Json:
+def advisee_time_tracking(
+    student_id: uuid.UUID, days: int = Query(28, ge=7, le=120), p: Principal = P, db: Session = DB
+) -> Json:
     out = c.advisee_time_tracking(db, p, student_id, days)
     db.commit()  # the read is audited
     return out
@@ -1119,7 +1183,9 @@ def project_groups(p: Principal = P, db: Session = DB) -> list[Json]:
 
 
 @router.post("/app/project-groups/{assessment_id}/assign", tags=["F19 task boards"])
-def assign_project_groups(assessment_id: uuid.UUID, body: schemas.GroupAssignIn, p: Principal = P, db: Session = DB) -> Json:
+def assign_project_groups(
+    assessment_id: uuid.UUID, body: schemas.GroupAssignIn, p: Principal = P, db: Session = DB
+) -> Json:
     out = c.assign_project_groups(db, p, assessment_id, body.group_size)
     db.commit()
     return out
@@ -1314,15 +1380,23 @@ def calendar_providers(p: Principal = P) -> list[dict[str, str]]:
 
 
 @router.post("/calendar-connections/{provider}/start", response_model=schemas.UrlOut, tags=["F24 calendar sync"])
-def calendar_connect_start(provider: Literal["google", "microsoft"], response: Response, p: Principal = P) -> schemas.UrlOut:
+def calendar_connect_start(
+    provider: Literal["google", "microsoft"], response: Response, p: Principal = P
+) -> schemas.UrlOut:
     url, binder = c.calendar_connect_start(p, provider)
     set_oauth_cookie(response, OAUTH_CALENDAR_COOKIE, binder)
     return schemas.UrlOut(url=url)
 
 
-@router.post("/calendar-connections", response_model=schemas.CalendarConnectionOut, status_code=201, tags=["F24 calendar sync"])
-def calendar_connect(body: schemas.CalendarConnectIn, request: Request, response: Response, p: Principal = P, db: Session = DB) -> Json:
-    out = c.calendar_connect(db, p, body.provider, body.authorization_code, body.state, request.cookies.get(OAUTH_CALENDAR_COOKIE))
+@router.post(
+    "/calendar-connections", response_model=schemas.CalendarConnectionOut, status_code=201, tags=["F24 calendar sync"]
+)
+def calendar_connect(
+    body: schemas.CalendarConnectIn, request: Request, response: Response, p: Principal = P, db: Session = DB
+) -> Json:
+    out = c.calendar_connect(
+        db, p, body.provider, body.authorization_code, body.state, request.cookies.get(OAUTH_CALENDAR_COOKIE)
+    )
     db.commit()
     response.delete_cookie(OAUTH_CALENDAR_COOKIE, path="/api/v1", domain=get_settings().cookie_domain)
     return out
@@ -1335,7 +1409,11 @@ def sync_calendar(connection_id: uuid.UUID, p: Principal = P, db: Session = DB) 
     return out
 
 
-@router.post("/calendar-connections/{connection_id}/revoke", response_model=schemas.CalendarConnectionOut, tags=["F24 calendar sync"])
+@router.post(
+    "/calendar-connections/{connection_id}/revoke",
+    response_model=schemas.CalendarConnectionOut,
+    tags=["F24 calendar sync"],
+)
 def revoke_calendar(connection_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
     out = c.revoke_calendar(db, p, connection_id)
     db.commit()

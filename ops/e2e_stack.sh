@@ -6,7 +6,7 @@
 set -euo pipefail
 : "${E2E_DATABASE_URL:?set E2E_DATABASE_URL (database name must contain e2e)}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-export LMS_DATABASE_URL="$E2E_DATABASE_URL" LMS_REDIS_URL="${E2E_REDIS_URL:-redis://localhost:6379/3}"
+export LMS_DATABASE_URL="$E2E_DATABASE_URL"
 export LMS_ENV=development LMS_DEMO_MODE=true LMS_COOKIE_SECURE=false LMS_RATE_LIMIT_ENABLED=false
 export LMS_ALLOWED_ORIGINS='["http://127.0.0.1:3000","http://localhost:3000"]'
 export LMS_MODEL_DIR="${TMPDIR:-/tmp}/wh-e2e/models" LMS_UPLOAD_DIR="${TMPDIR:-/tmp}/wh-e2e/uploads" LMS_REPORT_DIR="${TMPDIR:-/tmp}/wh-e2e/reports"

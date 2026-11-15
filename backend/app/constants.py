@@ -307,16 +307,56 @@ _STUDENTS = "Distinct students with due items"
 METRICS: dict[str, MetricDef] = {
     m.key: m
     for m in (
-        MetricDef("on_time_rate", "On time", "on_time / due_items", "Submissions at or before the effective due date "
-                  "(including grace)", _DUE_ITEMS, _PERIOD, _STUDENTS, _STD_EXCL),
-        MetricDef("late_rate", "Late", "late / due_items", "Submissions after the effective due date and grace",
-                  _DUE_ITEMS, _PERIOD, _STUDENTS, _STD_EXCL),
-        MetricDef("missing_rate", "Missing", "missing / due_items", "Due items with no submission", _DUE_ITEMS,
-                  _PERIOD, _STUDENTS, _STD_EXCL),
-        MetricDef("grade_distribution", "Grade distribution", "count of adjusted_score / max_marks in letter bands",
-                  "Graded submissions per band", "Graded submissions", _PERIOD, "Graded students", _STD_EXCL),
-        MetricDef("effort_estimate_vs_actual", "Estimated vs actual effort", "sum of logged hours vs estimates per "
-                  "week", "Logged hours", "Estimated hours", _PERIOD, "Reporting students", _STD_EXCL),
+        MetricDef(
+            "on_time_rate",
+            "On time",
+            "on_time / due_items",
+            "Submissions at or before the effective due date (including grace)",
+            _DUE_ITEMS,
+            _PERIOD,
+            _STUDENTS,
+            _STD_EXCL,
+        ),
+        MetricDef(
+            "late_rate",
+            "Late",
+            "late / due_items",
+            "Submissions after the effective due date and grace",
+            _DUE_ITEMS,
+            _PERIOD,
+            _STUDENTS,
+            _STD_EXCL,
+        ),
+        MetricDef(
+            "missing_rate",
+            "Missing",
+            "missing / due_items",
+            "Due items with no submission",
+            _DUE_ITEMS,
+            _PERIOD,
+            _STUDENTS,
+            _STD_EXCL,
+        ),
+        MetricDef(
+            "grade_distribution",
+            "Grade distribution",
+            "count of adjusted_score / max_marks in letter bands",
+            "Graded submissions per band",
+            "Graded submissions",
+            _PERIOD,
+            "Graded students",
+            _STD_EXCL,
+        ),
+        MetricDef(
+            "effort_estimate_vs_actual",
+            "Estimated vs actual effort",
+            "sum of logged hours vs estimates per week",
+            "Logged hours",
+            "Estimated hours",
+            _PERIOD,
+            "Reporting students",
+            _STD_EXCL,
+        ),
     )
 }
 
@@ -371,15 +411,18 @@ GUARDIAN_FIELD_CATALOG = frozenset({"deadlines", "workload_level", "submission_s
 
 SETTINGS_REGISTRY: dict[str, SettingDef] = {
     "workload.thresholds": SettingDef(
-        WorkloadThresholds().model_dump(), WorkloadThresholds,
+        WorkloadThresholds().model_dump(),
+        WorkloadThresholds,
         "Weekly workload level boundaries as a ratio of estimated hours to available hours.",
     ),
     "workload.daily_thresholds": SettingDef(
-        WorkloadThresholds().model_dump(), WorkloadThresholds,
+        WorkloadThresholds().model_dump(),
+        WorkloadThresholds,
         "Daily workload level boundaries (ratio of the day's hours to daily available hours).",
     ),
     "workload.spread_days": SettingDef(
-        7, TypeAdapter(int),
+        7,
+        TypeAdapter(int),
         "An assessment's estimated effort is spread evenly over this many days before it is due "
         "(or from its release date, if later).",
     ),
@@ -388,10 +431,13 @@ SETTINGS_REGISTRY: dict[str, SettingDef] = {
         ["exam", "project"], TypeAdapter(list[str]), "Assessment types that always count as major."
     ),
     "clash.window_hours": SettingDef(
-        24, TypeAdapter(int),
+        24,
+        TypeAdapter(int),
         "Two major assessments for the same students due within this many hours (or on the same local day) clash.",
     ),
-    "clash.suggestion_range_days": SettingDef(7, TypeAdapter(int), "Alternative dates are searched within +/- this many days."),
+    "clash.suggestion_range_days": SettingDef(
+        7, TypeAdapter(int), "Alternative dates are searched within +/- this many days."
+    ),
     "calendar.weekend_days": SettingDef(
         [5, 6], TypeAdapter(list[int]), "Weekend days (Mon=0..Sun=6); excluded from alternative-date suggestions."
     ),
@@ -402,24 +448,32 @@ SETTINGS_REGISTRY: dict[str, SettingDef] = {
         True, TypeAdapter(bool), "Notify the student's assigned advisor of extension requests."
     ),
     "late.default_policy": SettingDef(
-        LatePolicyDefault().model_dump(), LatePolicyDefault,
+        LatePolicyDefault().model_dump(),
+        LatePolicyDefault,
         "Late policy used when neither the assessment nor the course defines one.",
     ),
     "reminders.offsets_minutes": SettingDef(
-        [10080, 4320, 1440, 120], TypeAdapter(list[int]), "Reminder offsets before the effective due date (7d, 3d, 24h, 2h)."
+        [10080, 4320, 1440, 120],
+        TypeAdapter(list[int]),
+        "Reminder offsets before the effective due date (7d, 3d, 24h, 2h).",
     ),
     "notifications.retry_max_attempts": SettingDef(5, TypeAdapter(int), "Delivery retry limit."),
     "notifications.retry_base_seconds": SettingDef(
         60, TypeAdapter(int), "Exponential backoff base: delay = base * 2^(attempt-1)."
     ),
-    "escalation.rules": SettingDef(EscalationRules().model_dump(), EscalationRules, "Escalation rules for missed work."),
+    "escalation.rules": SettingDef(
+        EscalationRules().model_dump(), EscalationRules, "Escalation rules for missed work."
+    ),
     "risk.rules": SettingDef(RiskRules().model_dump(), RiskRules, "Early-warning thresholds."),
     "analytics.min_cohort_size": SettingDef(
         10, TypeAdapter(int), "Groups smaller than this are suppressed in aggregate views."
     ),
-    "studyplan.buffer_hours": SettingDef(24, TypeAdapter(int), "Study blocks finish at least this long before the due time."),
+    "studyplan.buffer_hours": SettingDef(
+        24, TypeAdapter(int), "Study blocks finish at least this long before the due time."
+    ),
     "guardian.allowed_fields": SettingDef(
-        ["deadlines", "workload_level", "submission_status"], TypeAdapter(list[str]),
+        ["deadlines", "workload_level", "submission_status"],
+        TypeAdapter(list[str]),
         "Fields a guardian link may ever expose (policy ceiling).",
     ),
     "guardian.require_student_consent": SettingDef(
@@ -435,7 +489,8 @@ SETTINGS_REGISTRY: dict[str, SettingDef] = {
         [], TypeAdapter(list[str]), "If set, self sign-up is limited to these email domains (e.g. uni.edu)."
     ),
     "notifications.templates": SettingDef(
-        {}, TypeAdapter(dict[str, dict[str, str]]),
+        {},
+        TypeAdapter(dict[str, dict[str, str]]),
         "Institution wording for notification templates (title, body, why), keyed by kind. Only the placeholders of "
         "the built-in template may be used; security templates can't be changed.",
     ),
@@ -453,11 +508,23 @@ UI_THRESHOLDS: list[tuple[str, str, str | None, str, str, str]] = [
     ("late-per-day", "late.default_policy", "percent_per_day", "Default late penalty", "% per day", "late_policy"),
     ("late-max", "late.default_policy", "max_deduction_percent", "Maximum late penalty", "%", "late_policy"),
     ("late-cutoff", "late.default_policy", "hard_cutoff_hours", "Late submissions close after", "hours", "late_policy"),
-    ("esc-repeat", "escalation.rules", "repeated_missed_threshold", "Escalate after missed deadlines", "missed",
-     "escalation"),
+    (
+        "esc-repeat",
+        "escalation.rules",
+        "repeated_missed_threshold",
+        "Escalate after missed deadlines",
+        "missed",
+        "escalation",
+    ),
     ("esc-window", "escalation.rules", "repeated_missed_window_days", "Missed-deadline window", "days", "escalation"),
-    ("ext-coordinator", "extensions.coordinator_threshold_days", None, "Coordinator approval for extensions over",
-     "days", "escalation"),
+    (
+        "ext-coordinator",
+        "extensions.coordinator_threshold_days",
+        None,
+        "Coordinator approval for extensions over",
+        "days",
+        "escalation",
+    ),
     ("retry-max", "notifications.retry_max_attempts", None, "Notification delivery retries", "attempts", "reminders"),
     ("min-cohort", "analytics.min_cohort_size", None, "Hide analytics for groups smaller than", "students", "workload"),
 ]
@@ -485,8 +552,13 @@ UI_TICKET_CATEGORY_IN = {
 }
 UI_TICKET_PRIORITY = {"urgent": "critical", "high": "high", "normal": "medium", "low": "low"}
 UI_TICKET_PRIORITY_IN = {v: k for k, v in UI_TICKET_PRIORITY.items()}
-UI_TICKET_STATUS = {"open": "open", "in_progress": "pending", "waiting": "pending", "resolved": "resolved",
-                    "closed": "resolved"}
+UI_TICKET_STATUS = {
+    "open": "open",
+    "in_progress": "pending",
+    "waiting": "pending",
+    "resolved": "resolved",
+    "closed": "resolved",
+}
 UI_TICKET_STATUS_IN = {"open": "open", "pending": "in_progress", "resolved": "resolved", "escalated": "in_progress"}
 
 # ============================================================

@@ -7,7 +7,7 @@ F1–F23 are the agreed features. F25 and F31 keep the IDs they have in the SRS 
 Member 1 owns five features. Sprint values are the planned allocation. **Status** is what was verified in the code
 on 2026-11-07: each listed actor can complete their part from the screens. Every model, controller, route and screen
 carries a comment such as `# Feature F7 / FR-07 — …`, and the evidence is in [traceability.md](traceability.md) and
-[mvc-feature-map.md](mvc-feature-map.md).
+[feature-registry.md](feature-registry.md).
 
 | Req. ID | Requirement / Feature | Feature Description | Actor | MVC Components Touched | Planned Sprint | Status |
 |---|---|---|---|---|---|---|

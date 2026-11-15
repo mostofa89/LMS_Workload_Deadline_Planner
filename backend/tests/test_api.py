@@ -92,7 +92,9 @@ def test_security_headers(client):
 
 def test_oversized_body_rejected(client):
     limit = get_settings().max_request_mb * 1024 * 1024
-    r = client.post(f"{API}/auth/login", content=b"x", headers={"Content-Length": str(limit + 1), "Origin": "http://testserver"})
+    r = client.post(
+        f"{API}/auth/login", content=b"x", headers={"Content-Length": str(limit + 1), "Origin": "http://testserver"}
+    )
     assert r.status_code == 413 and r.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
 
 
@@ -102,8 +104,14 @@ def test_auth_rate_limit(client, monkeypatch):
     monkeypatch.setattr(settings, "rate_limit_auth_per_minute", 3)
     reset_rate_limits()
     try:
-        codes = [client.post(f"{API}/auth/password-reset/request", json={"email": f"x{i}@example.com"},
-                             headers={"Origin": "http://testserver"}).status_code for i in range(5)]
+        codes = [
+            client.post(
+                f"{API}/auth/password-reset/request",
+                json={"email": f"x{i}@example.com"},
+                headers={"Origin": "http://testserver"},
+            ).status_code
+            for i in range(5)
+        ]
     finally:
         reset_rate_limits()
     assert codes[:3] == [202, 202, 202] and codes[3] == 429

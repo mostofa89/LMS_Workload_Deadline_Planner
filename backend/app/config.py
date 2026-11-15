@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PLACEHOLDER_MARKERS = ("change-me", "placeholder", "example", "xxxxx")
@@ -103,6 +103,12 @@ class Settings(BaseSettings):
 
     # --- Background worker ----------------------------------------------------------------------
     worker_tick_seconds: float = 15.0
+
+    @field_validator("jwt_secret", "token_pepper", "encryption_key", mode="before")
+    @classmethod
+    def _blank_secret_is_unset(cls, value: object) -> object:
+        """`LMS_JWT_SECRET=` (an empty line in a .env file) means "not set", never "use an empty key"."""
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def _local_dirs_outside_production(self) -> Settings:

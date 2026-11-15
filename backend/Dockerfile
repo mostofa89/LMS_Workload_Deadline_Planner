@@ -12,6 +12,6 @@ COPY app ./app
 USER lms
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').status==200 else 1)"
-# Override CMD for: Celery worker (celery -A app.worker worker -Q default|ml),
-# Celery Beat (celery -A app.worker beat), migrations (alembic upgrade head && python -m app.seed roles).
+# Override CMD for: the background worker (python -m app.worker) and
+# migrations (alembic upgrade head && python -m app.seed roles).
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-server-header"]

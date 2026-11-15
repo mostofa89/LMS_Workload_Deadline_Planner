@@ -1,6 +1,6 @@
 # ADR-0010: Celery + Beat, WebSocket push, and an in-process ML subsystem
 
-Status: Accepted (2026-11-04). Supersedes the queue/scheduler part of ADR-0004.
+Status: Superseded by ADR-0013 (2026-11-15) for Celery, Beat, Redis and WebSocket. Originally accepted 2026-11-04.
 
 **Context.** The full-stack brief names Celery, Celery Beat, Redis and WebSockets, requires notifications to be
 delivered asynchronously, and requires four scikit-learn models with versioning and monitoring.

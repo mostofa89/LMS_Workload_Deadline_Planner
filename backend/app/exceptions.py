@@ -1,6 +1,6 @@
 """Application errors and the single HTTP error envelope the frontend parses:
 
-    {"error": {"code": str, "message": str, "details": Any, "request_id": str}}
+{"error": {"code": str, "message": str, "details": Any, "request_id": str}}
 """
 
 from __future__ import annotations

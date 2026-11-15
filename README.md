@@ -1,79 +1,87 @@
-# WorkloadHub — LMS Workload & Deadline Planner
+# WorkloadHub: LMS Workload and Deadline Planner
 
-CSE470 (Software Engineering) project. The WorkloadHub web UI (Next.js 16 / React 19) on top of a
-FastAPI + PostgreSQL backend: one backend, one database, one API base URL.
+A planner for universities: students see all of their deadlines and weekly workload in one place, staff
+schedule assessments without creating clashes, and advisors spot students who are falling behind.
 
+```text
+Browser ──▶ Caddy :8080 ──▶ Next.js (frontend/) ──/api/*──▶ FastAPI (backend/app) ──▶ PostgreSQL 16
+                                                                  ▲
+                                         python -m app.worker ────┘  (emails, reminders, scheduled
+                                                                      publishing, reports, model training)
 ```
-browser ──▶ Caddy (:8080) ──▶ Next.js server ──/api/*──▶ FastAPI (/api/v1) ──▶ PostgreSQL 16
-                       └── /api/v1/ws (WebSocket) ──────▶ FastAPI          └──▶ Redis 7 ◀── Celery workers + beat
-```
 
-| Folder | What it is |
-|---|---|
-| `backend/app/models/` | Model layer: `models.py` (SQLAlchemy ORM) |
-| `backend/app/controllers/` | Controller layer: `controllers.py` (business rules), `helpers/` (supporting queries, permission checks, formatters and small actions), `permissions.py` (RBAC), `ml.py` (models), `services.py`, `tasks.py` (Celery) |
-| `backend/app/views/` | View layer: `views.py` (routes), `schemas.py` (Pydantic), `helpers/view_helpers.py` |
-| `backend/app/` | Project infrastructure: `main.py`, `config.py`, `database.py`, `middleware.py`, `security.py`, `utils.py`, `seed.py` |
-| `backend/migrations/` | Alembic migrations (0001–0008) |
-| `backend/tests/` | 282 pytest tests (unit, integration, permission matrix for every role, actor coverage per feature) |
-| `frontend/` | Next.js UI. `src/lib/api-remote.ts` is the only data layer |
-| `frontend/e2e/` | Playwright: every role through the browser → Next proxy → FastAPI → PostgreSQL |
-| `ops/` | Caddyfile, backup/restore, E2E stack, contract inventory, smoke and load scripts |
-| `docs/` | Specs, architecture, ADRs, ML, testing, deployment, evidence |
+There is no message broker and no Redis. PostgreSQL holds the data and the background-job ledger.
 
-Project boards support instructor-defined team roles, member role assignments and a private group
-conversation. Students can message their project group, instructors and advisors; teaching staff,
-advisors and department heads can use the same directory for cross-role conversations.
-
-Every model, controller, route and screen is tagged with its feature (`Feature F7 / FR-07 — …`); search the
-code for `Feature F7 ` to find a feature. After upgrading an existing database, run `python -m app.seed roles` so
-the roles pick up new capabilities.
-
-Start with **[docs/workloadhub.md](docs/workloadhub.md)**: what changed in this version, how auth and
-permissions work, the ML models, how it was verified and what is not done.
+| Path | What it holds |
+| --- | --- |
+| `frontend/` | Next.js web app. `src/lib/api-remote.ts` is the single API client and the backend's contract |
+| `backend/app/` | FastAPI backend (one package, organised by numbered FEATURE sections; see `docs/architecture.md`) |
+| `backend/migrations/` | Alembic migrations (head `0012`) |
+| `backend/tests/` | pytest suite against a real PostgreSQL database |
+| `ops/` | Scripts: stack smoke test, E2E stack, backup and restore, load test, generated docs |
+| `docs/` | Architecture, feature registry, API, database, ML, testing, deployment |
 
 ## Run it (development, with demo data)
 
-Requirements: Python 3.12+, Node 20+, PostgreSQL 16, Redis 7.
+Requirements: Python 3.12+ (tested on 3.13), Node 22, PostgreSQL 16. Optional: [Ollama](https://ollama.com)
+for the model chat (it falls back to built-in answers without it).
 
 ```bash
-# backend
+createdb lms_dev
 cd backend
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-export LMS_DATABASE_URL=postgresql+psycopg://lms:lms@localhost:5432/lms LMS_ENV=development LMS_DEMO_MODE=true \
-       LMS_COOKIE_SECURE=false LMS_ALLOWED_ORIGINS='["http://localhost:3000"]'
-alembic upgrade head && python -m app.seed roles && python -m app.seed demo
-uvicorn app.main:app --port 8000
+export LMS_DATABASE_URL=postgresql+psycopg://postgres@localhost:5432/lms_dev \
+       LMS_ENV=development LMS_DEMO_MODE=true LMS_COOKIE_SECURE=false \
+       LMS_ALLOWED_ORIGINS='["http://localhost:3000"]'
+alembic upgrade head
+python -m app.seed roles          # built-in roles (idempotent)
+python -m app.seed demo           # demo institution, people, courses (refuses production)
+python -m app.seed more           # optional: 40 more students and 13 more assessments
 
-# worker (another terminal; required for report exports and background jobs)
-celery -A app.worker worker -Q default,ml --loglevel INFO --pool=solo
+uvicorn app.main:app --reload     # API on :8000, Swagger UI at http://localhost:8000/api/v1/docs
+python -m app.worker              # second terminal, same environment: background jobs
 
-# frontend (another terminal)
-cd frontend
-npm ci && npm run dev            # http://localhost:3000 (proxies /api/* to :8000)
+cd ../frontend && npm ci && npm run dev    # third terminal: http://localhost:3000
 ```
 
-Development demo mode shows one-click sign-in buttons for the seeded personas (Amara Chen — student,
-Dr. Elias Whitfield — instructor, Nadia Rahman — admin, Samira Haque — super admin, …). Demo mode is
-impossible in production: the API refuses to start with `LMS_ENV=production` and `LMS_DEMO_MODE=true`,
-and `POST /auth/demo-token` answers 404 whenever it's off.
+Every demo account uses the password `Demo-password-2026!`. With `LMS_DEMO_MODE=true` the sign-in page
+also offers one-click demo sign-in for each role.
+
+In development, secrets you don't set are generated per process. If the API and the worker run as separate
+processes, set `LMS_JWT_SECRET`, `LMS_TOKEN_PEPPER` and `LMS_ENCRYPTION_KEY` so they share them.
 
 ## Run it (production-like, Docker)
 
 ```bash
-cp .env.example .env     # replace every placeholder; never commit .env
-docker compose up -d --build
-docker compose run --rm api python -m app.seed bootstrap --slug my-uni --name "My University"
+cp .env.example .env              # replace every placeholder
+docker compose up -d --build      # db, migrate (one-shot), api, worker, web, proxy
+docker compose exec api python -m app.seed bootstrap --slug my-uni --name "My University"
+# prints a single-use registration key; sign up with it to create the first super administrator
 ```
 
-Only the Caddy proxy publishes a port (`WEB_PORT`, default 8080). See `docs/deployment.md`.
+The app is on `http://localhost:8080`. Details: `docs/deployment.md`.
 
 ## Checks
 
 ```bash
-cd backend && ruff check app tests && pytest                      # 282 passed
-cd frontend && npm run lint && npm run typecheck && npm test && npm run build
-ops/e2e_stack.sh && (cd frontend && npm run test:e2e)             # 14 passed
-cd backend && python ../ops/contract_inventory.py                 # every client call has a route
+cd backend
+createdb lms_test                                   # once; the suite rebuilds its schema on every run
+python -m pytest -o addopts="-p no:cacheprovider" -q   # 113 tests
+ruff format --check app tests && ruff check app tests && mypy app
+bandit -q -r app -c pyproject.toml && pip-audit -r requirements.txt
+alembic check                                       # models and migrations agree
+cd ../frontend && npm run lint && npm run typecheck && npm test && npm run build
 ```
+
+The test suite refuses to run against any database whose name isn't `lms_test`.
+
+## Documentation
+
+- `docs/architecture.md`: layers, request path, background jobs, security
+- `docs/feature-registry.md`: features F01–F32, where each lives, its routes and tests
+- `docs/api.md`, `docs/openapi.json`, `docs/contract-inventory.md`: the API and its match to the frontend
+- `docs/database.md`, `docs/er-diagram.mmd`: schema, integrity rules, migrations, backups
+- `docs/ml-models.md`: the 10 prediction models and the model chat
+- `docs/testing.md`, `docs/dependencies.md`, `docs/deployment.md`, `docs/installation.md`
+- `docs/final-report.md`: what the backend rebuild delivered, with test results and known limitations

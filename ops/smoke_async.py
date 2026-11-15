@@ -1,30 +1,18 @@
-"""Smoke test against the running production-mode stack (API :8002 + Celery workers).
+"""Smoke test against the running stack from ops/smoke_stack.sh (API :8002 + python -m app.worker).
 
-Start it with ops/smoke_stack.sh (migrate, seed, up). Needs httpx and psql.
-
-Proves notifications are delivered by the worker, not inline in the request,
-and that ML training runs on the dedicated ml queue.
+Proves background work runs in the worker, not in the request: a retraining request only queues jobs,
+and the worker turns them into new candidate model versions. Also checks a few security basics.
+Needs the stack in development demo mode (LMS_DEMO_MODE=true) or LMS_SMOKE_TOKEN for an ml.manage user.
 """
 
 import os
-import subprocess
 import sys
 import time
-from datetime import UTC, datetime, timedelta
 
 import httpx
 
-API = "http://localhost:8002/api/v1"
-PW = "Demo-password-2026!"
-ORIGIN = {"Origin": "http://localhost:8002"}
-
-
-def login(c: httpx.Client, who: str) -> dict[str, str]:
-    r = c.post(f"{API}/auth/login", json={"email": f"{who}@demo.example.edu", "password": PW}, headers=ORIGIN)
-    r.raise_for_status()
-    body = r.json()
-    assert body["status"] == "authenticated", body["status"]
-    return {"Authorization": f"Bearer {body['access_token']}", **ORIGIN}
+API = os.environ.get("SMOKE_API", "http://localhost:8002/api/v1")
+ORIGIN = {"Origin": API.split("/api/")[0]}
 
 
 def ok(label: str, cond: bool) -> None:
@@ -34,55 +22,28 @@ def ok(label: str, cond: bool) -> None:
 
 
 with httpx.Client(timeout=30) as c:
-    ih = login(c, "e.whitfield")
-    sh = login(c, "amara.chen")
-    sec = c.get(f"{API}/sections", headers=ih).json()
-    sec = sec["items"] if isinstance(sec, dict) else sec
-    section_id = sec[0]["id"]
-    # Quiet hours would (correctly) defer the email; clear them so the run proves worker delivery at any hour.
-    prefs = c.get(f"{API}/me/preferences", headers=sh).json()
-    prefs.update(quiet_hours_start=None, quiet_hours_end=None)
-    ok("student clears quiet hours", c.put(f"{API}/me/preferences", headers=sh, json=prefs).status_code == 200)
-    before = {n["id"] for n in c.get(f"{API}/notifications?limit=100", headers=sh).json()["items"]}
-    due = (datetime.now(UTC) + timedelta(days=9)).replace(microsecond=0).isoformat()
-    a = c.post(
-        f"{API}/assessments",
-        headers=ih,
-        json={
-            "section_id": section_id,
-            "kind": "assignment",
-            "title": "Smoke: async check",
-            "due_at": due,
-            "weight": 5,
-            "estimated_effort_hours": 3,
-        },
+    token = (
+        os.environ.get("LMS_SMOKE_TOKEN")
+        or c.post(f"{API}/auth/demo-token", json={"role": "admin"}, headers=ORIGIN).json()["access_token"]
     )
-    ok("instructor creates assessment", a.status_code == 201)
-    t_pub = time.monotonic()
-    pub = c.post(f"{API}/assessments/{a.json()['id']}/publish", headers=ih, json={"confirm_warnings": True})
-    ok("instructor publishes assessment", pub.status_code == 200)
-    got = None
-    for _ in range(40):
-        items = c.get(f"{API}/notifications?limit=100", headers=sh).json()["items"]
-        new = [n for n in items if n["id"] not in before and n["kind"] == "assessment_published"]
-        if new:
-            got = new[0]
+    h = {"Authorization": f"Bearer {token}", **ORIGIN}
+
+    def versions() -> int:
+        return sum(m["latestVersion"] or 0 for m in c.get(f"{API}/app/ml/models", headers=h).json())
+
+    before = versions()
+    t0 = time.monotonic()
+    r = c.post(f"{API}/app/ml/retrain", headers=h)
+    ok(
+        "retraining request returns at once with queued jobs",
+        r.status_code == 200 and all(j["status"] == "queued" for j in r.json()["jobs"]) and time.monotonic() - t0 < 5,
+    )
+    for _ in range(240):
+        if versions() > before:
             break
-        time.sleep(0.5)
-    ok("student receives in-app notification", got is not None)
-    status = ""
-    psql_url = os.environ.get("SMOKE_PSQL_URL", "postgresql://postgres@localhost:5432/lms_smoke")
-    sql = f"select status from notification_deliveries where notification_id = '{got['id']}'"
-    for _ in range(40):
-        status = subprocess.run(["psql", psql_url, "-tAc", sql], capture_output=True, text=True).stdout.strip()
-        if status in ("simulated", "sent", "delivered"):
-            break
-        time.sleep(0.5)
-    print("  delivery status:", status.replace(chr(10), ", "))
-    processed = status in ("simulated", "sent", "delivered")
-    ok("channel delivery processed by the Celery worker (not inline)", processed)
-    ok("delivered within seconds (woken after commit, not the minute sweep)", time.monotonic() - t_pub < 10)
-    ok("security headers on API responses", "x-content-type-options" in {k.lower() for k in pub.headers})
+        time.sleep(1)
+    ok("worker trained at least one queued model", versions() > before)
+    ok("security headers on API responses", r.headers.get("x-content-type-options") == "nosniff")
     bad = c.post(
         f"{API}/auth/login", json={"email": "amara.chen@demo.example.edu", "password": "wrong"}, headers=ORIGIN
     )
@@ -94,7 +55,9 @@ with httpx.Client(timeout=30) as c:
         bad.status_code == unknown.status_code == 401
         and bad.json()["error"]["message"] == unknown.json()["error"]["message"],
     )
-    ok("unauthenticated request rejected", c.get(f"{API}/me").status_code == 401)
-    evil = c.post(f"{API}/auth/refresh", headers={"Origin": "https://evil.example"})
-    ok("cross-origin refresh refused", evil.status_code in (401, 403))
+    ok("unauthenticated request rejected", c.get(f"{API}/app/me").status_code == 401)
+    ok(
+        "cross-origin refresh refused",
+        c.post(f"{API}/auth/refresh", headers={"Origin": "https://evil.example"}).status_code in (401, 403),
+    )
 print("SMOKE OK")

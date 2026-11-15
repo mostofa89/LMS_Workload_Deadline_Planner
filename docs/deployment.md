@@ -7,11 +7,10 @@
 
 ## Topology (single host)
 
-```
+```text
 Internet ──TLS──▶ proxy:8080 (Caddy) ──▶ web:3000 (Next.js standalone; proxies /api/* to api:8000)
-                                     └── /api/v1/ws ──▶ api:8000 (not published)
-worker (default queue) · worker-ml (ml queue) · beat (1 instance) · migrate (one-shot)
-db (PostgreSQL 16) · redis (Redis 7, AOF) · volumes: pg_data, redis_data, lms_files (uploads, reports, models)
+worker (python -m app.worker) · migrate (one-shot)
+db (PostgreSQL 16, also the job ledger) · volumes: pg_data, lms_files (uploads, reports, models)
 ```
 
 Hardening in Compose: non-root images, read-only root filesystems with `tmpfs` for `/tmp`,
@@ -23,7 +22,7 @@ Hardening in Compose: non-root images, read-only root filesystems with `tmpfs` f
 cp .env.example .env              # replace every placeholder; never commit .env
 chmod 600 .env
 docker compose up -d --build
-docker compose ps                 # migrate exited(0); api, worker, worker-ml healthy; beat, web up
+docker compose ps                 # migrate exited(0); api healthy; worker, web, proxy up
 curl -fsS http://localhost:8080/api/v1/ready
 ```
 
@@ -54,15 +53,13 @@ redeploy the previous images and, only if the release notes say so, `alembic dow
 ## Scaling
 
 | Service | How |
-|---|---|
-| api | `docker compose up -d --scale api=N` behind Caddy (add a `reverse_proxy` upstream list); stateless (sessions in DB, events via Redis) |
-| worker | scale freely; deliveries use `SKIP LOCKED`, periodic jobs use the ledger |
-| worker-ml | keep concurrency 1 per container; scale only for many institutions |
-| beat | **exactly one** instance |
+| --- | --- |
+| api | `docker compose up -d --scale api=N` behind Caddy (add a `reverse_proxy` upstream list). Stateless (sessions in the database), but rate limits are counted per process, so N processes allow N times the limit; enforce limits at the proxy if that matters |
+| worker | Safe to run more than one: periodic jobs claim each period in `job_runs`, deliveries and training jobs are claimed with `SKIP LOCKED`. A second worker mainly helps when training would otherwise delay emails |
 
 ### Database connection budget
 
-`total = (api + worker + worker-ml + beat processes) × (LMS_DB_POOL_SIZE + LMS_DB_MAX_OVERFLOW) + headroom`
+`total = (api + worker processes) × (LMS_DB_POOL_SIZE + LMS_DB_MAX_OVERFLOW) + headroom`
 must stay below PostgreSQL `max_connections` (default 100). Defaults are 5 + 5. Beyond that, use PgBouncer in
 transaction mode.
 
@@ -74,22 +71,25 @@ createdb lms_restore
 TARGET_URL=postgresql://USER:PASS@HOST:5432/lms_restore ops/restore.sh /backups/lms-<stamp>.dump
 ```
 
-`restore.sh` verifies the checksum, restores, and prints the Alembic revision and key row counts. Drill on this
-build: revision 0006, identical counts (`evidence/backup-restore-drill.txt`). Also back up the `lms_files`
+`restore.sh` verifies the checksum, restores, and prints the Alembic revision and key row counts. The last drill
+(previous build) restored revision 0006 with identical counts (`evidence/backup-restore-drill.txt`); the
+schema is now at 0012 and the drill was not repeated for the rebuild. Also back up the `lms_files`
 volume (uploads, reports, **model artifacts**; a restored model version is refused unless its artifact's
 SHA-256 matches). Recommended: nightly dumps kept 30 days, PITR (WAL archiving), quarterly restore drill.
 
 ## Monitoring
 
-- `GET /health` liveness; `GET /ready` database + Redis (503 when degraded).
+- `GET /health` liveness; `GET /ready` database check (503 when it fails).
 - `GET /metrics` Prometheus text per process (`lms_http_requests_total`, `lms_http_request_seconds_sum`);
   restrict it at the proxy.
-- Celery: `docker compose exec worker celery -A app.worker inspect ping`; alert on failed tasks and on
-  missing `send_reminders` runs for > 15 min (Administration → System settings → Background jobs shows the `job_runs` ledger).
+- Worker: `docker compose logs worker`; `docker compose exec worker python -m app.worker --once` runs one tick
+  by hand. Alert when `job_runs` has no `deadline_reminders` row for more than 15 minutes, or on rows with
+  `status = 'failed'`.
 - Logs: JSON lines with `request_id` (returned as `X-Request-ID`); passwords, OTPs, tokens and Authorization
   headers are never logged.
-- ML: Administration → ML models shows prediction volume, fallback share and drift per active version.
-- Suggested alerts: `/ready` non-200; 5xx > 1 %; p95 over target; Redis memory/queue length; failed deliveries
+- ML: Administration → ML models shows each task's active version, latest candidate and gate failures.
+  Activate gate-passing candidates with `docker compose exec api python -m app.seed activate-models`.
+- Suggested alerts: `/ready` non-200; 5xx > 1 %; p95 over target; failed deliveries
   (`notification_deliveries.status = 'failed'`); 429 spikes (possible abuse).
 
 ## Retention and privacy
@@ -108,15 +108,14 @@ response caching keyed by user + data version, query-plan review of calendar and
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
-|---|---|---|
+| --- | --- | --- |
 | API exits "Refusing to start in production" | Placeholder/weak secret, insecure cookie, `*` origin | Set the variables named in the message |
 | `migrate` fails, app never starts | DB unreachable or migration error | `docker compose logs migrate` |
 | Signed out on every reload | Refresh cookie not stored (plain HTTP on a non-localhost host) | Serve over HTTPS |
 | `403 ORIGIN_REJECTED` | Origin not in `LMS_ALLOWED_ORIGINS` | Add the exact scheme + host + port |
 | `403 EMAIL_NOT_VERIFIED` | New account not confirmed | Use the link, or "Send a new confirmation link" on the sign-in page |
 | `429 TOO_MANY_REQUESTS` | Rate limit or lockout | Wait for `Retry-After`; adjust `LMS_RATE_LIMIT_*` for large NATs |
-| Notifications appear but emails don't | `LMS_EMAIL_PROVIDER=simulated`, worker down, or quiet hours | Check worker ping; deliveries show `deferred` during quiet hours |
-| No live notification badge | WebSocket blocked by a proxy | Allow `Upgrade` on `/api/v1/ws` |
-| "Insufficient data" for drift | < 30 predictions for that version | Expected early on |
+| Notifications appear but emails don't | `LMS_EMAIL_PROVIDER=simulated`, worker down, or quiet hours | Check `docker compose logs worker`; deliveries show `deferred` during quiet hours |
+| Cards say "rule fallback" | No active model version | Retrain, then `python -m app.seed activate-models` |
 | `OperationalError: too many clients` | Connection budget exceeded | Lower pool or add PgBouncer |
 | Lost authenticator | 2FA enrolled | Another admin uses Users → "Reset 2FA" (reason required, audited) |

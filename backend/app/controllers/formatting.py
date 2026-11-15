@@ -171,7 +171,9 @@ def build_ics(events: list[dict[str, Any]]) -> str:
 # ============================================================
 
 
-def late_policy_text(mode: str | None, grace: int = 0, per_day: float = 0, maximum: float = 0, cutoff: int | None = None) -> str:
+def late_policy_text(
+    mode: str | None, grace: int = 0, per_day: float = 0, maximum: float = 0, cutoff: int | None = None
+) -> str:
     if mode is None:
         return "Institution default late policy"
     if mode == "no_late":
@@ -265,7 +267,9 @@ def to_pdf(title: str, columns: list[str], rows: list[list[Any]], meta: dict[str
     )
     story.append(table)
     if len(rows) > 2000:
-        story.append(Paragraph("Only the first 2,000 rows are shown. Use the Excel export for all rows.", styles["Italic"]))
+        story.append(
+            Paragraph("Only the first 2,000 rows are shown. Use the Excel export for all rows.", styles["Italic"])
+        )
     doc.build(story)
     return buf.getvalue()
 

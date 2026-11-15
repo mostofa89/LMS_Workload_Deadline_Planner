@@ -78,8 +78,14 @@ def set_oauth_cookie(response: Response, name: str, binder: str) -> None:
     """Bind an OAuth redirect to this browser. SameSite=Lax so the callback request still carries it."""
     s = get_settings()
     response.set_cookie(
-        name, binder, max_age=OAUTH_STATE_MINUTES * 60, httponly=True, secure=s.cookie_secure, samesite="lax",
-        path="/api/v1", domain=s.cookie_domain,
+        name,
+        binder,
+        max_age=OAUTH_STATE_MINUTES * 60,
+        httponly=True,
+        secure=s.cookie_secure,
+        samesite="lax",
+        path="/api/v1",
+        domain=s.cookie_domain,
     )
 
 
@@ -96,7 +102,9 @@ def login_out(response: Response, outcome: LoginOutcome) -> schemas.LoginOut:
         )
     if outcome.signup_token:
         return schemas.LoginOut(
-            status="signup_required", signup_token=outcome.signup_token, email=outcome.signup_email,
+            status="signup_required",
+            signup_token=outcome.signup_token,
+            email=outcome.signup_email,
             full_name=outcome.signup_name or None,
         )
     if outcome.enrollment_required:
