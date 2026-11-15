@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PermissionKey, Role, User } from "@/types";
+import { getPasskey } from "@/lib/passkeys";
 import { authApi, onSessionExpired, setAccessToken, type NavGroup, type LoginResult, type SsoSignupBody } from "@/lib/api-remote";
 import { clearPendingSsoSignup, savePendingSsoSignup } from "@/lib/sso-signup";
 import { roleDefinition } from "@/lib/constants";
@@ -32,6 +33,8 @@ interface AuthContextValue {
   verify2FA: (code: string, method?: "totp" | "email" | "recovery_code") => Promise<User>;
   completeEnrollment: (code: string) => Promise<string[]>;
   loginAsRole: (role: Role) => Promise<void>;
+  /** Signs in with a passkey on this device (the browser shows its own passkey picker). */
+  loginWithPasskey: () => Promise<LoginResult["status"]>;
   /** Completes a provider sign-in. "signup_required" means the identity is verified but has no account:
    *  the pending sign-up is stored for /register to finish. */
   loginWithSso: (provider: string, code: string, state?: string, nameHint?: string) => Promise<LoginResult["status"]>;
@@ -134,6 +137,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return afterProviderLogin(res);
   }, [afterProviderLogin]);
 
+  const loginWithPasskey = useCallback(async () => {
+    const { challenge_id, options } = await authApi.passkeyLoginOptions();
+    const credential = await getPasskey(options);
+    return afterProviderLogin(await authApi.passkeyLogin(challenge_id, credential));
+  }, [afterProviderLogin]);
+
   const completeSsoSignup = useCallback(async (body: SsoSignupBody) => {
     const status = await afterProviderLogin(await authApi.signupSso(body));
     clearPendingSsoSignup();
@@ -156,8 +165,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refreshProfile = useCallback(async () => { await loadMe(); }, [loadMe]);
 
   const value = useMemo(
-    () => ({ user, permissions, nav, loading, pendingMfa, login, verify2FA, completeEnrollment, loginAsRole, loginWithSso, completeSsoSignup, refreshProfile, logout }),
-    [user, permissions, nav, loading, pendingMfa, login, verify2FA, completeEnrollment, loginAsRole, loginWithSso, completeSsoSignup, refreshProfile, logout],
+    () => ({ user, permissions, nav, loading, pendingMfa, login, verify2FA, completeEnrollment, loginAsRole, loginWithPasskey, loginWithSso, completeSsoSignup, refreshProfile, logout }),
+    [user, permissions, nav, loading, pendingMfa, login, verify2FA, completeEnrollment, loginAsRole, loginWithPasskey, loginWithSso, completeSsoSignup, refreshProfile, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

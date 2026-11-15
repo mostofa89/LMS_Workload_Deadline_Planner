@@ -139,7 +139,13 @@ TERMINAL_DELIVERY_STATES = frozenset({"sent", "delivered", "failed", "simulated"
 TEMPLATE_FIELDS = ("title", "body", "why")
 TEMPLATE_MAX_LEN = {"title": 200, "body": 2000, "why": 300}
 # Security and recovery messages carry codes and links; institutions can't reword them.
-LOCKED_TEMPLATE_KINDS = frozenset({"otp_email", "password_reset", "email_verification", "signup_existing_account"})
+LOCKED_TEMPLATE_KINDS = frozenset(
+    {"otp_email", "password_reset", "email_verification", "signup_existing_account", "passkey_added"}
+)
+PASSKEY_MAX_PER_USER = 10
+WEBAUTHN_CHALLENGE_MINUTES = 5
+WEBAUTHN_TIMEOUT_MS = 120_000
+PASSKEY_REAUTH_MINUTES = 15  # accounts without a password re-prove control by a recent sign-in instead
 UI_NOTIFICATION_CATEGORY = {
     "reminder": "assignment_reminder",
     "staff_reminder": "assignment_reminder",
@@ -246,6 +252,12 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "body": "Someone tried to sign up for {app} with this email address, which already has an account. If it was "
         "you, sign in or reset your password: {link}. If not, you can ignore this email.",
         "why": "Sign-up was attempted with your email address.",
+    },
+    "passkey_added": {
+        "title": "A passkey was added to your account",
+        "body": 'A passkey named "{name}" was added to your {app} account. If this wasn\'t you, remove it in '
+        "Settings > Security and change your password.",
+        "why": "Passkeys can sign in to your account, so every new one is announced.",
     },
     "password_reset": {
         "title": "Reset your password",

@@ -1,12 +1,16 @@
 // Shared — used by several features (not tied to one of F1–F25)
 
 import type { Metadata, Viewport } from "next";
+import "@fontsource/google-sans/400.css";
+import "@fontsource/google-sans/500.css";
+import "@fontsource/google-sans/600.css";
+import "@fontsource/google-sans/700.css";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
 import { Providers } from "@/components/providers";
 import { THEME_BOOT_SCRIPT } from "@/lib/theme";
 
-// System font stacks: no build-time or run-time request to a font CDN.
+// Google Sans (SIL OFL 1.1) is self-hosted from @fontsource: no request to a font CDN.
 export const metadata: Metadata = {
   title: "WorkloadHub — LMS Workload & Deadline Planner",
   description:
@@ -20,7 +24,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   themeColor: [
     { media: "(prefers-color-scheme: dark)", color: "#050507" },
-    { media: "(prefers-color-scheme: light)", color: "#0c2b64" },
+    { media: "(prefers-color-scheme: light)", color: "#030712" },
   ],
 };
 

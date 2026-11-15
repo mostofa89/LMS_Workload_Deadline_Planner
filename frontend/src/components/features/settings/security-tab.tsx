@@ -12,9 +12,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { authApi, errorMessage } from "@/lib/api";
+import { PasskeysCard } from "./passkeys-card";
 
 // ============================================================
-// Settings — security: password, two-step verification (TOTP + recovery codes) and the list of
+// Settings — security: password, two-step verification (TOTP + recovery codes), passkeys and the list of
 // signed-in sessions. Everything here is live (/api/v1/auth/*).
 // ============================================================
 
@@ -104,6 +105,8 @@ export function SecurityTab() {
           )}
         </CardContent>
       </Card>
+
+      <PasskeysCard />
 
       <Card className="shadow-card lg:col-span-2">
         <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">

@@ -11,6 +11,7 @@ import type { Role } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { roleLabel } from "@/lib/constants";
 
 // ============================================================
 // Chat with your role's prediction model.
@@ -25,6 +26,10 @@ interface Turn extends ModelChatTurn {
   source?: ModelChatAnswer["source"];
 }
 
+const KEYLIGHT = {
+  background:
+    "radial-gradient(120% 140% at 100% 0%, rgba(255,150,60,.32), transparent 55%), radial-gradient(120% 130% at 0% 100%, rgba(70,120,255,.34), transparent 62%), #0b0a1f",
+};
 const MAX_CHARS = 2000;
 const MAX_TURNS = 20; // the API accepts up to 20 messages per request
 const OPEN_EVENT = "workloadhub:open-model-chat";
@@ -159,7 +164,7 @@ export function FloatingModelChat({ role }: { role: Role }) {
             transition={{ duration: 0.18, ease: "easeOut" }}
             className="chat-panel fixed inset-x-3 bottom-20 z-50 flex max-h-[min(34rem,calc(100dvh-7rem))] origin-bottom-right flex-col overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xl sm:inset-x-auto sm:right-5 sm:w-[24rem]"
           >
-            <header className="flex items-start justify-between gap-2 bg-gradient-to-br from-[#1a56db] to-[#0c2b64] px-4 py-3 text-white dark:from-[#1c1e27] dark:to-[#0d0e12]">
+            <header className="flex items-start justify-between gap-2 px-4 py-3 text-white" style={KEYLIGHT}>
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15">
                   <Bot className="h-5 w-5" />
@@ -181,7 +186,7 @@ export function FloatingModelChat({ role }: { role: Role }) {
               </div>
             </header>
             {info.data && (
-              <div className="bg-[#0c2b64] px-4 pb-2 dark:bg-[#0d0e12]">
+              <div className="bg-[#0b0a1f] px-4 pb-2">
                 <EngineBadge available={info.data.engine.available} model={info.data.engine.model} />
               </div>
             )}
@@ -190,7 +195,7 @@ export function FloatingModelChat({ role }: { role: Role }) {
               {turns.length === 0 && (
                 <div className="space-y-2.5">
                   <div className="max-w-[88%] rounded-2xl rounded-bl-md border border-border/60 bg-muted/50 px-3 py-2 text-xs leading-relaxed text-foreground/85">
-                    Hi! Ask me about your forecast in plain words. I only use your own data from the {modelName} model.
+                    Hi! Ask me about your {modelName} forecast as {roleLabel(role).toLowerCase().startsWith("a") ? "an" : "a"} {roleLabel(role)}. I only use your own data.
                   </div>
                   {info.isError && <p role="alert" className="text-xs text-danger">{errorMessage(info.error, "The assistant isn't available right now.")}</p>}
                   <div className="flex flex-wrap gap-1.5">
@@ -199,7 +204,7 @@ export function FloatingModelChat({ role }: { role: Role }) {
                         key={s}
                         type="button"
                         onClick={() => send(s)}
-                        className="rounded-full border border-brand/30 bg-brand-soft px-2.5 py-1 text-left text-[11px] font-medium text-brand transition-colors hover:border-brand/60"
+                        className="rounded-full border border-border bg-card px-2.5 py-1 text-left text-[11px] font-medium text-foreground transition-colors hover:border-foreground"
                       >
                         {s}
                       </button>
@@ -214,7 +219,7 @@ export function FloatingModelChat({ role }: { role: Role }) {
                   <div
                     className={cn(
                       "max-w-[88%] rounded-2xl px-3 py-2 text-xs leading-relaxed",
-                      t.role === "user" ? "rounded-br-md bg-[#1a56db] text-white" : "rounded-bl-md border border-border/60 bg-muted/50 text-foreground/85",
+                      t.role === "user" ? "rounded-br-md bg-foreground text-background" : "rounded-bl-md border border-border/60 bg-muted/50 text-foreground/85",
                     )}
                   >
                     {t.role === "assistant" ? <Rich text={t.content} /> : t.content}
@@ -248,9 +253,9 @@ export function FloatingModelChat({ role }: { role: Role }) {
                 rows={1}
                 placeholder="Ask a question…"
                 aria-label="Your question"
-                className="max-h-28 min-h-9 resize-none rounded-xl bg-background text-xs"
+                className="max-h-28 min-h-9 resize-none rounded-lg bg-background text-xs"
               />
-              <Button type="submit" size="icon" disabled={!draft.trim() || ask.isPending} className="h-9 w-9 shrink-0 rounded-xl bg-[#1a56db] text-white hover:bg-[#2e6ae8]" aria-label="Send">
+              <Button type="submit" size="icon" disabled={!draft.trim() || ask.isPending} className="h-9 w-9 shrink-0 rounded-lg" aria-label="Send">
                 <SendHorizontal className="h-4 w-4" />
               </Button>
             </form>
@@ -267,7 +272,7 @@ export function FloatingModelChat({ role }: { role: Role }) {
         onClick={() => (open ? close() : setOpen(true))}
         aria-label={open ? "Close the assistant" : "Open the assistant"}
         aria-expanded={open}
-        className="chat-launcher fixed bottom-5 right-5 z-50 flex h-13 w-13 items-center justify-center rounded-full bg-gradient-to-br from-[#2e6ae8] to-[#0c2b64] text-white shadow-lg shadow-[#1a56db]/35 transition-transform duration-200 hover:scale-105 active:scale-95"
+        className="chat-launcher fixed bottom-5 right-5 z-50 flex h-13 w-13 items-center justify-center rounded-full bg-foreground text-background shadow-lg shadow-black/25 transition-transform duration-200 hover:scale-105 active:scale-95"
       >
         {open ? <X className="h-5 w-5" /> : <Bot className="h-6 w-6" />}
         {!open && turns.length === 0 && <span className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-background bg-success" aria-hidden="true" />}

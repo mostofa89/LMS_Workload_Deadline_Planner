@@ -1,6 +1,6 @@
 # API documentation
 
-REST JSON API under `/api/v1`: **199 operations on 172 paths**, plus `/health`, `/ready` and
+REST JSON API under `/api/v1`: **205 operations on 177 paths**, plus `/health`, `/ready` and
 `/metrics` at the root. The authoritative contract is the OpenAPI document, served live at
 `/api/v1/openapi.json` with Swagger UI at `/api/v1/docs`, and snapshotted in `docs/openapi.json` (CI fails when
 the snapshot is stale). `docs/contract-inventory.md` maps every frontend client method to its route. The tables
@@ -38,7 +38,7 @@ Set-Cookie: lms_refresh=…; HttpOnly; SameSite=Strict; Path=/api/v1/auth
 ## Endpoints by feature
 
 
-### F01 authentication (24)
+### F01 authentication (30)
 
 | Method | Path | Operation |
 | --- | --- | --- |
@@ -57,6 +57,12 @@ Set-Cookie: lms_refresh=…; HttpOnly; SameSite=Strict; Path=/api/v1/auth
 | POST | `/api/v1/auth/mfa/totp/confirm` | Totp Confirm |
 | POST | `/api/v1/auth/mfa/totp/start` | Totp Start |
 | POST | `/api/v1/auth/mfa/verify` | Mfa Verify |
+| GET | `/api/v1/auth/passkeys` | Passkeys |
+| POST | `/api/v1/auth/passkeys` | Passkey Register |
+| POST | `/api/v1/auth/passkeys/login` | Passkey Login |
+| POST | `/api/v1/auth/passkeys/login/options` | Passkey Login Options |
+| POST | `/api/v1/auth/passkeys/register/options` | Passkey Register Options |
+| DELETE | `/api/v1/auth/passkeys/{passkey_id}` | Delete Passkey |
 | POST | `/api/v1/auth/password-reset/confirm` | Password Reset Confirm |
 | POST | `/api/v1/auth/password-reset/request` | Password Reset Request |
 | POST | `/api/v1/auth/password/change` | Change Password |

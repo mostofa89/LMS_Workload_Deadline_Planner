@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     expose_metrics: bool = True
     # One-click demo sign-in for seeded personas. Production refuses to start with it on.
     demo_mode: bool = False
+    # Passkeys (WebAuthn). The relying-party ID defaults to the host of public_app_url; the accepted origins are
+    # public_app_url plus allowed_origins. Changing the RP ID later makes existing passkeys unusable.
+    webauthn_rp_id: str | None = None
+    webauthn_rp_name: str = "WorkloadHub"
 
     # --- Database -------------------------------------------------------------------------------
     database_url: str = "postgresql+psycopg://lms:lms@localhost:5432/lms"

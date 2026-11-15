@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import random
 import statistics
 import uuid
@@ -22,6 +23,22 @@ from email_validator import EmailNotValidError, validate_email
 from sqlalchemy import ColumnElement, cast, delete, func, or_, select, union, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session, selectinload
+from webauthn import (
+    base64url_to_bytes,
+    generate_authentication_options,
+    generate_registration_options,
+    options_to_json,
+    verify_authentication_response,
+    verify_registration_response,
+)
+from webauthn.helpers.exceptions import WebAuthnException
+from webauthn.helpers.structs import (
+    AuthenticatorSelectionCriteria,
+    AuthenticatorTransport,
+    PublicKeyCredentialDescriptor,
+    ResidentKeyRequirement,
+    UserVerificationRequirement,
+)
 
 from app.config import get_settings
 from app.constants import (
@@ -43,6 +60,8 @@ from app.constants import (
     OPEN_EXTENSION_STATES,
     OPEN_TICKET_STATES,
     OTP_EXPIRY_MINUTES,
+    PASSKEY_MAX_PER_USER,
+    PASSKEY_REAUTH_MINUTES,
     PROTECTED_CAPS,
     REPORT_REQUIRED_CAP,
     RISK_COLORS,
@@ -70,6 +89,7 @@ from app.constants import (
     UI_TICKET_STATUS,
     UI_TICKET_STATUS_IN,
     VERIFY_CODE_MAX_ATTEMPTS,
+    WEBAUTHN_TIMEOUT_MS,
     WEEKDAYS,
 )
 from app.controllers import controller_helpers as h
@@ -221,6 +241,7 @@ from app.models.models import (
     Notification,
     NotificationDelivery,
     OtpChallenge,
+    PasskeyCredential,
     PasswordResetToken,
     PermissionOverride,
     Program,
@@ -245,6 +266,7 @@ from app.models.models import (
     User,
     UserPreferences,
     UserRole,
+    WebauthnChallenge,
     WorkloadEstimate,
 )
 from app.security import (
@@ -758,6 +780,199 @@ def sso_sign_in(
     if user.email_verified_at is None and assertion.email_verified:
         user.email_verified_at = utcnow()
     return _second_factor_or_session(db, user, f"sso:{provider}", ip, ua)
+
+
+# --- Passkeys (WebAuthn) ------------------------------------------------------------------------
+# A passkey with user verification (biometric or device PIN) is phishing-resistant and already two factors, so a
+# passkey sign-in skips the TOTP step and the session counts as 2FA-verified. Only public keys are stored.
+
+_TRANSPORTS = {t.value for t in AuthenticatorTransport}
+
+
+def _passkey_row(c: PasskeyCredential) -> dict[str, Any]:
+    return {
+        "id": c.id,
+        "name": c.name,
+        "created_at": c.created_at,
+        "last_used_at": c.last_used_at,
+        "backed_up": c.backed_up,
+        "transports": list(c.transports or []),
+    }
+
+
+def _options_out(challenge_id: uuid.UUID, options: Any) -> dict[str, Any]:
+    return {"challenge_id": challenge_id, "options": json.loads(options_to_json(options))}
+
+
+def passkeys(db: Session, p: Principal) -> list[dict[str, Any]]:
+    rows = db.scalars(
+        select(PasskeyCredential).where(PasskeyCredential.user_id == p.id).order_by(PasskeyCredential.created_at)
+    )
+    return [_passkey_row(c) for c in rows]
+
+
+def passkey_register_options(db: Session, p: Principal, password: str | None) -> dict[str, Any]:
+    """Start adding a passkey. Adding a way to sign in needs fresh proof: the password, or (for accounts without
+    one, e.g. created through Google) a sign-in within the last few minutes."""
+    user = p.user
+    if user.password_hash:
+        if not password or not verify_password(password, user.password_hash):
+            raise AppError("Your current password is incorrect.", code="INVALID_CREDENTIALS", status_code=400)
+    else:
+        session = db.get(AuthSession, p.session_id) if p.session_id else None
+        if session is None or utcnow() - session.created_at > timedelta(minutes=PASSKEY_REAUTH_MINUTES):
+            message = "Sign out and sign in again, then add the passkey within a few minutes."
+            raise AppError(message, code="REAUTH_REQUIRED", status_code=403)
+    existing = list(db.scalars(select(PasskeyCredential).where(PasskeyCredential.user_id == user.id)))
+    if len(existing) >= PASSKEY_MAX_PER_USER:
+        raise Conflict(
+            f"You can have up to {PASSKEY_MAX_PER_USER} passkeys. Remove one first.", code="TOO_MANY_PASSKEYS"
+        )
+    rp_id, _ = h.webauthn_relying_party()
+    challenge = h.new_webauthn_challenge(db, "register", user.id)
+    options = generate_registration_options(
+        rp_id=rp_id,
+        rp_name=get_settings().webauthn_rp_name,
+        user_name=user.email,
+        user_id=user.id.bytes,
+        user_display_name=user.full_name,
+        challenge=challenge.challenge,
+        timeout=WEBAUTHN_TIMEOUT_MS,
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            resident_key=ResidentKeyRequirement.REQUIRED, user_verification=UserVerificationRequirement.REQUIRED
+        ),
+        exclude_credentials=[PublicKeyCredentialDescriptor(id=c.credential_id) for c in existing],
+    )
+    return _options_out(challenge.id, options)
+
+
+def passkey_register(
+    db: Session, p: Principal, challenge_id: uuid.UUID, credential: dict[str, Any], name: str
+) -> dict[str, Any]:
+    """Finish adding a passkey: verify the authenticator's answer to our challenge, store the public key."""
+    challenge = h.take_webauthn_challenge(db, challenge_id, "register", p.id)
+    if challenge is None:
+        h.commit_then_raise(
+            db, AppError("This passkey setup expired. Start again.", code="PASSKEY_EXPIRED", status_code=400)
+        )
+    rp_id, origins = h.webauthn_relying_party()
+    try:
+        verified = verify_registration_response(
+            credential=credential,
+            expected_challenge=challenge.challenge,
+            expected_rp_id=rp_id,
+            expected_origin=origins,
+            require_user_verification=True,
+        )
+    except (WebAuthnException, ValueError, KeyError, TypeError) as exc:
+        h.log.info("passkey_registration_rejected", extra={"reason": type(exc).__name__})
+        h.commit_then_raise(
+            db, ValidationFailed("Your device's answer couldn't be verified. Try again.", code="PASSKEY_INVALID")
+        )
+    if db.scalar(select(PasskeyCredential.id).where(PasskeyCredential.credential_id == verified.credential_id)):
+        raise Conflict("This passkey is already registered.", code="PASSKEY_EXISTS")
+    transports = (credential.get("response") or {}).get("transports") or []
+    row = PasskeyCredential(
+        user_id=p.id,
+        credential_id=verified.credential_id,
+        public_key=verified.credential_public_key,
+        sign_count=verified.sign_count,
+        transports=[t for t in transports if t in _TRANSPORTS][:6],
+        name=" ".join(name.split())[:80] or "Passkey",
+        backed_up=verified.credential_backed_up,
+    )
+    db.add(row)
+    db.flush()
+    h.audit(
+        db, p, "auth.passkey_added", "security", f"Passkey '{row.name}' added", target_type="passkey", target_id=row.id
+    )
+    h.send_transactional_email(
+        db,
+        p.user,
+        "passkey_added",
+        {"name": row.name, "app": get_settings().webauthn_rp_name},
+        key=f"passkey-added:{row.id}",
+    )
+    return _passkey_row(row)
+
+
+def delete_passkey(db: Session, p: Principal, passkey_id: uuid.UUID) -> None:
+    row = db.get(PasskeyCredential, passkey_id)
+    if row is None or row.user_id != p.id:
+        raise NotFound()
+    h.audit(
+        db,
+        p,
+        "auth.passkey_removed",
+        "security",
+        f"Passkey '{row.name}' removed",
+        target_type="passkey",
+        target_id=row.id,
+    )
+    db.delete(row)
+
+
+def passkey_login_options(db: Session) -> dict[str, Any]:
+    """Usernameless sign-in: the browser offers the passkeys it holds for this site."""
+    rp_id, _ = h.webauthn_relying_party()
+    challenge = h.new_webauthn_challenge(db, "login", None)
+    options = generate_authentication_options(
+        rp_id=rp_id,
+        challenge=challenge.challenge,
+        timeout=WEBAUTHN_TIMEOUT_MS,
+        user_verification=UserVerificationRequirement.REQUIRED,
+    )
+    return _options_out(challenge.id, options)
+
+
+def passkey_login(
+    db: Session, challenge_id: uuid.UUID, credential: dict[str, Any], ip: str | None, ua: str | None
+) -> h.LoginOutcome:
+    """Sign in with a passkey. Every failure gets the same answer and counts towards the per-IP throttle."""
+    now = utcnow()
+    keys = [("passkey-ip:" + (ip or "unknown"), 30)]
+    h.check_throttle(db, keys, now)
+    challenge = h.take_webauthn_challenge(db, challenge_id, "login", None)
+    row, user = None, None
+    try:
+        raw_id = base64url_to_bytes(str(credential.get("rawId") or credential.get("id") or ""))
+        row = db.scalar(select(PasskeyCredential).where(PasskeyCredential.credential_id == raw_id).with_for_update())
+        user = db.get(User, row.user_id) if row else None
+        handle = (credential.get("response") or {}).get("userHandle")
+        if challenge is None or row is None or user is None:
+            raise ValueError("unknown challenge or credential")
+        if handle and base64url_to_bytes(str(handle)) != user.id.bytes:
+            raise ValueError("user handle mismatch")
+        rp_id, origins = h.webauthn_relying_party()
+        verified = verify_authentication_response(
+            credential=credential,
+            expected_challenge=challenge.challenge,
+            expected_rp_id=rp_id,
+            expected_origin=origins,
+            credential_public_key=row.public_key,
+            credential_current_sign_count=row.sign_count,
+            require_user_verification=True,
+        )
+    except (WebAuthnException, ValueError, KeyError, TypeError) as exc:
+        h.register_failure(db, keys, now)
+        h.record(
+            db,
+            "auth.passkey_failed",
+            category="security",
+            actor_id=user.id if user else None,
+            institution_id=user.institution_id if user else None,
+            ip=ip,
+            summary=f"Passkey sign-in failed ({type(exc).__name__})",
+        )
+        h.commit_then_raise(db, h.passkey_failed())
+    if user.status != "active":
+        h.commit_then_raise(db, h.passkey_failed())
+    if get_settings().require_email_verification and user.email_verified_at is None:
+        message = "Confirm your email address first. We can send you a new confirmation link."
+        h.commit_then_raise(db, AppError(message, code="EMAIL_NOT_VERIFIED", status_code=403))
+    h.clear_throttle(db, keys)
+    row.sign_count, row.last_used_at, row.backed_up = verified.new_sign_count, now, verified.credential_backed_up
+    return h.LoginOutcome(tokens=h.create_session(db, user, method="passkey", mfa_verified=True, ip=ip, ua=ua))
 
 
 # ============================================================
@@ -6861,6 +7076,9 @@ def retention_cleanup(db: Session, now: datetime | None = None) -> dict[str, int
     counts = {
         "sessions": db.execute(delete(AuthSession).where(AuthSession.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
         "otp": db.execute(delete(OtpChallenge).where(OtpChallenge.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
+        "webauthn_challenges": db.execute(
+            delete(WebauthnChallenge).where(WebauthnChallenge.expires_at < now - timedelta(days=1))
+        ).rowcount,  # type: ignore[attr-defined]
         "reset_tokens": db.execute(delete(PasswordResetToken).where(PasswordResetToken.expires_at < cutoff)).rowcount,  # type: ignore[attr-defined]
         "verification_tokens": db.execute(
             delete(EmailVerificationToken).where(EmailVerificationToken.expires_at < cutoff)
@@ -8170,7 +8388,7 @@ def model_chat_info(db: Session, p: Principal, role: str) -> dict[str, Any]:
     return {
         "role": card["role"],
         "model": card["model"]["name"],
-        "suggestions": h.CHAT_SPECS[card["role"]].questions,
+        "suggestions": h.chat_suggestions(role, card),
         "engine": providers.chat_engine_status(),
         "disclaimer": card["predictions"].get("disclaimer"),
     }

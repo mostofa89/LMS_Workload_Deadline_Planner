@@ -624,6 +624,19 @@ erDiagram
       datetime created_at
       datetime updated_at
   }
+  passkey_credentials {
+      uuid user_id FK
+      bytes credential_id
+      bytes public_key
+      int sign_count
+      json transports
+      string name
+      boolean backed_up
+      datetime last_used_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
   password_reset_tokens {
       uuid user_id FK
       string token_hash
@@ -947,6 +960,16 @@ erDiagram
       datetime created_at
       datetime updated_at
   }
+  webauthn_challenges {
+      uuid user_id FK
+      string purpose
+      bytes challenge
+      datetime expires_at
+      datetime used_at
+      uuid id PK
+      datetime created_at
+      datetime updated_at
+  }
   workload_estimates {
       uuid assessment_id FK
       string source
@@ -1066,6 +1089,7 @@ erDiagram
   users |o--o{ terms : timetable_published_by
   users |o--o{ ticket_events : actor_id
   users |o--o{ user_roles : created_by
+  users |o--o{ webauthn_challenges : user_id
   users |o--o{ workload_estimates : created_by
   users ||--o{ advisor_assignments : advisor_id
   users ||--o{ advisor_assignments : student_id
@@ -1098,6 +1122,7 @@ erDiagram
   users ||--o{ mfa_factors : user_id
   users ||--o{ notifications : user_id
   users ||--o{ otp_challenges : user_id
+  users ||--o{ passkey_credentials : user_id
   users ||--o{ password_reset_tokens : user_id
   users ||--o{ personal_models : user_id
   users ||--o{ recovery_codes : user_id

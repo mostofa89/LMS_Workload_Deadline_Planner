@@ -94,7 +94,7 @@ export function Sidebar() {
             className="border-t border-border/60 p-3"
           >
             <div className="flex items-center gap-2.5 rounded-xl border border-border/70 bg-muted/40 p-2.5">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#1a56db] to-[#0c2b64] text-[11px] font-bold text-white">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground text-[11px] font-bold text-background">
                 {user.avatarInitials}
               </span>
               <div className="min-w-0">

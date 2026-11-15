@@ -45,7 +45,7 @@ export function StatusPage({
         <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-brand-soft text-brand">
           <Icon className="h-6 w-6" />
         </span>
-        <p className="mt-5 bg-gradient-to-br from-[#1a56db] to-[#38bdf8] bg-clip-text text-7xl font-extrabold tracking-tight text-transparent tabular-nums">
+        <p className="mt-5 bg-linear-to-br from-[#3b4fd8] to-[#ff9a4a] bg-clip-text text-7xl font-extrabold tracking-tight text-transparent tabular-nums">
           {code}
         </p>
         <h1 id="status-title" className="mt-2 text-lg font-semibold text-foreground">{s.title}</h1>
