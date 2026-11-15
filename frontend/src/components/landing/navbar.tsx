@@ -1,10 +1,11 @@
 "use client";
 
 // Landing page — section 1: sticky navbar with the mobile menu.
-// Session-aware: when this browser is already signed in, "Sign in" becomes "Open dashboard" and points
+// Session-aware: when this browser is already signed in, the primary button becomes "Open dashboard" and points
 // at the role's home screen (the session comes from AuthProvider, which restores it on every page).
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRight } from "lucide-react";
 import { useAuth } from "@/contexts/auth-context";
 import { roleDefinition } from "@/lib/constants";
 import { Brand } from "./brand";
@@ -71,11 +72,13 @@ export function Navbar() {
         </nav>
         <div className="header-actions">
           <ThemeToggle />
-          <a className="signin" href={authHref}>
-            {authLabel}
-          </a>
-          <a className="btn btn-primary btn-sm" href="#pricing">
-            Start free
+          {!user && (
+            <a className="signin" href="/login">
+              Sign in
+            </a>
+          )}
+          <a className="btn btn-primary btn-sm header-cta" href={user ? authHref : "/register"}>
+            {user ? "Open dashboard" : "Get started"} <ArrowRight className="btn-arrow" aria-hidden="true" />
           </a>
           <button
             ref={menuBtnRef}
@@ -111,8 +114,8 @@ export function Navbar() {
           <div className="mm-row">
             <ThemeToggle />
             <div className="mm-ctas">
-              <a className="btn btn-primary" href="#pricing" onClick={closeMenu}>
-                Start free
+              <a className="btn btn-primary" href={user ? authHref : "/register"} onClick={closeMenu}>
+                {user ? "Open dashboard" : "Get started"} <ArrowRight className="btn-arrow" aria-hidden="true" />
               </a>
             </div>
           </div>

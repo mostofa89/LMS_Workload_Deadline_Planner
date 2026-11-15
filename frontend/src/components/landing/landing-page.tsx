@@ -1,7 +1,7 @@
 // Landing page — the public home page at "/", assembled from one component per section:
 //
 //   1  navbar.tsx         sticky header, mobile menu, theme toggle, session-aware sign-in link
-//   2  hero.tsx           headline, calls to action, dashboard preview
+//   2  hero.tsx           announcement, headline, calls to action, plain facts; hero-visual.tsx: product preview
 //   3  ticker.tsx         scrolling learning-cycle strip
 //   4  metrics.tsx        headline numbers
 //   5  features.tsx       six feature cards
@@ -14,7 +14,7 @@
 //   12 footer.tsx         site footer
 //   13 back-to-top.tsx    floating back-to-top button
 //
-// Shared pieces: brand.tsx, section-head.tsx, meter-fill.tsx, theme-toggle.tsx, landing-effects.tsx, landing.css.
+// Shared pieces: brand.tsx (ink tile + wordmark), section-head.tsx, meter-fill.tsx, theme-toggle.tsx, landing-effects.tsx, landing.css.
 // The landing page is marketing content, not one of the F1–F25 features.
 
 import "./landing.css";
