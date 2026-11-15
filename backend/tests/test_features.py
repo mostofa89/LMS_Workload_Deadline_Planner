@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -611,3 +612,225 @@ def test_timer_sessions_and_advisor_view(client, world, db):  # type: ignore[no-
     row = next(r for r in out["rows"] if r["title"] == "Timed")
     assert row["loggedHours"] == 0.83 and row["estimateSource"] == "instructor"
     assert db.scalar(select(AuditEvent).where(AuditEvent.action == "read.advisee_time_logs")) is not None
+
+
+# ============================================================
+# FEATURE 17: MULTI-CHANNEL REMINDERS
+# ============================================================
+
+
+def test_reminders_notifications_and_delivery(client, world, db):  # type: ignore[no-untyped-def]
+    from app.controllers.controllers import process_deliveries, send_deadline_reminders
+    from app.models.models import NotificationDelivery
+
+    make_assessment(db, world.s1, title="Soon", due=utcnow() + timedelta(hours=20))
+    sent = send_deadline_reminders(db)
+    assert sent == 12 and send_deadline_reminders(db) == 0  # idempotent
+    h = hdr(world, world.student)
+    rows = client.get(f"{API}/app/notifications", headers=h).json()
+    assert rows[0]["category"] == "assignment_reminder" and rows[0]["read"] is False and rows[0]["courseCode"] == "CSE470"
+    assert client.post(f"{API}/app/notifications/{rows[0]['id']}/read", headers=h).json() == {"ok": True}
+    assert client.post(f"{API}/app/notifications/read-all", headers=h).json() == {"ok": True}
+    assert client.delete(f"{API}/app/notifications/{rows[0]['id']}", headers=hdr(world, world.students[1])).status_code == 404
+    assert process_deliveries(db) >= 12
+    statuses = {d.status for d in db.scalars(select(NotificationDelivery))}
+    assert statuses <= {"simulated", "sent", "failed", "skipped"}
+
+
+def test_quiet_hours_defer_email(db, world):  # type: ignore[no-untyped-def]
+    from app.controllers.controller_helpers import notify
+    from app.models.models import NotificationDelivery, UserPreferences
+
+    pref = db.get(UserPreferences, world.student.id)
+    pref.quiet_hours_start, pref.quiet_hours_end = "00:00", "23:59"
+    db.flush()
+    note = notify(db, world.student, "grade_posted", {"title": "X", "course": "Y"})
+    delivery = db.scalar(select(NotificationDelivery).where(NotificationDelivery.notification_id == note.id))
+    assert delivery.status == "deferred" and delivery.next_attempt_at > utcnow()
+
+
+def test_notification_templates(client, world):  # type: ignore[no-untyped-def]
+    h = hdr(world, world.admin)
+    rows = client.get(f"{API}/app/notification-templates", headers=h).json()
+    assert any(r["kind"] == "otp_email" and r["locked"] for r in rows)
+    ok = client.put(f"{API}/app/notification-templates/reminder", headers=h, json={"title": "Heads up: {title} {relative}"})
+    assert ok.status_code == 200 and ok.json()["customized"] is True
+    bad = client.put(f"{API}/app/notification-templates/reminder", headers=h, json={"title": "{secret}"})
+    assert bad.status_code == 422 and bad.json()["error"]["code"] == "INVALID_TEMPLATE"
+    locked = client.put(f"{API}/app/notification-templates/otp_email", headers=h, json={"title": "x"})
+    assert locked.json()["error"]["code"] == "TEMPLATE_LOCKED"
+    assert client.delete(f"{API}/app/notification-templates/reminder", headers=h).json()["customized"] is False
+    assert client.get(f"{API}/app/notification-templates", headers=world.h(world.student)).status_code == 403
+
+
+# ============================================================
+# FEATURE 18: ESCALATION ALERTS
+# ============================================================
+
+
+def test_repeated_misses_escalate(client, world, db):  # type: ignore[no-untyped-def]
+    from app.controllers.controllers import run_escalations
+
+    for d in (2, 4, 6):
+        make_assessment(db, world.s1, due=utcnow() - timedelta(days=d))
+    assert run_escalations(db) > 0
+    run_escalations(db)  # idempotent: nothing new
+    mine = client.get(f"{API}/alerts", headers=world.h(world.instructor)).json()
+    repeated = next(a for a in mine if a["rule_key"] == "repeated_missed")
+    assert client.get(f"{API}/alerts", headers=world.h(world.instructor2)).json() == []
+    ack = client.post(f"{API}/alerts/{repeated['id']}/acknowledge", headers=hdr(world, world.instructor)).json()
+    assert ack["status"] == "acknowledged"
+    assert client.post(f"{API}/alerts/{repeated['id']}/acknowledge", headers=hdr(world, world.instructor2)).status_code == 404
+    advisor_alerts = client.get(f"{API}/alerts", headers=world.h(world.advisor)).json()
+    assert {a["rule_key"] for a in advisor_alerts} >= {"repeated_missed"}
+
+
+# ============================================================
+# FEATURE 19: GROUP PROJECT TASK BOARD
+# ============================================================
+
+
+def test_groups_boards_cards_and_chat(client, world, db):  # type: ignore[no-untyped-def]
+    project = make_assessment(db, world.s1, kind="project", title="Capstone", due=utcnow() + timedelta(days=30))
+    staff = hdr(world, world.instructor)
+    groups = client.post(f"{API}/app/project-groups/{project.id}/assign", headers=staff, json={"groupSize": 5}).json()
+    assert groups["placed"] == 12 and sorted(len(g["members"]) for g in groups["groups"]) == [4, 4, 4]
+    again = client.post(f"{API}/app/project-groups/{project.id}/assign", headers=staff, json={"groupSize": 5}).json()
+    assert again["placed"] == 0
+    my_group = next(g for g in groups["groups"] if any(m["id"] == str(world.student.id) for m in g["members"]))
+    h = hdr(world, world.student)
+    projects = client.get(f"{API}/app/kanban/projects", headers=h).json()
+    assert [p["id"] for p in projects] == [my_group["id"]] and projects[0]["canManage"]
+    mate = next(m["id"] for m in my_group["members"] if m["id"] != str(world.student.id))
+    card = client.post(f"{API}/app/kanban/tasks", headers=h, json={"projectId": my_group["id"], "title": "Write intro",
+                                                                    "assigneeId": mate, "estimatedHours": 3}).json()
+    assert card["column"] == "todo" and card["assigneeId"] == mate
+    outsider = next(m["id"] for g in groups["groups"] if g["id"] != my_group["id"] for m in g["members"])
+    bad = client.post(f"{API}/app/kanban/tasks", headers=h, json={"projectId": my_group["id"], "title": "X", "assigneeId": outsider})
+    assert bad.json()["error"]["code"] == "ASSIGNEE_NOT_MEMBER"
+    assert client.post(f"{API}/app/kanban/tasks/{card['id']}/move", headers=h, json={"column": "in_progress"}).json() == {"ok": True}
+    updated = client.patch(f"{API}/app/kanban/tasks/{card['id']}", headers=h, json={"comment": "Draft is up", "priority": "high"}).json()
+    assert updated["column"] == "in_progress" and updated["comments"][0]["text"] == "Draft is up" and updated["priority"] == "high"
+    assert len(client.get(f"{API}/app/kanban/activity", headers=h).json()) >= 3
+    other = hdr(world, world.students[0] if outsider == str(world.student.id) else db.get(type(world.student), uuid.UUID(outsider)))
+    assert client.patch(f"{API}/app/kanban/tasks/{card['id']}", headers=other, json={"title": "hack"}).status_code == 404
+    chat = client.get(f"{API}/app/kanban/projects/{my_group['id']}/chat", headers=h).json()
+    assert chat["subject"].endswith("group chat")
+    roles = client.patch(f"{API}/app/kanban/projects/{my_group['id']}/roles", headers=staff,
+                         json={"role_requirements": ["Lead"], "member_roles": {mate: "Lead"}}).json()
+    assert roles["roleRequirements"] == ["Lead"]
+    assert client.patch(f"{API}/app/kanban/projects/{my_group['id']}/roles", headers=h, json={"role_requirements": []}).status_code == 403
+    moved = client.post(f"{API}/app/project-groups/{project.id}/move", headers=staff,
+                        json={"studentId": mate, "boardId": next(g["id"] for g in groups["groups"] if g["id"] != my_group["id"])}).json()
+    assert sum(len(g["members"]) for g in moved["groups"]) == 12
+    assert client.delete(f"{API}/app/kanban/tasks/{card['id']}", headers=h).json() == {"deleted": True}
+
+
+# ============================================================
+# FEATURE 20: ANNOUNCEMENTS AND DISCUSSION THREADS
+# ============================================================
+
+
+def test_announcements(client, world, db):  # type: ignore[no-untyped-def]
+    staff = hdr(world, world.instructor)
+    now_post = client.post(f"{API}/app/announcements", headers=staff, json={"courseId": str(world.s1.id), "title": "Lab moved",
+                                                                            "body": "Room 204 today", "pinned": True})
+    assert now_post.status_code == 200 and now_post.json()["courseCode"] == "CSE470"
+    later = (utcnow() + timedelta(days=2)).isoformat()
+    client.post(f"{API}/app/announcements", headers=staff, json={"courseId": str(world.s1.id), "title": "Future", "body": "x",
+                                                                  "publishAt": later})
+    seen = [a["title"] for a in client.get(f"{API}/app/announcements", headers=world.h(world.student)).json()]
+    assert seen == ["Lab moved"]
+    assert db.scalar(select(Notification).where(Notification.kind == "announcement")) is not None
+    assert client.post(f"{API}/app/announcements", headers=hdr(world, world.student), json={
+        "courseId": str(world.s1.id), "title": "x", "body": "y"}).status_code == 403
+
+
+def test_discussions_and_mentions(client, world, db):  # type: ignore[no-untyped-def]
+    a = make_assessment(db, world.s1, title="Essay")
+    h = hdr(world, world.student)
+    thread = client.post(f"{API}/app/discussions", headers=h, json={"assignmentId": str(a.id), "title": "Word limit?",
+                                                                     "body": "Is it 2000?", "tags": ["format"]}).json()
+    reply = client.post(f"{API}/app/discussions/{thread['id']}/reply", headers=hdr(world, world.instructor),
+                        json={"text": f"Yes. cc @{world.students[1].email}"}).json()
+    assert reply["replies"][0]["role"] == "instructor"
+    assert db.scalar(select(Notification).where(Notification.kind == "mention", Notification.user_id == world.students[1].id))
+    liked = client.post(f"{API}/app/discussions/{thread['id']}/like", headers=h).json()
+    assert liked["likes"] == 1 and liked["liked"] is True
+    assert client.post(f"{API}/app/discussions/{thread['id']}/view", headers=h).json()["views"] == 1
+    accepted = client.post(f"{API}/app/discussions/{thread['id']}/accept-reply", headers=h,
+                           json={"replyId": reply["replies"][0]["id"]}).json()
+    assert accepted["replies"][0]["accepted"] is True
+    stranger = hdr(world, world.other_student)
+    assert client.post(f"{API}/app/discussions/{thread['id']}/reply", headers=stranger, json={"text": "hi"}).status_code == 404
+    assert [d["title"] for d in client.get(f"{API}/app/discussions", headers=world.h(world.students[2])).json()] == ["Word limit?"]
+
+
+def test_messages(client, world, db):  # type: ignore[no-untyped-def]
+    h = hdr(world, world.student)
+    directory = client.get(f"{API}/app/directory", headers=h).json()
+    names = {d["name"] for d in directory}
+    assert "Ivan Instructor" in names and "Avi Advisor" in names and "Olive Other" not in names
+    blocked = client.post(f"{API}/app/conversations", headers=h, json={"recipientIds": [str(world.other_student.id)], "body": "hi"})
+    assert blocked.json()["error"]["code"] == "RECIPIENT_NOT_ALLOWED"
+    convo = client.post(f"{API}/app/conversations", headers=h, json={"recipientIds": [str(world.instructor.id)],
+                                                                      "subject": "Help", "body": "Can we meet?"}).json()
+    assert convo["withName"] == "Ivan Instructor" and convo["unread"] == 0
+    inbox = client.get(f"{API}/app/conversations", headers=world.h(world.instructor)).json()
+    assert inbox[0]["unread"] == 1 and inbox[0]["role"] == "Student"
+    staff = hdr(world, world.instructor)
+    assert client.get(f"{API}/app/conversations/{convo['id']}/messages", headers=staff).json()[0]["body"] == "Can we meet?"
+    assert client.get(f"{API}/app/conversations", headers=world.h(world.instructor)).json()[0]["unread"] == 0
+    sent = client.post(f"{API}/app/conversations/{convo['id']}/messages", headers=staff, json={"body": "Sure, Monday"}).json()
+    assert sent["mine"] is True
+    assert client.get(f"{API}/app/conversations/{convo['id']}/messages", headers=world.h(world.other_student)).status_code == 404
+
+
+# ============================================================
+# FEATURE 21: SUBMISSION AND PROGRESS ANALYTICS
+# ============================================================
+
+
+def test_submission_analytics_and_suppression(client, world, db):  # type: ignore[no-untyped-def]
+    a = make_assessment(db, world.s1, due=utcnow() - timedelta(days=1))
+    for s in world.students[:6]:
+        db.add(Submission(assessment_id=a.id, student_id=s.id, submitted_at=utcnow() - timedelta(days=2),
+                          effective_due_at=a.due_at, is_late=False))
+    db.flush()
+    out = client.get(f"{API}/app/analytics/submissions", headers=world.h(world.instructor)).json()
+    assert out["suppressed"] is False and out["cohortSize"] == 12 and out["onTimeRate"] == 50.0 and out["missingRate"] == 50.0
+    assert client.get(f"{API}/app/analytics/submissions", headers=world.h(world.instructor2)).json()["suppressed"] is True
+    assert client.get(f"{API}/app/analytics/submissions", headers=world.h(world.student)).status_code == 403
+    dept = client.get(f"{API}/app/analytics/department", headers=world.h(world.dept_head)).json()
+    assert {d["code"] for d in dept} == {"CSE470", "CSE422"}
+
+
+def test_student_activity(client, world, db):  # type: ignore[no-untyped-def]
+    a = make_assessment(db, world.s1, title="Done")
+    h = hdr(world, world.student)
+    client.post(f"{API}/app/assignments/{a.id}/submit", headers=h, json={"note": "x"})
+    client.post(f"{API}/app/timer-sessions", headers=h, json={"taskId": str(a.id), "minutes": 90, "mode": "focus"})
+    assert sum(d["hours"] for d in client.get(f"{API}/app/analytics/study-hours", headers=h).json()) == 1.5
+    months = client.get(f"{API}/app/analytics/monthly-activity", headers=h).json()
+    assert len(months) == 6 and months[-1]["tasks"] == 1
+    assert client.get(f"{API}/app/activity/recent", headers=h).json()[0]["title"] == "Submitted Done"
+
+
+# ============================================================
+# FEATURE 22: AT-RISK STUDENT EARLY WARNING
+# ============================================================
+
+
+def test_at_risk_list_and_distribution(client, world, db):  # type: ignore[no-untyped-def]
+    for d in (1, 3, 5):
+        make_assessment(db, world.s1, due=utcnow() - timedelta(days=d))
+    rows = client.get(f"{API}/app/students-at-risk", headers=world.h(world.instructor)).json()
+    assert len(rows) == 12 and rows[0]["riskLevel"] == "critical" and rows[0]["missedDeadlines"] == 3
+    assert rows[0]["riskSource"] == "rules" and len(rows[0]["gpaTrend"]) == 6
+    assert db.scalar(select(AuditEvent).where(AuditEvent.action == "read.risk_list")) is not None
+    dist = {r["level"]: r["count"] for r in client.get(f"{API}/app/analytics/risk-distribution", headers=world.h(world.dept_head)).json()}
+    assert dist["Critical"] == 12
+    assert client.get(f"{API}/app/students-at-risk", headers=world.h(world.dept_head)).json()["error"]["code"] == "AGGREGATE_ONLY"
+    # The built-in advisor role holds risk.read at institution scope (unchanged from the previous backend).
+    advisees = client.get(f"{API}/app/students-at-risk", headers=world.h(world.advisor)).json()
+    assert "Student 00" in [r["name"] for r in advisees]

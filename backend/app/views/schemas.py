@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import date, datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
@@ -674,3 +674,126 @@ class TimerIn(UIAwareModel):
     minutes: int = Field(ge=1, le=600)
     mode: Literal["focus", "break"] = "focus"
     date: datetime | None = None
+
+
+# ============================================================
+# FEATURE 17: MULTI-CHANNEL REMINDERS SCHEMAS
+# ============================================================
+
+
+class TemplateIn(BaseModel):
+    title: str | None = Field(None, max_length=200)
+    body: str | None = Field(None, max_length=2000)
+    why: str | None = Field(None, max_length=300)
+
+
+# ============================================================
+# FEATURE 18: ESCALATION ALERTS SCHEMAS
+# ============================================================
+
+
+class AlertOut(BaseModel):
+    id: uuid.UUID
+    student_id: uuid.UUID
+    student_name: str
+    rule_key: str
+    level: str
+    reasons: list[dict[str, Any]]
+    status: str
+    created_at: datetime
+    why: str
+
+
+# ============================================================
+# FEATURE 19: GROUP PROJECT TASK BOARD SCHEMAS
+# ============================================================
+
+KanbanColumn = Literal["todo", "in_progress", "under_review", "completed"]
+Priority = Literal["critical", "high", "medium", "low"]
+
+
+class ChecklistItem(UIModel):
+    text: str = Field(min_length=1, max_length=200)
+    done: bool = False
+
+
+class CardIn(UIAwareModel):
+    project_id: uuid.UUID
+    column: KanbanColumn = "todo"
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field("", max_length=10000)
+    assignee_id: uuid.UUID | None = None
+    due_date: datetime | None = None
+    estimated_hours: float = Field(0, ge=0, le=200)
+    priority: Priority = "medium"
+    labels: list[str] = Field(default_factory=list, max_length=10)
+    checklist: list[ChecklistItem] = Field(default_factory=list, max_length=50)
+
+
+class CardPatch(UIAwareModel):
+    title: str | None = Field(None, min_length=1, max_length=200)
+    description: str | None = Field(None, max_length=10000)
+    assignee_id: uuid.UUID | None = None
+    due_date: datetime | None = None
+    estimated_hours: float | None = Field(None, ge=0, le=200)
+    priority: Priority | None = None
+    labels: list[str] | None = Field(None, max_length=10)
+    checklist: list[ChecklistItem] | None = Field(None, max_length=50)
+    column: KanbanColumn | None = None
+    comment: str | None = Field(None, max_length=5000)
+
+
+class ColumnIn(UIModel):
+    column: KanbanColumn
+
+
+class ProjectRolesIn(UIModel):
+    role_requirements: list[str] = Field(default_factory=list, max_length=20)
+    member_roles: dict[uuid.UUID, str] = Field(default_factory=dict)
+
+
+class GroupAssignIn(UIModel):
+    group_size: int = Field(ge=2, le=10)
+
+
+class GroupMoveIn(UIModel):
+    student_id: uuid.UUID
+    board_id: uuid.UUID
+
+
+# ============================================================
+# FEATURE 20: ANNOUNCEMENTS AND DISCUSSION THREADS SCHEMAS
+# ============================================================
+
+
+class AnnouncementIn(UIAwareModel):
+    course_id: uuid.UUID
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=20000)
+    pinned: bool = False
+    publish_at: datetime | None = None
+
+
+class DiscussionIn(UIModel):
+    assignment_id: uuid.UUID
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=20000)
+    tags: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ReplyIn(UIModel):
+    text: str = Field(min_length=1, max_length=20000)
+
+
+class AcceptReplyIn(UIModel):
+    reply_id: uuid.UUID
+
+
+class ConversationIn(UIModel):
+    recipient_ids: list[uuid.UUID] = Field(min_length=1, max_length=20)
+    subject: str = Field("", max_length=200)
+    body: str = Field(min_length=1, max_length=5000)
+
+
+class MessageIn(UIModel):
+    body: str = Field(min_length=1, max_length=5000)

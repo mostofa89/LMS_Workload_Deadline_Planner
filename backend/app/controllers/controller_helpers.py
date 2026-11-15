@@ -33,6 +33,7 @@ from app.constants import (
     OAUTH_STATE_MINUTES,
     RECOVERY_CODE_ALPHABET,
     RECOVERY_CODE_COUNT,
+    REPORT_MAX_ROWS,
     SETTINGS_REGISTRY,
     TEMPLATE_FIELDS,
     TEMPLATE_MAX_LEN,
@@ -80,6 +81,7 @@ from app.controllers.workload_math import WorkItem, daily_hours, level_for, pars
 from app.database import new_session
 from app.exceptions import AppError, Conflict, NotFound, PermissionDenied, TooManyRequests, ValidationFailed
 from app.models.models import (
+    AdvisorAssignment,
     Assessment,
     AttendanceRecord,
     AuditEvent,
@@ -87,6 +89,8 @@ from app.models.models import (
     Course,
     CourseLesson,
     CourseModule,
+    DueDateOverride,
+    EffortLog,
     EmailVerificationToken,
     Enrollment,
     Grade,
@@ -1641,3 +1645,207 @@ def timer_cards(db: Session, entries: list[TimeEntry], tz: Any) -> list[dict[str
             "minutes": round(e.accumulated_seconds / 60), "mode": "focus", "completed": e.state == "stopped",
         })
     return out
+
+
+# ============================================================
+# FEATURE 18: ESCALATION ALERTS - HELPERS
+# ============================================================
+
+
+def guardian_recipients(db: Session, student: User, field: str) -> list[User]:
+    """Linked guardians who opted into notifications and may see `field` for this student."""
+    if field not in set(get_setting(db, student.institution_id, "guardian.allowed_fields")):
+        return []
+    links = db.scalars(select(GuardianLink).where(
+        GuardianLink.student_id == student.id, GuardianLink.status == "active", GuardianLink.verified_at.is_not(None),
+        GuardianLink.revoked_at.is_(None), GuardianLink.notify.is_(True)))
+    ids = [link.guardian_id for link in links if field in (link.permitted_fields or [])]
+    return list(load_users(db, ids).values())
+
+
+# ============================================================
+# FEATURE 20: ANNOUNCEMENTS AND DISCUSSION THREADS - HELPERS
+# ============================================================
+
+
+def role_labels(db: Session, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Each user's primary role, as a display label."""
+    out = {}
+    for uid, keys in role_keys_by_user(db, user_ids).items():
+        key = next((k for k in ROLE_PRECEDENCE if k in keys), "student")
+        out[uid] = ROLE_LABELS.get(key, key)
+    return out
+
+
+# ============================================================
+# FEATURE 21: SUBMISSION AND PROGRESS ANALYTICS - HELPERS
+# ============================================================
+
+
+@dataclass
+class AnalyticsScope:
+    """Which due items an analytics or report query covers: [date_from, date_to) by effective due date."""
+
+    date_from: date
+    date_to: date
+    section_id: uuid.UUID | None = None
+    student_id: uuid.UUID | None = None
+    kind: str | None = None
+
+    @classmethod
+    def recent(cls, days_back: int = 56) -> AnalyticsScope:
+        today = utcnow().date()
+        return cls(today - timedelta(days=days_back), today + timedelta(days=1))
+
+    def check(self) -> None:
+        if self.date_to <= self.date_from:
+            raise ValidationFailed("The end date must be after the start date.")
+        if (self.date_to - self.date_from).days > 400:
+            raise ValidationFailed("Choose a range of up to 400 days.")
+
+
+def scoped_sections(db: Session, p: Principal, cap: str, section_id: uuid.UUID | None = None) -> list[uuid.UUID]:
+    stmt = section_ids_stmt(p, cap).where(Course.institution_id == p.institution_id)
+    if section_id is not None:
+        stmt = stmt.where(Section.id == section_id)
+    return list(db.scalars(stmt))
+
+
+def due_items(db: Session, p: Principal, scope: AnalyticsScope, sections: list[uuid.UUID], now: datetime | None = None) -> list[dict[str, Any]]:
+    """One row per (enrolled student, published assessment) whose effective due date is inside the scope and has
+    passed: on_time, late or missing, with grade and reported effort. One query."""
+    if not sections:
+        return []
+    now = now or utcnow()
+    tz = zone(institution_timezone(db, p.institution_id))
+    start, end = local_midnight(scope.date_from, tz), local_midnight(scope.date_to, tz)
+    stmt = (
+        join_section_course(select(Assessment, Course.code, Enrollment.student_id, DueDateOverride.due_at, Submission, EffortLog.hours))
+        .join(Enrollment, (Enrollment.section_id == Section.id) & (Enrollment.status == "active"))
+        .outerjoin(DueDateOverride, (DueDateOverride.assessment_id == Assessment.id) & (DueDateOverride.student_id == Enrollment.student_id))
+        .outerjoin(Submission, (Submission.assessment_id == Assessment.id) & (Submission.student_id == Enrollment.student_id))
+        .outerjoin(EffortLog, (EffortLog.assessment_id == Assessment.id) & (EffortLog.student_id == Enrollment.student_id))
+        .where(Section.id.in_(sections), Assessment.state == "published", Assessment.canceled_at.is_(None),
+               Assessment.due_at >= start - timedelta(days=60), Assessment.due_at < end)
+        .limit(REPORT_MAX_ROWS)
+    )
+    if scope.kind:
+        stmt = stmt.where(Assessment.kind == scope.kind)
+    if scope.student_id:
+        stmt = stmt.where(Enrollment.student_id == scope.student_id)
+    out = []
+    for a, code, sid, override, sub, hours in db.execute(stmt):
+        due = max(a.due_at, override) if override else a.due_at
+        if not (start <= due < end) or due > now:
+            continue
+        local = due.astimezone(tz).date()
+        out.append({
+            "assessment_id": a.id, "assessment": a.title, "kind": a.kind, "course_code": code, "section_id": a.section_id,
+            "student_id": sid, "effective_due_at": due, "status": "missing" if sub is None else "late" if sub.is_late else "on_time",
+            "submitted_at": sub.submitted_at if sub else None, "adjusted_score": sub.adjusted_score if sub else None,
+            "max_marks": a.max_marks, "estimated_hours": a.estimated_effort_hours, "actual_hours": hours,
+            "week": local - timedelta(days=local.weekday()),
+        })
+    return out
+
+
+def period_scores(db: Session, student_ids: list[uuid.UUID], periods: int, days: int) -> dict[uuid.UUID, list[float]]:
+    """Average grade % per period (oldest first) for each student, carrying the last value through empty periods."""
+    now = utcnow()
+    rows = db.execute(
+        select(Submission.student_id, Grade.graded_at, Grade.adjusted_score * 100.0 / Assessment.max_marks)
+        .join(Submission, Submission.id == Grade.submission_id).join(Assessment, Assessment.id == Submission.assessment_id)
+        .where(Submission.student_id.in_(student_ids), Assessment.max_marks > 0, Grade.graded_at >= now - timedelta(days=periods * days))
+    ) if student_ids else []
+    buckets: dict[uuid.UUID, dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for sid, graded_at, value in rows:
+        index = periods - 1 - int((now - graded_at).total_seconds() // (days * 86400))
+        if 0 <= index < periods:
+            buckets[sid][index].append(float(value))
+    out = {}
+    for sid in student_ids:
+        last, series = 0.0, []
+        for i in range(periods):
+            values = buckets[sid].get(i)
+            last = round(sum(values) / len(values), 1) if values else last
+            series.append(last)
+        out[sid] = series
+    return out
+
+
+# ============================================================
+# FEATURE 22: AT-RISK STUDENT EARLY WARNING - HELPERS
+# ============================================================
+
+SUPPORT_ACTIONS = {
+    "MISSING": "Check in with the student about missed work.",
+    "LATE_RATE": "Talk through planning and time management resources.",
+    "OVERLOAD": "Look at upcoming deadlines together; consider whether an extension discussion helps.",
+}
+
+
+def risk_for_students(db: Session, students: list[User], now: datetime | None = None) -> dict[uuid.UUID, dict[str, Any]]:
+    """Rule-based early-warning level for each student: missed and late work in the window, and overloaded weeks
+    ahead. A fixed number of queries for any number of students."""
+    now = now or utcnow()
+    if not students:
+        return {}
+    ids = [s.id for s in students]
+    institution = students[0].institution_id
+    rules = get_setting(db, institution, "risk.rules")
+    since = now - timedelta(days=int(rules["window_days"]))
+    rows = db.execute(
+        select(Enrollment.student_id, Assessment.due_at, DueDateOverride.due_at, Submission.id, Submission.is_late)
+        .join(Assessment, Assessment.section_id == Enrollment.section_id)
+        .outerjoin(DueDateOverride, (DueDateOverride.assessment_id == Assessment.id) & (DueDateOverride.student_id == Enrollment.student_id))
+        .outerjoin(Submission, (Submission.assessment_id == Assessment.id) & (Submission.student_id == Enrollment.student_id))
+        .where(Enrollment.student_id.in_(ids), Enrollment.status == "active", Assessment.state == "published",
+               Assessment.canceled_at.is_(None), Assessment.due_at >= since - timedelta(days=60), Assessment.due_at < now)
+    )
+    counts: dict[uuid.UUID, list[int]] = defaultdict(lambda: [0, 0, 0])  # missing, late, submitted
+    for sid, due, override, sub_id, is_late in rows:
+        effective = max(due, override) if override else due
+        if since <= effective < now:
+            c = counts[sid]
+            if sub_id is None:
+                c[0] += 1
+            else:
+                c[2] += 1
+                c[1] += 1 if is_late else 0
+    items = student_work_items(db, students, now - timedelta(days=9), now + timedelta(days=16), include_submitted=False)
+    out = {}
+    for student in students:
+        missing, late, submitted = counts[student.id]
+        late_rate = late / submitted if submitted else 0.0
+        first = week_start(now.astimezone(zone(student.timezone)).date())
+        overloaded = sum(1 for k in range(2) if week_summary(db, student, first + timedelta(weeks=k), items[student.id])["level"] == "overloaded")
+        reasons = []
+        if missing >= rules["missing_watch"]:
+            reasons.append({"code": "MISSING", "text": f"{missing} missed in the last {rules['window_days']} days"})
+        if submitted and late_rate >= rules["late_rate_watch"]:
+            reasons.append({"code": "LATE_RATE", "text": f"{late} of {submitted} submissions late"})
+        if overloaded >= rules["overloaded_weeks_watch"]:
+            reasons.append({"code": "OVERLOAD", "text": f"{overloaded} of the next 2 weeks overloaded"})
+        if missing >= rules["missing_high"]:
+            level = "high"
+        elif missing >= rules["missing_elevated"] or (missing >= rules["missing_watch"] and submitted and late_rate >= rules["late_rate_watch"]):
+            level = "elevated"
+        else:
+            level = "watch" if reasons else "none"
+        out[student.id] = {
+            "student_id": str(student.id), "level": level, "reasons": reasons,
+            "support_actions": [SUPPORT_ACTIONS[r["code"]] for r in reasons],
+            "inputs": {"missing": missing, "late": late, "submitted": submitted, "overloaded_weeks": overloaded},
+            "current_week_level": week_summary(db, student, first, items[student.id])["level"],
+        }
+    return out
+
+
+def risk_population(db: Session, p: Principal, cap: str = "risk.read") -> list[User]:
+    """Students in sections where the caller holds `cap`, plus (for named lists) their assigned advisees."""
+    sections = scoped_sections(db, p, cap)
+    ids = students_in_sections(db, sections)
+    if cap == "risk.read" and p.has("student.read_assigned"):
+        ids |= set(db.scalars(select(AdvisorAssignment.student_id).where(
+            AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))))
+    return list(load_users(db, list(ids)[:2000]).values())
