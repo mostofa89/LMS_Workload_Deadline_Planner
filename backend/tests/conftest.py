@@ -34,7 +34,11 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.controllers import controller_helpers  # noqa: E402
-from app.controllers.controller_helpers import create_session, ensure_system_roles, sync_teaching_assignment  # noqa: E402
+from app.controllers.controller_helpers import (  # noqa: E402
+    create_session,
+    ensure_system_roles,
+    sync_teaching_assignment,
+)
 from app.models.models import (  # noqa: E402
     AdvisorAssignment,
     Assessment,

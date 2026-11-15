@@ -981,3 +981,286 @@ def advisee_time_tracking(student_id: uuid.UUID, days: int = Query(28, ge=7, le=
     out = c.advisee_time_tracking(db, p, student_id, days)
     db.commit()  # the read is audited
     return out
+
+
+# ============================================================
+# FEATURE 17: MULTI-CHANNEL REMINDERS - API
+# ============================================================
+
+
+@router.get("/app/notifications", tags=["F17 reminders"])
+def notifications(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.notifications(db, p)
+
+
+@router.post("/app/notifications/read-all", tags=["F17 reminders"])
+def read_all_notifications(p: Principal = P, db: Session = DB) -> Json:
+    out = c.mark_all_notifications_read(db, p)
+    db.commit()
+    return out
+
+
+@router.post("/app/notifications/{notification_id}/read", tags=["F17 reminders"])
+def read_notification(notification_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.mark_notification_read(db, p, notification_id)
+    db.commit()
+    return out
+
+
+@router.delete("/app/notifications/{notification_id}", tags=["F17 reminders"])
+def delete_notification(notification_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.delete_notification(db, p, notification_id)
+    db.commit()
+    return out
+
+
+@router.get("/app/notification-templates", tags=["F17 reminders"])
+def notification_templates(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.notification_templates(db, p)
+
+
+@router.put("/app/notification-templates/{kind}", tags=["F17 reminders"])
+def update_notification_template(kind: str, body: schemas.TemplateIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.update_notification_template(db, p, kind, body.model_dump(exclude_none=True))
+    db.commit()
+    return out
+
+
+@router.delete("/app/notification-templates/{kind}", tags=["F17 reminders"])
+def reset_notification_template(kind: str, p: Principal = P, db: Session = DB) -> Json:
+    out = c.reset_notification_template(db, p, kind)
+    db.commit()
+    return out
+
+
+# ============================================================
+# FEATURE 18: ESCALATION ALERTS - API
+# ============================================================
+
+
+@router.get("/alerts", response_model=list[schemas.AlertOut], tags=["F18 escalations"])
+def alerts(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.alerts(db, p)
+
+
+@router.post("/alerts/{alert_id}/acknowledge", response_model=schemas.AlertOut, tags=["F18 escalations"])
+def acknowledge_alert(alert_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.acknowledge_alert(db, p, alert_id)
+    db.commit()
+    return out
+
+
+# ============================================================
+# FEATURE 19: GROUP PROJECT TASK BOARD - API
+# ============================================================
+
+
+@router.get("/app/kanban/projects", tags=["F19 task boards"])
+def kanban_projects(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.kanban_projects(db, p)
+
+
+@router.patch("/app/kanban/projects/{board_id}/roles", tags=["F19 task boards"])
+def update_project_roles(board_id: uuid.UUID, body: schemas.ProjectRolesIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.update_project_roles(db, p, board_id, body.role_requirements, body.member_roles)
+    db.commit()
+    return out
+
+
+@router.get("/app/kanban/projects/{board_id}/chat", tags=["F19 task boards"])
+def project_chat(board_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.project_chat(db, p, board_id)
+    db.commit()  # the chat is created on first open
+    return out
+
+
+@router.get("/app/kanban/tasks", tags=["F19 task boards"])
+def kanban_tasks(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.kanban_tasks(db, p)
+
+
+@router.get("/app/kanban/activity", tags=["F19 task boards"])
+def kanban_activity(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.kanban_activity(db, p)
+
+
+@router.post("/app/kanban/tasks", tags=["F19 task boards"])
+def create_card(body: schemas.CardIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.create_card(db, p, body.model_dump())
+    db.commit()
+    return out
+
+
+@router.post("/app/kanban/tasks/{card_id}/move", tags=["F19 task boards"])
+def move_card(card_id: uuid.UUID, body: schemas.ColumnIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.move_card(db, p, card_id, body.column)
+    db.commit()
+    return out
+
+
+@router.patch("/app/kanban/tasks/{card_id}", tags=["F19 task boards"])
+def update_card(card_id: uuid.UUID, body: schemas.CardPatch, p: Principal = P, db: Session = DB) -> Json:
+    out = c.update_card(db, p, card_id, body.model_dump(exclude_unset=True))
+    db.commit()
+    return out
+
+
+@router.delete("/app/kanban/tasks/{card_id}", tags=["F19 task boards"])
+def delete_card(card_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.delete_card(db, p, card_id)
+    db.commit()
+    return out
+
+
+@router.get("/app/project-groups", tags=["F19 task boards"])
+def project_groups(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.project_groups(db, p)
+
+
+@router.post("/app/project-groups/{assessment_id}/assign", tags=["F19 task boards"])
+def assign_project_groups(assessment_id: uuid.UUID, body: schemas.GroupAssignIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.assign_project_groups(db, p, assessment_id, body.group_size)
+    db.commit()
+    return out
+
+
+@router.post("/app/project-groups/{assessment_id}/move", tags=["F19 task boards"])
+def move_group_member(assessment_id: uuid.UUID, body: schemas.GroupMoveIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.move_group_member(db, p, assessment_id, body.student_id, body.board_id)
+    db.commit()
+    return out
+
+
+# ============================================================
+# FEATURE 20: ANNOUNCEMENTS AND DISCUSSION THREADS - API
+# ============================================================
+
+
+@router.get("/app/announcements", tags=["F20 announcements and discussions"])
+def announcements(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.announcements(db, p)
+
+
+@router.post("/app/announcements", tags=["F20 announcements and discussions"])
+def create_announcement(body: schemas.AnnouncementIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.create_announcement(db, p, body.course_id, body.title, body.body, body.pinned, body.publish_at)
+    db.commit()
+    return out
+
+
+@router.get("/app/discussions", tags=["F20 announcements and discussions"])
+def discussions(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.discussions(db, p)
+
+
+@router.post("/app/discussions", tags=["F20 announcements and discussions"])
+def create_discussion(body: schemas.DiscussionIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.create_discussion(db, p, body.assignment_id, body.title, body.body, body.tags)
+    db.commit()
+    return out
+
+
+@router.post("/app/discussions/{thread_id}/reply", tags=["F20 announcements and discussions"])
+def reply_discussion(thread_id: uuid.UUID, body: schemas.ReplyIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.reply_discussion(db, p, thread_id, body.text)
+    db.commit()
+    return out
+
+
+@router.post("/app/discussions/{thread_id}/like", tags=["F20 announcements and discussions"])
+def like_discussion(thread_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.like_discussion(db, p, thread_id)
+    db.commit()
+    return out
+
+
+@router.post("/app/discussions/{thread_id}/view", tags=["F20 announcements and discussions"])
+def view_discussion(thread_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.view_discussion(db, p, thread_id)
+    db.commit()
+    return out
+
+
+@router.post("/app/discussions/{thread_id}/accept-reply", tags=["F20 announcements and discussions"])
+def accept_reply(thread_id: uuid.UUID, body: schemas.AcceptReplyIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.accept_reply(db, p, thread_id, body.reply_id)
+    db.commit()
+    return out
+
+
+@router.get("/app/directory", tags=["F20 announcements and discussions"])
+def directory(q: str = Query("", max_length=100), p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.directory(db, p, q)
+
+
+@router.get("/app/conversations", tags=["F20 announcements and discussions"])
+def conversations(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.conversations(db, p)
+
+
+@router.post("/app/conversations", tags=["F20 announcements and discussions"])
+def start_conversation(body: schemas.ConversationIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.start_conversation(db, p, body.recipient_ids, body.subject, body.body)
+    db.commit()
+    return out
+
+
+@router.get("/app/conversations/{conversation_id}/messages", tags=["F20 announcements and discussions"])
+def messages(conversation_id: uuid.UUID, p: Principal = P, db: Session = DB) -> list[Json]:
+    out = c.messages(db, p, conversation_id)
+    db.commit()  # marks the conversation read
+    return out
+
+
+@router.post("/app/conversations/{conversation_id}/messages", tags=["F20 announcements and discussions"])
+def send_message(conversation_id: uuid.UUID, body: schemas.MessageIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.send_message(db, p, conversation_id, body.body)
+    db.commit()
+    return out
+
+
+# ============================================================
+# FEATURE 21: SUBMISSION AND PROGRESS ANALYTICS - API
+# ============================================================
+
+
+@router.get("/app/analytics/submissions", tags=["F21 analytics"])
+def submission_analytics(p: Principal = P, db: Session = DB) -> Json:
+    return c.submission_analytics(db, p)
+
+
+@router.get("/app/analytics/study-hours", tags=["F21 analytics"])
+def study_hours(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.study_hours(db, p)
+
+
+@router.get("/app/analytics/monthly-activity", tags=["F21 analytics"])
+def monthly_activity(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.monthly_activity(db, p)
+
+
+@router.get("/app/activity/recent", tags=["F21 analytics"])
+def recent_activity(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.recent_activity(db, p)
+
+
+@router.get("/app/analytics/department", tags=["F21 analytics"])
+def department_performance(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.department_performance(db, p)
+
+
+# ============================================================
+# FEATURE 22: AT-RISK STUDENT EARLY WARNING - API
+# ============================================================
+
+
+@router.get("/app/students-at-risk", tags=["F22 early warning"])
+def students_at_risk(p: Principal = P, db: Session = DB) -> list[Json]:
+    out = c.students_at_risk(db, p)
+    db.commit()  # the view is audited
+    return out
+
+
+@router.get("/app/analytics/risk-distribution", tags=["F22 early warning"])
+def risk_distribution(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.risk_distribution(db, p)
