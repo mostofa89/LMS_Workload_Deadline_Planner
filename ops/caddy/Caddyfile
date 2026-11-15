@@ -1,6 +1,5 @@
 # Reverse proxy in front of the stack. Browsers talk only to Caddy:
-#   /api/v1/ws  → FastAPI directly (WebSocket upgrade)
-#   everything else → the Next.js server, which proxies /api/* to FastAPI (one origin, one base URL)
+#   everything → the Next.js server, which proxies /api/* to FastAPI (one origin, one base URL)
 # For TLS, replace ":8080" with your hostname and Caddy obtains a certificate automatically.
 {
 	admin off
@@ -14,10 +13,6 @@
 		X-Frame-Options DENY
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		-Server
-	}
-	@ws path /api/v1/ws*
-	handle @ws {
-		reverse_proxy api:8000
 	}
 	# Metrics stay internal.
 	@metrics path /metrics /api/v1/metrics

@@ -80,8 +80,11 @@ def test_refresh_requires_csrf_header(client, world):  # type: ignore[no-untyped
 
 
 def test_cross_origin_post_is_rejected(client, world):  # type: ignore[no-untyped-def]
-    r = client.post(f"{API}/auth/login", json={"email": world.student.email, "password": PASSWORD},
-                    headers={"Origin": "https://evil.example"})
+    r = client.post(
+        f"{API}/auth/login",
+        json={"email": world.student.email, "password": PASSWORD},
+        headers={"Origin": "https://evil.example"},
+    )
     assert r.status_code == 403 and r.json()["error"]["code"] == "ORIGIN_REJECTED"
 
 
@@ -96,18 +99,26 @@ def test_totp_enrolment_then_mfa_login(client, world, db):  # type: ignore[no-un
     h = world.h(world.student)
     secret = client.post(f"{API}/auth/mfa/totp/start", headers={**h, **ORIGIN}).json()["secret"]
     step = int(utcnow().timestamp()) // 30
-    confirm = client.post(f"{API}/auth/mfa/totp/confirm", headers={**h, **ORIGIN}, json={"code": totp_code(secret, step)})
+    confirm = client.post(
+        f"{API}/auth/mfa/totp/confirm", headers={**h, **ORIGIN}, json={"code": totp_code(secret, step)}
+    )
     assert confirm.status_code == 200 and len(confirm.json()["recovery_codes"]) == 10
     status = client.get(f"{API}/auth/mfa", headers=h).json()
     assert status["totp_enabled"] is True and status["recovery_codes_remaining"] == 10
     login = _login(client, world.student.email).json()
     assert login["status"] == "mfa_required" and "totp" in login["methods"]
     # The same code can't be replayed; the next step's code works.
-    replay = client.post(f"{API}/auth/mfa/verify", headers=ORIGIN,
-                         json={"mfa_token": login["mfa_token"], "method": "totp", "code": totp_code(secret, step)})
+    replay = client.post(
+        f"{API}/auth/mfa/verify",
+        headers=ORIGIN,
+        json={"mfa_token": login["mfa_token"], "method": "totp", "code": totp_code(secret, step)},
+    )
     assert replay.status_code == 401
-    ok = client.post(f"{API}/auth/mfa/verify", headers=ORIGIN,
-                     json={"mfa_token": login["mfa_token"], "method": "totp", "code": totp_code(secret, step + 1)})
+    ok = client.post(
+        f"{API}/auth/mfa/verify",
+        headers=ORIGIN,
+        json={"mfa_token": login["mfa_token"], "method": "totp", "code": totp_code(secret, step + 1)},
+    )
     assert ok.status_code == 200 and ok.json()["access_token"]
 
 
@@ -115,12 +126,16 @@ def test_recovery_code_signs_in_once(client, world):  # type: ignore[no-untyped-
     h = world.h(world.student)
     secret = client.post(f"{API}/auth/mfa/totp/start", headers={**h, **ORIGIN}).json()["secret"]
     step = int(utcnow().timestamp()) // 30
-    codes = client.post(f"{API}/auth/mfa/totp/confirm", headers={**h, **ORIGIN},
-                        json={"code": totp_code(secret, step)}).json()["recovery_codes"]
+    codes = client.post(
+        f"{API}/auth/mfa/totp/confirm", headers={**h, **ORIGIN}, json={"code": totp_code(secret, step)}
+    ).json()["recovery_codes"]
     for expected in (200, 401):
         token = _login(client, world.student.email).json()["mfa_token"]
-        r = client.post(f"{API}/auth/mfa/verify", headers=ORIGIN,
-                        json={"mfa_token": token, "method": "recovery_code", "code": codes[0].lower()})
+        r = client.post(
+            f"{API}/auth/mfa/verify",
+            headers=ORIGIN,
+            json={"mfa_token": token, "method": "recovery_code", "code": codes[0].lower()},
+        )
         assert r.status_code == expected
 
 
@@ -128,39 +143,62 @@ def test_mandatory_mfa_enrolment(client, world, monkeypatch):  # type: ignore[no
     monkeypatch.setattr(get_settings(), "mfa_required_roles", ["admin"])
     login = _login(client, world.admin.email).json()
     assert login["status"] == "mfa_enrollment_required"
-    secret = client.post(f"{API}/auth/mfa/enrollment/start", headers=ORIGIN, json={"mfa_token": login["mfa_token"]}).json()["secret"]
+    secret = client.post(
+        f"{API}/auth/mfa/enrollment/start", headers=ORIGIN, json={"mfa_token": login["mfa_token"]}
+    ).json()["secret"]
     code = totp_code(secret, int(utcnow().timestamp()) // 30)
-    r = client.post(f"{API}/auth/mfa/enrollment/confirm", headers=ORIGIN, json={"mfa_token": login["mfa_token"], "code": code})
+    r = client.post(
+        f"{API}/auth/mfa/enrollment/confirm", headers=ORIGIN, json={"mfa_token": login["mfa_token"], "code": code}
+    )
     assert r.status_code == 200 and r.json()["access_token"] and len(r.json()["recovery_codes"]) == 10
 
 
 def test_email_otp_flow(client, world, db):  # type: ignore[no-untyped-def]
     h = world.h(world.student)
     secret = client.post(f"{API}/auth/mfa/totp/start", headers={**h, **ORIGIN}).json()["secret"]
-    client.post(f"{API}/auth/mfa/totp/confirm", headers={**h, **ORIGIN},
-                json={"code": totp_code(secret, int(utcnow().timestamp()) // 30)})
+    client.post(
+        f"{API}/auth/mfa/totp/confirm",
+        headers={**h, **ORIGIN},
+        json={"code": totp_code(secret, int(utcnow().timestamp()) // 30)},
+    )
     token = _login(client, world.student.email).json()["mfa_token"]
-    assert client.post(f"{API}/auth/mfa/send-code", headers=ORIGIN, json={"mfa_token": token, "channel": "email"}).status_code == 202
-    delivery = db.scalar(select(NotificationDelivery).where(NotificationDelivery.to_address == world.student.email)
-                         .order_by(NotificationDelivery.created_at.desc()))
+    assert (
+        client.post(
+            f"{API}/auth/mfa/send-code", headers=ORIGIN, json={"mfa_token": token, "channel": "email"}
+        ).status_code
+        == 202
+    )
+    delivery = db.scalar(
+        select(NotificationDelivery)
+        .where(NotificationDelivery.to_address == world.student.email)
+        .order_by(NotificationDelivery.created_at.desc())
+    )
     code = delivery.body.split("code is ")[1][:6]
-    r = client.post(f"{API}/auth/mfa/verify", headers=ORIGIN, json={"mfa_token": token, "method": "email", "code": code})
+    r = client.post(
+        f"{API}/auth/mfa/verify", headers=ORIGIN, json={"mfa_token": token, "method": "email", "code": code}
+    )
     assert r.status_code == 200
 
 
 def test_change_password_signs_out_other_sessions(client, world):  # type: ignore[no-untyped-def]
     other = world.h(world.student)
     current = world.h(world.student)
-    r = client.post(f"{API}/auth/password/change", headers={**current, **ORIGIN},
-                    json={"current_password": PASSWORD, "new_password": "A-much-better-passphrase-77"})
+    r = client.post(
+        f"{API}/auth/password/change",
+        headers={**current, **ORIGIN},
+        json={"current_password": PASSWORD, "new_password": "A-much-better-passphrase-77"},
+    )
     assert r.status_code == 200
     assert client.get(f"{API}/app/me", headers=current).status_code == 200
     assert client.get(f"{API}/app/me", headers=other).status_code == 401
 
 
 def test_weak_password_rejected(client, world):  # type: ignore[no-untyped-def]
-    r = client.post(f"{API}/auth/password/change", headers={**world.h(world.student), **ORIGIN},
-                    json={"current_password": PASSWORD, "new_password": "short"})
+    r = client.post(
+        f"{API}/auth/password/change",
+        headers={**world.h(world.student), **ORIGIN},
+        json={"current_password": PASSWORD, "new_password": "short"},
+    )
     assert r.status_code == 422 and r.json()["error"]["code"] == "WEAK_PASSWORD"
 
 
@@ -188,10 +226,13 @@ def test_demo_mode_is_off_by_default(client):  # type: ignore[no-untyped-def]
 def test_simulated_sso_links_existing_account_and_offers_signup(client, world):  # type: ignore[no-untyped-def]
     providers = {p["key"]: p["status"] for p in client.get(f"{API}/auth/sso/providers").json()}
     assert providers["google"] == "not_configured" and providers["simulated"] == "simulated"
-    known = client.post(f"{API}/auth/sso/simulated/callback", headers=ORIGIN,
-                        params={"code": f"sub-1|{world.student.email}"})
+    known = client.post(
+        f"{API}/auth/sso/simulated/callback", headers=ORIGIN, params={"code": f"sub-1|{world.student.email}"}
+    )
     assert known.status_code == 200 and known.json()["status"] == "authenticated"
-    new = client.post(f"{API}/auth/sso/simulated/callback", headers=ORIGIN, params={"code": "sub-2|newbie@campus-test.edu"})
+    new = client.post(
+        f"{API}/auth/sso/simulated/callback", headers=ORIGIN, params={"code": "sub-2|newbie@campus-test.edu"}
+    )
     assert new.json()["status"] == "signup_required" and new.json()["signup_token"]
     assert client.get(f"{API}/auth/sso/google/start").status_code == 501
 
@@ -215,8 +256,11 @@ def test_users_list_requires_user_manage(client, world):  # type: ignore[no-unty
 
 def test_disable_user_revokes_their_sessions(client, world):  # type: ignore[no-untyped-def]
     victim = world.h(world.student)
-    r = client.patch(f"{API}/users/{world.student.id}/status", headers={**world.h(world.admin), **ORIGIN},
-                     json={"status": "disabled", "reason": "Graduated last term"})
+    r = client.patch(
+        f"{API}/users/{world.student.id}/status",
+        headers={**world.h(world.admin), **ORIGIN},
+        json={"status": "disabled", "reason": "Graduated last term"},
+    )
     assert r.status_code == 200 and r.json()["status"] == "disabled"
     assert client.get(f"{API}/app/me", headers=victim).status_code == 401
 
@@ -233,21 +277,29 @@ def test_permission_switch_changes_capabilities(client, world):  # type: ignore[
 
 def test_admin_cannot_grant_admin_only_capabilities_to_others(client, world):  # type: ignore[no-untyped-def]
     # Plain admins can't hand out the super-admin capability.
-    r = client.put(f"{API}/app/permissions/advisor", headers={**world.h(world.admin), **ORIGIN},
-                   json={"overrides": {"admins.manage": True}})
+    r = client.put(
+        f"{API}/app/permissions/advisor",
+        headers={**world.h(world.admin), **ORIGIN},
+        json={"overrides": {"admins.manage": True}},
+    )
     assert r.status_code == 403 and r.json()["error"]["code"] == "ESCALATION_DENIED"
 
 
 def test_core_permission_cannot_be_removed(client, world):  # type: ignore[no-untyped-def]
-    r = client.put(f"{API}/app/permissions/student", headers={**world.h(world.admin), **ORIGIN},
-                   json={"overrides": {"courses.access": False}})
+    r = client.put(
+        f"{API}/app/permissions/student",
+        headers={**world.h(world.admin), **ORIGIN},
+        json={"overrides": {"courses.access": False}},
+    )
     assert r.status_code == 422 and r.json()["error"]["code"] == "CORE_PERMISSION"
 
 
 def test_super_admin_grants_and_protects_last_superadmin(client, world):  # type: ignore[no-untyped-def]
     h = {**world.h(world.superadmin), **ORIGIN}
     assert client.get(f"{API}/app/super-admin", headers=world.h(world.admin)).status_code == 403
-    out = client.post(f"{API}/app/administrators", headers=h, json={"email": world.advisor.email, "role": "admin"}).json()
+    out = client.post(
+        f"{API}/app/administrators", headers=h, json={"email": world.advisor.email, "role": "admin"}
+    ).json()
     assert any(a["email"] == world.advisor.email for a in out["administrators"])
     last = client.delete(f"{API}/app/administrators/{world.superadmin.id}?role=superadmin", headers=h)
     assert last.status_code in (403, 409)
@@ -282,7 +334,9 @@ def test_preferences_round_trip_and_validation(client, world):  # type: ignore[n
 
 
 def _new_key(client, world, role: str) -> str:  # type: ignore[no-untyped-def]
-    r = client.post(f"{API}/app/registration-keys", headers={**world.h(world.admin), **ORIGIN}, json={"role": role, "note": "t"})
+    r = client.post(
+        f"{API}/app/registration-keys", headers={**world.h(world.admin), **ORIGIN}, json={"role": role, "note": "t"}
+    )
     assert r.status_code == 200, r.text
     assert r.json()["shownOnce"] is True
     return r.json()["key"]
@@ -290,15 +344,23 @@ def _new_key(client, world, role: str) -> str:  # type: ignore[no-untyped-def]
 
 def test_student_signup_with_key_then_confirm_code(client, world, db):  # type: ignore[no-untyped-def]
     key = _new_key(client, world, "student")
-    body = {"account_type": "student", "full_name": "New Student", "email": "new.student@campus-test.edu",
-            "password": "Long-enough-passphrase-1", "institution_id": str(world.inst.id), "registration_key": key}
+    body = {
+        "account_type": "student",
+        "full_name": "New Student",
+        "email": "new.student@campus-test.edu",
+        "password": "Long-enough-passphrase-1",
+        "institution_id": str(world.inst.id),
+        "registration_key": key,
+    }
     assert client.post(f"{API}/auth/signup", headers=ORIGIN, json=body).status_code == 202
     user = db.scalar(select(User).where(User.email == "new.student@campus-test.edu"))
     assert user is not None and user.email_verified_at is None
     assert _login(client, user.email, "Long-enough-passphrase-1").json()["error"]["code"] == "EMAIL_NOT_VERIFIED"
     delivery = db.scalar(select(NotificationDelivery).where(NotificationDelivery.to_address == user.email))
     code = delivery.body.split(" is ")[1][:6]
-    ok = client.post(f"{API}/auth/email-verification/confirm-code", headers=ORIGIN, json={"email": user.email, "code": code})
+    ok = client.post(
+        f"{API}/auth/email-verification/confirm-code", headers=ORIGIN, json={"email": user.email, "code": code}
+    )
     assert ok.status_code == 200
     assert _login(client, user.email, "Long-enough-passphrase-1").json()["status"] == "authenticated"
     used = db.scalar(select(RegistrationKey).where(RegistrationKey.institution_id == world.inst.id))
@@ -306,22 +368,36 @@ def test_student_signup_with_key_then_confirm_code(client, world, db):  # type: 
 
 
 def test_signup_with_bad_key_is_rejected(client, world):  # type: ignore[no-untyped-def]
-    body = {"account_type": "student", "full_name": "Nope", "email": "nope@campus-test.edu",
-            "password": "Long-enough-passphrase-1", "institution_id": str(world.inst.id), "registration_key": "STU-XXXX"}
+    body = {
+        "account_type": "student",
+        "full_name": "Nope",
+        "email": "nope@campus-test.edu",
+        "password": "Long-enough-passphrase-1",
+        "institution_id": str(world.inst.id),
+        "registration_key": "STU-XXXX",
+    }
     r = client.post(f"{API}/auth/signup", headers=ORIGIN, json=body)
     assert r.status_code == 400 and r.json()["error"]["code"] == "SIGNUP_CODE_INVALID"
 
 
 def test_signup_existing_email_gives_same_answer(client, world, db):  # type: ignore[no-untyped-def]
     key = _new_key(client, world, "student")
-    body = {"account_type": "student", "full_name": "Dup", "email": world.student.email,
-            "password": "Long-enough-passphrase-1", "institution_id": str(world.inst.id), "registration_key": key}
+    body = {
+        "account_type": "student",
+        "full_name": "Dup",
+        "email": world.student.email,
+        "password": "Long-enough-passphrase-1",
+        "institution_id": str(world.inst.id),
+        "registration_key": key,
+    }
     assert client.post(f"{API}/auth/signup", headers=ORIGIN, json=body).status_code == 202
     assert db.scalar(select(EmailVerificationToken).where(EmailVerificationToken.user_id == world.student.id)) is None
 
 
 def test_admin_cannot_issue_superadmin_key(client, world):  # type: ignore[no-untyped-def]
-    r = client.post(f"{API}/app/registration-keys", headers={**world.h(world.admin), **ORIGIN}, json={"role": "superadmin"})
+    r = client.post(
+        f"{API}/app/registration-keys", headers={**world.h(world.admin), **ORIGIN}, json={"role": "superadmin"}
+    )
     assert r.status_code == 403
 
 
@@ -334,11 +410,19 @@ def test_registration_key_revoke_then_delete(client, world):  # type: ignore[no-
 
 
 def test_guardian_signup_with_student_code_links_after_confirmation(client, world, db):  # type: ignore[no-untyped-def]
-    invite = client.post(f"{API}/app/family-invites", headers={**world.h(world.student), **ORIGIN},
-                         json={"guardianEmail": "mum@example.com", "relation": "Mother"}).json()
+    invite = client.post(
+        f"{API}/app/family-invites",
+        headers={**world.h(world.student), **ORIGIN},
+        json={"guardianEmail": "mum@example.com", "relation": "Mother"},
+    ).json()
     assert invite["status"] == "sent" and invite["shownOnce"] is True
-    body = {"account_type": "parent", "full_name": "Mum", "email": "mum@example.com",
-            "password": "Long-enough-passphrase-1", "guardian_code": invite["code"]}
+    body = {
+        "account_type": "parent",
+        "full_name": "Mum",
+        "email": "mum@example.com",
+        "password": "Long-enough-passphrase-1",
+        "guardian_code": invite["code"],
+    }
     assert client.post(f"{API}/auth/signup", headers=ORIGIN, json=body).status_code == 202
     guardian = db.scalar(select(User).where(User.email == "mum@example.com"))
     token = db.scalar(select(EmailVerificationToken).where(EmailVerificationToken.user_id == guardian.id))
@@ -361,5 +445,20 @@ def test_admin_screens_forbidden_for_students(client, world, path):  # type: ign
 def test_expired_access_token_rejected(client, world, db):  # type: ignore[no-untyped-def]
     from app.security import create_jwt
 
-    token = create_jwt(world.student.id, "access", timedelta(seconds=-60), {"sid": "00000000-0000-0000-0000-000000000000"})
+    token = create_jwt(
+        world.student.id, "access", timedelta(seconds=-60), {"sid": "00000000-0000-0000-0000-000000000000"}
+    )
     assert client.get(f"{API}/app/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_blank_secrets_are_treated_as_unset(monkeypatch):
+    from app.config import Settings
+
+    for name in ("LMS_JWT_SECRET", "LMS_TOKEN_PEPPER", "LMS_ENCRYPTION_KEY"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setenv("LMS_ENV", "development")
+    s = Settings(_env_file=None)
+    assert all(len(x.get_secret_value()) >= 32 for x in (s.jwt_secret, s.token_pepper, s.encryption_key))
+    monkeypatch.setenv("LMS_ENV", "production")
+    with pytest.raises(ValueError, match="LMS_JWT_SECRET"):
+        Settings(_env_file=None)

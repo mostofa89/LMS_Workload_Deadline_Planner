@@ -15,8 +15,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.database import session_factory
-from app.models import (
+from app.controllers.controller_helpers import ensure_system_roles
+from app.database import new_session
+from app.models.models import (
     Assessment,
     Course,
     Department,
@@ -30,14 +31,13 @@ from app.models import (
 )
 from app.security import hash_password
 from app.utils import utcnow
-from controllers.controllers import ensure_system_roles
 
 N_STUDENTS, N_SECTIONS, PER_STUDENT, PER_SECTION = 2000, 60, 6, 10
 
 
 def main() -> None:
     rnd = random.Random(7)
-    db = session_factory()()
+    db = new_session()
     roles = ensure_system_roles(db)
     inst = Institution(name="Load University (non-production)", slug="load-u", timezone="Asia/Dhaka")
     db.add(inst)

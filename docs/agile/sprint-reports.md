@@ -19,7 +19,7 @@ no critical bugs open.
 **Goal:** approved architecture and backlog. **Scope:** requirement analysis of `Document1.docx` and
 `LMSFULLSTACK.md` (25 features, 10 roles, 30 table groups, 4 ML models); SRS; UML; MVC design; ER model;
 API plan; V-model test plan; design system (navy/slate/teal tokens); repository layout.
-**V-model artefacts:** `srs.md`, `architecture.md`, `mvc-architecture.md`, `uml.md`, `database.md`,
+**V-model artefacts:** `srs.md`, `architecture.md`, `uml.md`, `database.md`,
 `testing.md`, `design-tokens.json`, ADRs 0001–0009, `assumptions.md`.
 **Review:** every brief requirement has an SRS ID and a planned test ID (`traceability.md`).
 **Retrospective:** *Keep* writing requirement IDs before code. *Improve* record assumptions as soon as the

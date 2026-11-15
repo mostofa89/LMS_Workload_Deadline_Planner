@@ -1,7 +1,7 @@
 # ADR-0011: One file per MVC layer
 
 Status: Accepted (2026-11-05). Supersedes the per-module folder layout described in earlier documents.
-Amended (2026-11-08): the backend files named below now live in `backend/app/models/`, `controllers/` and `views/` folders; see `mvc-architecture.md`.
+Amended (2026-11-08): the backend files named below now live in `backend/app/models/`, `controllers/` and `views/` folders; see `architecture.md`.
 Amended (2026-11-12): inside each layer file the code is now ordered by feature, not by domain: a SHARED section, then one
 banner per feature F1 … F25, then the extra features (F26–F31, ML), and in `views.py` the `ROUTERS` list last. Every route
 carries a `# Feature Fx` comment. The move kept behaviour unchanged: identical OpenAPI document, same route order wherever
@@ -21,4 +21,4 @@ diffing the OpenAPI documents), the database schema is unchanged by the move, an
 **Consequences.** Fewer files to navigate for a course project and a single place per layer. The files are
 large (`controllers.py` ≈ 9,500 lines, `views.py` ≈ 4,100), so editors' outline/symbol search is the way to
 navigate; merge conflicts are more likely if several people edit the same layer at once. Layer rules
-(`mvc-architecture.md`) are unchanged and still enforced in review.
+(`architecture.md`) are unchanged and still enforced in review.

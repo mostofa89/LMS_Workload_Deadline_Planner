@@ -122,19 +122,32 @@ def client(db: Session) -> Iterator[TestClient]:
 
 
 def make_user(
-    db: Session, inst: Institution, name: str, roles: list[tuple[str, str, uuid.UUID | None]], role_rows: dict[str, Any],
-    granted: list[str] | None = None, verified: bool = True, **prefs: Any,
+    db: Session,
+    inst: Institution,
+    name: str,
+    roles: list[tuple[str, str, uuid.UUID | None]],
+    role_rows: dict[str, Any],
+    granted: list[str] | None = None,
+    verified: bool = True,
+    **prefs: Any,
 ) -> User:
     user = User(
-        institution_id=inst.id, email=f"{name.lower().replace(' ', '.')}@campus-test.edu", full_name=name,
-        password_hash=_PASSWORD_HASH, timezone="Asia/Dhaka", email_verified_at=utcnow() if verified else None,
+        institution_id=inst.id,
+        email=f"{name.lower().replace(' ', '.')}@campus-test.edu",
+        full_name=name,
+        password_hash=_PASSWORD_HASH,
+        timezone="Asia/Dhaka",
+        email_verified_at=utcnow() if verified else None,
     )
     db.add(user)
     db.flush()
     db.add(UserPreferences(user_id=user.id, **prefs))
     for key, scope_type, scope_id in roles:
         grant = UserRole(
-            user_id=user.id, role_id=role_rows[key].id, scope_type=scope_type, scope_id=scope_id,
+            user_id=user.id,
+            role_id=role_rows[key].id,
+            scope_type=scope_type,
+            scope_id=scope_id,
             granted_capabilities=granted if key == "teaching_assistant" else None,
         )
         db.add(grant)
@@ -151,13 +164,27 @@ def auth_headers(db: Session, user: User) -> dict[str, str]:
 
 
 def make_assessment(
-    db: Session, section: Section, *, kind: str = "assignment", weight: float = 10, due: datetime | None = None,
-    effort: float = 5, state: str = "published", release: datetime | None = None, title: str | None = None,
+    db: Session,
+    section: Section,
+    *,
+    kind: str = "assignment",
+    weight: float = 10,
+    due: datetime | None = None,
+    effort: float = 5,
+    state: str = "published",
+    release: datetime | None = None,
+    title: str | None = None,
 ) -> Assessment:
     a = Assessment(
-        institution_id=section.course.institution_id, section_id=section.id, kind=kind,
-        title=title or f"{kind.title()} {uuid.uuid4().hex[:4]}", due_at=due or utcnow() + timedelta(days=5),
-        weight=weight, estimated_effort_hours=effort, state=state, release_at=release,
+        institution_id=section.course.institution_id,
+        section_id=section.id,
+        kind=kind,
+        title=title or f"{kind.title()} {uuid.uuid4().hex[:4]}",
+        due_at=due or utcnow() + timedelta(days=5),
+        weight=weight,
+        estimated_effort_hours=effort,
+        state=state,
+        release_at=release,
         published_at=utcnow() if state == "published" else None,
     )
     db.add(a)
@@ -181,23 +208,50 @@ def world(db: Session) -> SimpleNamespace:
     db.flush()
     cohort = Cohort(institution_id=inst.id, program_id=prog.id, code="2024", name="Intake 2024")
     today = utcnow().date()
-    term = Term(institution_id=inst.id, code="T1", name="Current Term", start_date=today - timedelta(days=30),
-                end_date=today + timedelta(days=90))
+    term = Term(
+        institution_id=inst.id,
+        code="T1",
+        name="Current Term",
+        start_date=today - timedelta(days=30),
+        end_date=today + timedelta(days=90),
+    )
     db.add_all([cohort, term])
     db.flush()
-    c1 = Course(institution_id=inst.id, department_id=dept.id, term_id=term.id, code="CSE470", title="Software Engineering")
-    c2 = Course(institution_id=inst.id, department_id=dept.id, term_id=term.id, code="CSE422", title="Artificial Intelligence")
+    c1 = Course(
+        institution_id=inst.id, department_id=dept.id, term_id=term.id, code="CSE470", title="Software Engineering"
+    )
+    c2 = Course(
+        institution_id=inst.id, department_id=dept.id, term_id=term.id, code="CSE422", title="Artificial Intelligence"
+    )
     c3 = Course(institution_id=inst.id, department_id=dept2.id, term_id=term.id, code="EEE101", title="Circuits")
     db.add_all([c1, c2, c3])
     db.flush()
-    s1 = Section(course_id=c1.id, code="01", cohort_id=cohort.id,
-                 schedule=[{"weekday": 0, "start": "09:00", "end": "10:30", "room": "UB-101"}])
+    s1 = Section(
+        course_id=c1.id,
+        code="01",
+        cohort_id=cohort.id,
+        schedule=[{"weekday": 0, "start": "09:00", "end": "10:30", "room": "UB-101"}],
+    )
     s2 = Section(course_id=c2.id, code="01", cohort_id=cohort.id, schedule=[])
     s3 = Section(course_id=c3.id, code="01", cohort_id=None, schedule=[])
     db.add_all([s1, s2, s3])
     db.flush()
-    w = SimpleNamespace(inst=inst, inst2=inst2, dept=dept, dept2=dept2, program=prog, cohort=cohort, term=term,
-                        c1=c1, c2=c2, c3=c3, s1=s1, s2=s2, s3=s3, roles=roles)
+    w = SimpleNamespace(
+        inst=inst,
+        inst2=inst2,
+        dept=dept,
+        dept2=dept2,
+        program=prog,
+        cohort=cohort,
+        term=term,
+        c1=c1,
+        c2=c2,
+        c3=c3,
+        s1=s1,
+        s2=s2,
+        s3=s3,
+        roles=roles,
+    )
 
     def mk(name: str, grants: list[tuple[str, str, uuid.UUID | None]], **kw: Any) -> User:
         return make_user(db, inst, name, grants, roles, **kw)
@@ -206,8 +260,11 @@ def world(db: Session) -> SimpleNamespace:
     w.superadmin = mk("Sam Superadmin", [("superadmin", "institution", None)])
     w.instructor = mk("Ivan Instructor", [("instructor", "section", s1.id)])
     w.instructor2 = mk("Iris Instructor", [("instructor", "section", s2.id)])
-    w.ta = mk("Tara Assistant", [("teaching_assistant", "section", s1.id)],
-              granted=["course.read", "assessment.read", "submission.read"])
+    w.ta = mk(
+        "Tara Assistant",
+        [("teaching_assistant", "section", s1.id)],
+        granted=["course.read", "assessment.read", "submission.read"],
+    )
     w.coordinator = mk("Cora Coordinator", [("coordinator", "program", prog.id)])
     w.dept_head = mk("Dev Head", [("department_head", "department", dept.id)])
     w.advisor = mk("Avi Advisor", [("advisor", "institution", None)])
@@ -228,11 +285,17 @@ def world(db: Session) -> SimpleNamespace:
     db.flush()
     w.h = lambda u: auth_headers(db, u)
 
-    def link(consent: bool = True, verified: bool = True, fields: list[str] | None = None, notify: bool = False) -> GuardianLink:
+    def link(
+        consent: bool = True, verified: bool = True, fields: list[str] | None = None, notify: bool = False
+    ) -> GuardianLink:
         row = GuardianLink(
-            guardian_id=w.guardian.id, student_id=w.student.id, status="active",
-            student_consented_at=utcnow() if consent else None, verified_at=utcnow() if verified else None,
-            permitted_fields=fields or ["deadlines", "workload_level"], notify=notify,
+            guardian_id=w.guardian.id,
+            student_id=w.student.id,
+            status="active",
+            student_consented_at=utcnow() if consent else None,
+            verified_at=utcnow() if verified else None,
+            permitted_fields=fields or ["deadlines", "workload_level"],
+            notify=notify,
         )
         db.add(row)
         db.flush()

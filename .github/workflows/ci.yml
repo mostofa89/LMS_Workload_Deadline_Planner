@@ -20,17 +20,11 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
-      redis:
-        image: redis:7.4
-        ports: ["6379:6379"]
-        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
-    defaults:
       run:
         working-directory: backend
     env:
       LMS_ENV: test
       LMS_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/lms_test
-      LMS_REDIS_URL: redis://localhost:6379/15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -54,7 +48,7 @@ jobs:
           alembic upgrade head
           alembic check
           alembic downgrade base
-      - name: Tests (incl. upgrade 0001 -> head and a real Celery worker on Redis)
+      - name: Tests (API, features, worker jobs, frontend contract)
         run: pytest -q
       - name: Export OpenAPI and fail if docs/openapi.json is stale
         run: |
@@ -98,14 +92,8 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
-      redis:
-        image: redis:7.4
-        ports: ["6379:6379"]
-        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
-    env:
       E2E_PYTHON: python
       E2E_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/lms_e2e
-      E2E_REDIS_URL: redis://localhost:6379/3
       LMS_DEMO_SKIP_ML: "1"
     steps:
       - uses: actions/checkout@v4
@@ -133,7 +121,7 @@ jobs:
           retention-days: 7
 
   compose:
-    # Builds every image and boots the full stack; checks /ready and the workers.
+    # Builds every image and boots the full stack; checks /ready and the worker.
     runs-on: ubuntu-24.04
     needs: [backend, frontend]
     steps:
@@ -147,14 +135,13 @@ jobs:
           sed -i "s|^LMS_JWT_SECRET=.*|LMS_JWT_SECRET=$(openssl rand -hex 32)|" .env
           sed -i "s|^LMS_TOKEN_PEPPER=.*|LMS_TOKEN_PEPPER=$(openssl rand -hex 32)|" .env
           sed -i "s|^LMS_ENCRYPTION_KEY=.*|LMS_ENCRYPTION_KEY=$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')|" .env
-      - run: docker compose up -d --build --wait --wait-timeout 300 db redis api worker worker-ml web proxy
-      - run: docker compose up -d beat
+      - run: docker compose up -d --build --wait --wait-timeout 300 db api worker web proxy
       - run: curl -fsS http://localhost:8080/api/v1/ready
       - run: curl -fsS -o /dev/null http://localhost:8080/
       - name: No session, no data; demo sign-in is off in production
         run: |
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/v1/app/courses)" = 401
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"role":"admin"}' http://localhost:8080/api/v1/auth/demo-token)" = 404
-      - run: docker compose exec -T worker celery -A app.worker inspect ping --timeout 10
+      - run: docker compose exec -T worker python -m app.worker --once
       - if: always()
         run: docker compose logs --no-color --tail 200

@@ -1,9 +1,9 @@
 """Command-line seeding: built-in roles, first-run bootstrap (institution + admin key), non-production demo data.
 
-    python -m app.seed roles
-    python -m app.seed bootstrap --slug example --name "Example University"
-    python -m app.seed demo        (refuses to run in production)
-    python -m app.seed more        (extra demo content)
+python -m app.seed roles
+python -m app.seed bootstrap --slug example --name "Example University"
+python -m app.seed demo        (refuses to run in production)
+python -m app.seed more        (extra demo content)
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from app.constants import STAFF_SIGNUP_ROLES
 from app.controllers import ml
 from app.controllers.controller_helpers import ensure_system_roles
 from app.controllers.controller_helpers import sync_teaching_assignment as sync_assignment
-from app.controllers.controllers import train_model
+from app.controllers.controllers import activate_models, train_model
 from app.controllers.formatting import ROLE_KEY_PREFIX, human_code, normalize_code_text
 from app.database import new_session
 from app.models.models import (
@@ -130,9 +130,19 @@ def bootstrap_main() -> None:
             db.flush()
             print(f"Created institution {a.name!r} ({a.slug}).")
         raw = ROLE_KEY_PREFIX.get(a.role, "KEY") + "-" + human_code(6)
-        db.add(RegistrationKey(institution_id=inst.id, role_key=a.role, scope_type="institution", scope_id=None,
-                               label="bootstrap (CLI)", key_hash=token_digest("regkey:" + normalize_code_text(raw)),
-                               key_hint=raw[-4:], max_uses=1, expires_at=utcnow() + timedelta(days=a.days)))
+        db.add(
+            RegistrationKey(
+                institution_id=inst.id,
+                role_key=a.role,
+                scope_type="institution",
+                scope_id=None,
+                label="bootstrap (CLI)",
+                key_hash=token_digest("regkey:" + normalize_code_text(raw)),
+                key_hint=raw[-4:],
+                max_uses=1,
+                expires_at=utcnow() + timedelta(days=a.days),
+            )
+        )
         db.commit()
         print(f"Single-use {a.role} registration key (valid {a.days} days, shown once):\n\n    {raw}\n")
         print("Sign up at <your app>/signup -> Staff, enter this key, then confirm your email.")
@@ -897,9 +907,9 @@ def more_main() -> None:
     ]
     made: list[Assessment] = []
     for code, kind, title, days, weight, effort, state in plan:
-        s = by_code.get(code)
-        if s is None:
+        if code not in by_code:
             continue
+        s = by_code[code]
         a = Assessment(
             institution_id=inst.id,
             section_id=s.id,
@@ -1051,8 +1061,8 @@ def more_main() -> None:
         ("CSE331", "Guest lecture on Thursday", "Dr. Rao will talk about formal verification in industry.", False, 0),
         ("CSE470", "Final demo schedule", "Demo slots will open next week; book one per team.", False, 3),
     ]:
-        s = by_code.get(code)
-        if s is not None:
+        if code in by_code:
+            s = by_code[code]
             db.add(
                 Announcement(
                     institution_id=inst.id,
@@ -1141,13 +1151,39 @@ def more_main() -> None:
     print(f"Password for every new account: {password}")
 
 
+def activate_models_main() -> None:
+    """Activate the newest gate-passing candidate of each model (all tasks, or the ones named)."""
+    ap = argparse.ArgumentParser(prog="python -m app.seed activate-models")
+    ap.add_argument("tasks", nargs="*", help=f"any of: {', '.join(ml.TRAINERS)} (default: all)")
+    tasks = ap.parse_args().tasks or None
+    unknown = sorted(set(tasks or []) - set(ml.TRAINERS))
+    if unknown:
+        ap.error(f"unknown task(s): {', '.join(unknown)}")
+    with new_session() as db:
+        done = activate_models(db, tasks)
+        db.commit()
+    for task, version in done.items():
+        print(f"activated {task} v{version} (trained on synthetic data)")
+    skipped = sorted(set(tasks or ml.TRAINERS) - set(done))
+    if skipped:
+        print("left unchanged (no gate-passing candidate):", ", ".join(skipped))
+
+
 def main() -> None:
     """python -m app.seed roles | bootstrap ... | demo | more"""
     import sys
 
-    commands = {"roles": roles_main, "bootstrap": bootstrap_main, "demo": demo_main, "more": more_main}
+    commands = {
+        "roles": roles_main,
+        "bootstrap": bootstrap_main,
+        "demo": demo_main,
+        "more": more_main,
+        "activate-models": activate_models_main,
+    }
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
-        raise SystemExit("usage: python -m app.seed roles | bootstrap --slug S [--name N] | demo | more")
+        raise SystemExit(
+            "usage: python -m app.seed roles | bootstrap --slug S [--name N] | demo | more | activate-models [TASK ...]"
+        )
     cmd = sys.argv.pop(1)
     commands[cmd]()
 
@@ -1266,7 +1302,7 @@ def add_ui_demo_content(
         for st in students[: rnd.randint(2, 6)]:
             db.add(DiscussionLike(user_id=st.id, thread_id=t.id))
     # Direct messages.
-    for a, b, subject, lines in [
+    for first, second, subject, lines in [
         (
             students[0],
             instructors[0],
@@ -1279,14 +1315,14 @@ def add_ui_demo_content(
         (advisor, students[0], "Check-in", [(0, "Hi Amara, how is the week looking with the two project deadlines?")]),
     ]:
         c = Conversation(institution_id=institution_id, subject=subject, last_message_at=now)
-        c.members = [ConversationMember(user_id=a.id, last_read_at=now), ConversationMember(user_id=b.id)]
+        c.members = [ConversationMember(user_id=first.id, last_read_at=now), ConversationMember(user_id=second.id)]
         db.add(c)
         db.flush()
         for i, (who, text) in enumerate(lines):
             db.add(
                 Message(
                     conversation_id=c.id,
-                    sender_id=(a, b)[who].id,
+                    sender_id=(first, second)[who].id,
                     body=text,
                     sent_at=now - timedelta(hours=len(lines) - i),
                 )

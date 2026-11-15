@@ -17,7 +17,7 @@ from app.models.models import (
     Submission,
 )
 from app.utils import utcnow
-from tests.conftest import API, make_assessment
+from tests.conftest import API, PASSWORD, make_assessment
 
 ORIGIN = {"Origin": "http://testserver"}
 
@@ -84,47 +84,84 @@ def test_roster_enroll_and_drop(client, world, db):  # type: ignore[no-untyped-d
     assert r.status_code == 201
     bad = client.post(f"{API}/sections/{world.s1.id}/enrollments", headers=h, json={"email": world.ta.email})
     assert bad.status_code == 422 and bad.json()["error"]["code"] == "NOT_A_STUDENT"
-    assert client.delete(f"{API}/sections/{world.s1.id}/enrollments/{world.other_student.id}", headers=h).status_code == 204
+    assert (
+        client.delete(f"{API}/sections/{world.s1.id}/enrollments/{world.other_student.id}", headers=h).status_code
+        == 204
+    )
 
 
 def test_csv_import_is_all_or_nothing(client, world, db):  # type: ignore[no-untyped-def]
     h = hdr(world, world.instructor)
     csv = f"email\n{world.other_student.email}\nnot-an-email\n".encode()
-    r = client.post(f"{API}/sections/{world.s1.id}/enrollments/import", headers=h, files={"file": ("r.csv", csv, "text/csv")})
+    r = client.post(
+        f"{API}/sections/{world.s1.id}/enrollments/import", headers=h, files={"file": ("r.csv", csv, "text/csv")}
+    )
     report = r.json()
     assert report["applied"] is False and report["errors"][0]["row"] == 3
     good = f"email\n{world.other_student.email}\n{world.students[1].email}\n".encode()
-    report = client.post(f"{API}/sections/{world.s1.id}/enrollments/import", headers=h,
-                         files={"file": ("r.csv", good, "text/csv")}).json()
+    report = client.post(
+        f"{API}/sections/{world.s1.id}/enrollments/import", headers=h, files={"file": ("r.csv", good, "text/csv")}
+    ).json()
     assert report == {"applied": True, "total_rows": 2, "enrolled": 1, "already_enrolled": 1, "errors": []}
-    assert db.scalar(select(Enrollment).where(Enrollment.student_id == world.other_student.id,
-                                              Enrollment.section_id == world.s1.id)).source == "csv"
+    assert (
+        db.scalar(
+            select(Enrollment).where(
+                Enrollment.student_id == world.other_student.id, Enrollment.section_id == world.s1.id
+            )
+        ).source
+        == "csv"
+    )
 
 
 def test_staff_assignment_rules(client, world):  # type: ignore[no-untyped-def]
     h = hdr(world, world.instructor)
-    instr = client.put(f"{API}/sections/{world.s1.id}/staff", headers=h,
-                       json={"email": world.instructor2.email, "role_key": "instructor"})
+    instr = client.put(
+        f"{API}/sections/{world.s1.id}/staff",
+        headers=h,
+        json={"email": world.instructor2.email, "role_key": "instructor"},
+    )
     assert instr.status_code == 403  # only course managers assign instructors
-    ta = client.put(f"{API}/sections/{world.s1.id}/staff", headers=h,
-                    json={"email": world.advisor.email, "role_key": "teaching_assistant", "granted_capabilities": ["course.read"]})
+    ta = client.put(
+        f"{API}/sections/{world.s1.id}/staff",
+        headers=h,
+        json={"email": world.advisor.email, "role_key": "teaching_assistant", "granted_capabilities": ["course.read"]},
+    )
     assert ta.status_code == 200 and ta.json()["granted_capabilities"] == ["course.read"]
     admin = hdr(world, world.admin)
-    assert client.put(f"{API}/sections/{world.s1.id}/staff", headers=admin,
-                      json={"email": world.instructor2.email, "role_key": "instructor"}).status_code == 200
+    assert (
+        client.put(
+            f"{API}/sections/{world.s1.id}/staff",
+            headers=admin,
+            json={"email": world.instructor2.email, "role_key": "instructor"},
+        ).status_code
+        == 200
+    )
     staff = client.get(f"{API}/sections/{world.s1.id}/staff", headers=admin).json()
     assert {s["full_name"] for s in staff} >= {"Ivan Instructor", "Iris Instructor", "Avi Advisor"}
-    assert client.delete(f"{API}/sections/{world.s1.id}/staff/{world.advisor.id}?role_key=teaching_assistant",
-                         headers=h).status_code == 204
+    assert (
+        client.delete(
+            f"{API}/sections/{world.s1.id}/staff/{world.advisor.id}?role_key=teaching_assistant", headers=h
+        ).status_code
+        == 204
+    )
 
 
 def test_terms_holidays_and_archive(client, world):  # type: ignore[no-untyped-def]
     h = hdr(world, world.registrar)
-    created = client.post(f"{API}/terms", headers=h, json={"code": "S27", "name": "Spring 2027",
-                                                            "start_date": "2027-02-01", "end_date": "2027-06-01"})
+    created = client.post(
+        f"{API}/terms",
+        headers=h,
+        json={"code": "S27", "name": "Spring 2027", "start_date": "2027-02-01", "end_date": "2027-06-01"},
+    )
     assert created.status_code == 201
-    assert client.post(f"{API}/terms", headers=h, json={"code": "S27", "name": "x", "start_date": "2027-02-01",
-                                                        "end_date": "2027-06-01"}).status_code == 409
+    assert (
+        client.post(
+            f"{API}/terms",
+            headers=h,
+            json={"code": "S27", "name": "x", "start_date": "2027-02-01", "end_date": "2027-06-01"},
+        ).status_code
+        == 409
+    )
     term_id = created.json()["id"]
     assert client.patch(f"{API}/terms/{term_id}", headers=h, json={"name": "Spring '27"}).json()["name"] == "Spring '27"
     holiday = client.post(f"{API}/holidays", headers=h, json={"day": "2027-03-26", "name": "Independence Day"})
@@ -135,25 +172,55 @@ def test_terms_holidays_and_archive(client, world):  # type: ignore[no-untyped-d
     archived = client.post(f"{API}/terms/{world.term.id}/archive", headers=h).json()
     assert archived["status"] == "archived"
     # Archived terms are read-only.
-    r = client.post(f"{API}/sections/{world.s1.id}/enrollments", headers=hdr(world, world.instructor),
-                    json={"email": world.other_student.email})
+    r = client.post(
+        f"{API}/sections/{world.s1.id}/enrollments",
+        headers=hdr(world, world.instructor),
+        json={"email": world.other_student.email},
+    )
     assert r.status_code == 409 and r.json()["error"]["code"] == "TERM_ARCHIVED"
-    assert client.post(f"{API}/terms", headers=hdr(world, world.student), json={"code": "X", "name": "x",
-                       "start_date": "2027-02-01", "end_date": "2027-06-01"}).status_code == 403
+    assert (
+        client.post(
+            f"{API}/terms",
+            headers=hdr(world, world.student),
+            json={"code": "X", "name": "x", "start_date": "2027-02-01", "end_date": "2027-06-01"},
+        ).status_code
+        == 403
+    )
 
 
 def test_course_management_by_admin(client, world):  # type: ignore[no-untyped-def]
     h = hdr(world, world.admin)
-    course = client.post(f"{API}/courses", headers=h, json={"department_id": str(world.dept.id), "term_id": str(world.term.id),
-                                                              "code": "CSE999", "title": "Capstone"})
+    course = client.post(
+        f"{API}/courses",
+        headers=h,
+        json={
+            "department_id": str(world.dept.id),
+            "term_id": str(world.term.id),
+            "code": "CSE999",
+            "title": "Capstone",
+        },
+    )
     assert course.status_code == 201
-    section = client.post(f"{API}/courses/{course.json()['id']}/sections", headers=h, json={"code": "02", "cohort_id": None,
-                          "schedule": [{"weekday": 1, "start": "10:00", "end": "11:30", "room": "R1"}]})
+    section = client.post(
+        f"{API}/courses/{course.json()['id']}/sections",
+        headers=h,
+        json={
+            "code": "02",
+            "cohort_id": None,
+            "schedule": [{"weekday": 1, "start": "10:00", "end": "11:30", "room": "R1"}],
+        },
+    )
     assert section.status_code == 201 and section.json()["course_code"] == "CSE999"
     listed = client.get(f"{API}/courses", headers=h).json()
     assert any(c["code"] == "CSE999" and len(c["sections"]) == 1 for c in listed)
-    assert client.post(f"{API}/courses", headers=hdr(world, world.instructor), json={
-        "department_id": str(world.dept.id), "term_id": str(world.term.id), "code": "X", "title": "X"}).status_code == 403
+    assert (
+        client.post(
+            f"{API}/courses",
+            headers=hdr(world, world.instructor),
+            json={"department_id": str(world.dept.id), "term_id": str(world.term.id), "code": "X", "title": "X"},
+        ).status_code
+        == 403
+    )
     assert client.get(f"{API}/departments", headers=h).status_code == 200
     assert client.get(f"{API}/cohorts", headers=h).json()[0]["code"] == "2024"
 
@@ -169,9 +236,18 @@ def test_semester(client, world):  # type: ignore[no-untyped-def]
 
 
 def _create(client, world, **over):  # type: ignore[no-untyped-def]
-    body = {"courseId": str(world.s1.id), "title": "Lab 1", "type": "assignment",
-            "dueAt": (utcnow() + timedelta(days=10)).isoformat(), "estimatedHours": 4, "maxMarks": 50,
-            "weightage": 10, "latePolicy": "per_day_10", "publish": True, **over}
+    body = {
+        "courseId": str(world.s1.id),
+        "title": "Lab 1",
+        "type": "assignment",
+        "dueAt": (utcnow() + timedelta(days=10)).isoformat(),
+        "estimatedHours": 4,
+        "maxMarks": 50,
+        "weightage": 10,
+        "latePolicy": "per_day_10",
+        "publish": True,
+        **over,
+    }
     return client.post(f"{API}/app/assessments", headers=hdr(world, world.instructor), json=body)
 
 
@@ -179,8 +255,14 @@ def test_create_and_publish_notifies_students(client, world, db):  # type: ignor
     r = _create(client, world)
     assert r.status_code == 201, r.text
     assert r.json()["status"] == "published" and r.json()["latePolicy"].startswith("−10% per day")
-    assert db.scalar(select(Notification).where(Notification.user_id == world.student.id,
-                                                Notification.kind == "assessment_published")) is not None
+    assert (
+        db.scalar(
+            select(Notification).where(
+                Notification.user_id == world.student.id, Notification.kind == "assessment_published"
+            )
+        )
+        is not None
+    )
     rows = client.get(f"{API}/app/assessments", headers=world.h(world.instructor)).json()
     assert rows[0]["totalStudents"] == 12
 
@@ -217,10 +299,15 @@ def test_reschedule_needs_confirmation_and_version(client, world, db):  # type: 
     a = make_assessment(db, world.s1, title="Essay")
     h = hdr(world, world.instructor)
     new_due = (a.due_at + timedelta(days=2)).isoformat()
-    first = client.patch(f"{API}/assessments/{a.id}", headers=h, json={"expected_version": a.version, "due_at": new_due})
+    first = client.patch(
+        f"{API}/assessments/{a.id}", headers=h, json={"expected_version": a.version, "due_at": new_due}
+    )
     assert first.status_code == 409 and first.json()["error"]["code"] == "RESCHEDULE_CONFIRMATION_REQUIRED"
-    ok = client.patch(f"{API}/assessments/{a.id}", headers=h,
-                      json={"expected_version": a.version, "due_at": new_due, "confirm_reschedule": True})
+    ok = client.patch(
+        f"{API}/assessments/{a.id}",
+        headers=h,
+        json={"expected_version": a.version, "due_at": new_due, "confirm_reschedule": True},
+    )
     assert ok.status_code == 200 and ok.json()["version"] == 2
     stale = client.patch(f"{API}/assessments/{a.id}", headers=h, json={"expected_version": 1, "title": "x"})
     assert stale.status_code == 409 and stale.json()["error"]["code"] == "VERSION_CONFLICT"
@@ -234,7 +321,9 @@ def test_ta_without_capability_cannot_create(client, world):  # type: ignore[no-
 
 def test_cancel_hides_from_students(client, world, db):  # type: ignore[no-untyped-def]
     a = make_assessment(db, world.s1, title="Gone")
-    r = client.post(f"{API}/assessments/{a.id}/cancel", headers=hdr(world, world.instructor), json={"reason": "Moved to next term"})
+    r = client.post(
+        f"{API}/assessments/{a.id}/cancel", headers=hdr(world, world.instructor), json={"reason": "Moved to next term"}
+    )
     assert r.json()["state"] == "canceled"
     assert client.get(f"{API}/app/assignments", headers=world.h(world.student)).json() == []
 
@@ -267,9 +356,15 @@ def test_guardian_sees_shared_deadlines_only(client, world, db):  # type: ignore
 
 
 def _request(client, world, a, days=2):  # type: ignore[no-untyped-def]
-    return client.post(f"{API}/app/extensions", headers=hdr(world, world.student), json={
-        "assignmentId": str(a.id), "requestedDeadline": (a.due_at + timedelta(days=days)).isoformat(),
-        "reason": "Medical appointment"})
+    return client.post(
+        f"{API}/app/extensions",
+        headers=hdr(world, world.student),
+        json={
+            "assignmentId": str(a.id),
+            "requestedDeadline": (a.due_at + timedelta(days=days)).isoformat(),
+            "reason": "Medical appointment",
+        },
+    )
 
 
 def test_extension_approval_moves_due_date(client, world, db):  # type: ignore[no-untyped-def]
@@ -278,47 +373,75 @@ def test_extension_approval_moves_due_date(client, world, db):  # type: ignore[n
     assert req.status_code == 201 and req.json()["status"] == "pending"
     rid = req.json()["id"]
     assert _request(client, world, a).json()["error"]["code"] == "EXTENSION_ALREADY_OPEN"
-    short = client.post(f"{API}/app/extensions/{rid}/review", headers=hdr(world, world.instructor),
-                        json={"decision": "approved", "comment": "ok"})
+    short = client.post(
+        f"{API}/app/extensions/{rid}/review",
+        headers=hdr(world, world.instructor),
+        json={"decision": "approved", "comment": "ok"},
+    )
     assert short.status_code == 422  # comment too short
-    ok = client.post(f"{API}/app/extensions/{rid}/review", headers=hdr(world, world.instructor),
-                     json={"decision": "approved", "comment": "Approved, get well soon"})
+    ok = client.post(
+        f"{API}/app/extensions/{rid}/review",
+        headers=hdr(world, world.instructor),
+        json={"decision": "approved", "comment": "Approved, get well soon"},
+    )
     assert ok.json()["status"] == "approved" and ok.json()["reviewedBy"] == "Ivan Instructor"
     override = db.scalar(select(DueDateOverride).where(DueDateOverride.assessment_id == a.id))
     assert override is not None and override.student_id == world.student.id
     card = client.get(f"{API}/app/assignments/{a.id}", headers=world.h(world.student)).json()
     assert card["extendedDeadline"] is not None
-    again = client.post(f"{API}/app/extensions/{rid}/review", headers=hdr(world, world.instructor),
-                        json={"decision": "rejected", "comment": "Changed my mind"})
+    again = client.post(
+        f"{API}/app/extensions/{rid}/review",
+        headers=hdr(world, world.instructor),
+        json={"decision": "rejected", "comment": "Changed my mind"},
+    )
     assert again.status_code == 409
 
 
 def test_long_extension_needs_coordinator(client, world, db):  # type: ignore[no-untyped-def]
     a = make_assessment(db, world.s1, title="Long")
     rid = _request(client, world, a, days=14).json()["id"]
-    step = client.post(f"{API}/app/extensions/{rid}/review", headers=hdr(world, world.instructor),
-                       json={"decision": "approved", "comment": "Fine by me"}).json()
+    step = client.post(
+        f"{API}/app/extensions/{rid}/review",
+        headers=hdr(world, world.instructor),
+        json={"decision": "approved", "comment": "Fine by me"},
+    ).json()
     assert step["stage"] == "pending_coordinator"
-    final = client.post(f"{API}/app/extensions/{rid}/review", headers=hdr(world, world.coordinator),
-                        json={"decision": "approved", "comment": "Coordinator approves"})
+    final = client.post(
+        f"{API}/app/extensions/{rid}/review",
+        headers=hdr(world, world.coordinator),
+        json={"decision": "approved", "comment": "Coordinator approves"},
+    )
     assert final.json()["status"] == "approved"
 
 
 def test_counter_offer_and_withdraw(client, world, db):  # type: ignore[no-untyped-def]
     a = make_assessment(db, world.s1)
     rid = _request(client, world, a).json()["id"]
-    counter = client.post(f"{API}/app/extensions/{rid}/review", headers=hdr(world, world.instructor), json={
-        "decision": "counter_offered", "comment": "One day only", "approvedDeadline": (a.due_at + timedelta(days=1)).isoformat()})
+    counter = client.post(
+        f"{API}/app/extensions/{rid}/review",
+        headers=hdr(world, world.instructor),
+        json={
+            "decision": "counter_offered",
+            "comment": "One day only",
+            "approvedDeadline": (a.due_at + timedelta(days=1)).isoformat(),
+        },
+    )
     assert counter.json()["status"] == "counter_offered"
-    assert client.post(f"{API}/app/extensions/{rid}/withdraw", headers=hdr(world, world.student)).json()["status"] == "withdrawn"
+    assert (
+        client.post(f"{API}/app/extensions/{rid}/withdraw", headers=hdr(world, world.student)).json()["status"]
+        == "withdrawn"
+    )
     assert client.post(f"{API}/app/extensions/{rid}/withdraw", headers=hdr(world, world.student)).status_code == 409
 
 
 def test_other_instructor_cannot_review(client, world, db):  # type: ignore[no-untyped-def]
     a = make_assessment(db, world.s1)
     rid = _request(client, world, a).json()["id"]
-    r = client.post(f"{API}/app/extensions/{rid}/review", headers=hdr(world, world.instructor2),
-                    json={"decision": "approved", "comment": "Not my course"})
+    r = client.post(
+        f"{API}/app/extensions/{rid}/review",
+        headers=hdr(world, world.instructor2),
+        json={"decision": "approved", "comment": "Not my course"},
+    )
     assert r.status_code == 403
     assert all(x["id"] != rid for x in client.get(f"{API}/app/extensions", headers=world.h(world.instructor2)).json())
 
@@ -328,13 +451,25 @@ def test_advisor_review_notifies_instructor(client, world, db):  # type: ignore[
     rid = _request(client, world, a).json()["id"]
     listed = client.get(f"{API}/app/advisees/extensions", headers=world.h(world.advisor)).json()
     assert [x["id"] for x in listed] == [rid]
-    r = client.post(f"{API}/app/extensions/{rid}/advise", headers=hdr(world, world.advisor),
-                    json={"recommendation": "support", "comment": "Student has a documented condition"})
+    r = client.post(
+        f"{API}/app/extensions/{rid}/advise",
+        headers=hdr(world, world.advisor),
+        json={"recommendation": "support", "comment": "Student has a documented condition"},
+    )
     assert r.status_code == 200 and r.json()["comments"][-1]["role"] == "advisor"
-    assert db.scalar(select(Notification).where(Notification.user_id == world.instructor.id,
-                                                Notification.kind == "extension_reviewed")) is not None
-    stranger = client.post(f"{API}/app/extensions/{rid}/advise", headers=hdr(world, world.helpdesk),
-                           json={"recommendation": "info", "comment": "Not disputed yet"})
+    assert (
+        db.scalar(
+            select(Notification).where(
+                Notification.user_id == world.instructor.id, Notification.kind == "extension_reviewed"
+            )
+        )
+        is not None
+    )
+    stranger = client.post(
+        f"{API}/app/extensions/{rid}/advise",
+        headers=hdr(world, world.helpdesk),
+        json={"recommendation": "info", "comment": "Not disputed yet"},
+    )
     assert stranger.status_code == 404
 
 
@@ -355,11 +490,17 @@ def test_on_time_submission_and_grading(client, world, db):  # type: ignore[no-u
     assert sub.status_code == 201 and sub.json()["onTime"] is True
     queue = client.get(f"{API}/app/grading-queue", headers=world.h(world.instructor)).json()
     assert queue[0]["status"] == "ungraded" and queue[0]["canGrade"] is True
-    over = client.post(f"{API}/app/grading-queue/{sub.json()['id']}/grade", headers=hdr(world, world.instructor),
-                       json={"marks": 1000, "feedback": ""})
+    over = client.post(
+        f"{API}/app/grading-queue/{sub.json()['id']}/grade",
+        headers=hdr(world, world.instructor),
+        json={"marks": 1000, "feedback": ""},
+    )
     assert over.status_code == 422
-    graded = client.post(f"{API}/app/grading-queue/{sub.json()['id']}/grade", headers=hdr(world, world.instructor),
-                         json={"marks": 80, "feedback": "Good"}).json()
+    graded = client.post(
+        f"{API}/app/grading-queue/{sub.json()['id']}/grade",
+        headers=hdr(world, world.instructor),
+        json={"marks": 80, "feedback": "Good"},
+    ).json()
     assert graded["marks"] == 80 and graded["adjustedMarks"] == 80
     card = client.get(f"{API}/app/assignments/{a.id}", headers=world.h(world.student)).json()
     assert card["status"] == "graded" and card["feedback"] == "Good"
@@ -373,21 +514,40 @@ def test_late_penalty_and_waiver(client, world, db):  # type: ignore[no-untyped-
     assert sub["onTime"] is False and sub["status"] == "late"
     row = db.get(Submission, sub["id"])
     assert row.late_days == 2 and row.penalty_percent == 20  # institution default: 10%/day after 15 min grace
-    graded = client.post(f"{API}/app/grading-queue/{sub['id']}/grade", headers=hdr(world, world.instructor),
-                         json={"marks": 100, "feedback": ""}).json()
+    graded = client.post(
+        f"{API}/app/grading-queue/{sub['id']}/grade",
+        headers=hdr(world, world.instructor),
+        json={"marks": 100, "feedback": ""},
+    ).json()
     assert graded["adjustedMarks"] == 80
-    assert client.get(f"{API}/app/assessments/{a.id}/late-submissions", headers=world.h(world.instructor)).json()[0]["penaltyPercent"] == 20
-    assert client.post(f"{API}/submissions/{sub['id']}/waive", headers=hdr(world, world.ta), json={"reason": "TA tries"}).status_code == 403
-    assert client.post(f"{API}/submissions/{sub['id']}/waive", headers=hdr(world, world.instructor),
-                       json={"reason": "Documented illness"}).json() == {"id": sub["id"], "waived": True}
+    assert (
+        client.get(f"{API}/app/assessments/{a.id}/late-submissions", headers=world.h(world.instructor)).json()[0][
+            "penaltyPercent"
+        ]
+        == 20
+    )
+    assert (
+        client.post(
+            f"{API}/submissions/{sub['id']}/waive", headers=hdr(world, world.ta), json={"reason": "TA tries"}
+        ).status_code
+        == 403
+    )
+    assert client.post(
+        f"{API}/submissions/{sub['id']}/waive",
+        headers=hdr(world, world.instructor),
+        json={"reason": "Documented illness"},
+    ).json() == {"id": sub["id"], "waived": True}
     db.refresh(row)
     assert row.grade.adjusted_score == 100
 
 
 def test_no_late_policy_refuses_and_policy_is_editable(client, world, db):  # type: ignore[no-untyped-def]
     a = make_assessment(db, world.s1, due=utcnow() - timedelta(hours=1))
-    r = client.put(f"{API}/assessments/{a.id}/late-policy", headers=hdr(world, world.coordinator),
-                   json={"mode": "no_late", "grace_minutes": 0})
+    r = client.put(
+        f"{API}/assessments/{a.id}/late-policy",
+        headers=hdr(world, world.coordinator),
+        json={"mode": "no_late", "grace_minutes": 0},
+    )
     assert r.status_code == 200 and r.json()["late_policy"]["mode"] == "no_late"
     refused = client.post(f"{API}/app/assignments/{a.id}/submit", headers=hdr(world, world.student), json={"note": ""})
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "LATE_NOT_ACCEPTED"
@@ -395,12 +555,20 @@ def test_no_late_policy_refuses_and_policy_is_editable(client, world, db):  # ty
 
 def test_file_upload_and_download_permissions(client, world, db):  # type: ignore[no-untyped-def]
     h = hdr(world, world.student)
-    up = client.post(f"{API}/files", headers=h, data={"purpose": "submission"},
-                     files={"file": ("work.pdf", b"%PDF-1.4 hello", "application/pdf")})
+    up = client.post(
+        f"{API}/files",
+        headers=h,
+        data={"purpose": "submission"},
+        files={"file": ("work.pdf", b"%PDF-1.4 hello", "application/pdf")},
+    )
     assert up.status_code == 201
     fid = up.json()["id"]
-    bad = client.post(f"{API}/files", headers=h, data={"purpose": "submission"},
-                      files={"file": ("evil.pdf", b"MZ not a pdf", "application/pdf")})
+    bad = client.post(
+        f"{API}/files",
+        headers=h,
+        data={"purpose": "submission"},
+        files={"file": ("evil.pdf", b"MZ not a pdf", "application/pdf")},
+    )
     assert bad.json()["error"]["code"] == "FILE_CONTENT_MISMATCH"
     exe = client.post(f"{API}/files", headers=h, data={"purpose": "submission"}, files={"file": ("x.exe", b"MZ", "x")})
     assert exe.json()["error"]["code"] == "FILE_TYPE_NOT_ALLOWED"
@@ -426,7 +594,9 @@ def test_milestones_with_dependencies(client, world, db):  # type: ignore[no-unt
 
     rows = client.post(f"{API}/assessments/{project.id}/milestones", headers=h, json=body("Proposal", 5)).json()
     proposal = rows[0]["id"]
-    rows = client.post(f"{API}/assessments/{project.id}/milestones", headers=h, json=body("Design", 3, [proposal])).json()
+    rows = client.post(
+        f"{API}/assessments/{project.id}/milestones", headers=h, json=body("Design", 3, [proposal])
+    ).json()
     design = next(r for r in rows if r["title"] == "Design")
     assert design["warnings"] == ["Due before its dependency 'Proposal'."]
     loop = client.put(f"{API}/milestones/{proposal}", headers=h, json=body("Proposal", 5, [design["id"]]))
@@ -542,13 +712,19 @@ def test_planner_generate_accept_move_delete(client, world, db):  # type: ignore
     assert blocks and all(b["taskTitle"] == "Plan me" for b in blocks) and all(b["aiGenerated"] for b in blocks)
     first = blocks[0]
     assert client.post(f"{API}/app/study-blocks/{first['id']}/accept", headers=h).json()["accepted"] is True
-    moved = client.patch(f"{API}/app/study-blocks/{first['id']}", headers=h,
-                         json={"date": first["date"], "startTime": "06:00", "endTime": "07:00"})
+    moved = client.patch(
+        f"{API}/app/study-blocks/{first['id']}",
+        headers=h,
+        json={"date": first["date"], "startTime": "06:00", "endTime": "07:00"},
+    )
     assert moved.status_code == 200 and moved.json()["startTime"] == "06:00"
     if len(blocks) > 1:
         second = blocks[1]
-        clash = client.patch(f"{API}/app/study-blocks/{second['id']}", headers=h,
-                             json={"date": first["date"], "startTime": "06:30", "endTime": "07:30"})
+        clash = client.patch(
+            f"{API}/app/study-blocks/{second['id']}",
+            headers=h,
+            json={"date": first["date"], "startTime": "06:30", "endTime": "07:30"},
+        )
         assert clash.status_code == 409
     assert client.delete(f"{API}/app/study-blocks/{first['id']}", headers=h).json() == {"deleted": True}
     assert client.get(f"{API}/app/study-blocks", headers=world.h(world.instructor)).status_code == 403
@@ -573,19 +749,29 @@ def test_instructor_workload_and_swap_review(client, world, db):  # type: ignore
     ivan = next(r for r in rows if r["instructor"] == "Ivan Instructor")
     assert ivan["courses"] == 1 and ivan["students"] == 12 and ivan["weeklyHours"] == 3.0  # 1.5 h class + 1.5 h prep
     a = make_assessment(db, world.s1)
-    swap = DeadlineChangeRequest(assessment_id=a.id, requested_by=world.instructor.id,
-                                 proposed_due_at=a.due_at + timedelta(days=3), reason="Clashes with CSE422 exam")
+    swap = DeadlineChangeRequest(
+        assessment_id=a.id,
+        requested_by=world.instructor.id,
+        proposed_due_at=a.due_at + timedelta(days=3),
+        reason="Clashes with CSE422 exam",
+    )
     db.add(swap)
     db.flush()
     listed = client.get(f"{API}/app/deadline-swaps", headers=world.h(world.coordinator)).json()
     assert listed[0]["status"] == "pending"
-    decided = client.post(f"{API}/app/deadline-swaps/{swap.id}/review", headers=hdr(world, world.coordinator),
-                          json={"decision": "approved", "comment": "Moved to avoid the clash"}).json()
+    decided = client.post(
+        f"{API}/app/deadline-swaps/{swap.id}/review",
+        headers=hdr(world, world.coordinator),
+        json={"decision": "approved", "comment": "Moved to avoid the clash"},
+    ).json()
     assert decided["status"] == "approved"
     db.refresh(a)
     assert a.due_at == swap.proposed_due_at and a.version == 2
-    again = client.post(f"{API}/app/deadline-swaps/{swap.id}/review", headers=hdr(world, world.coordinator),
-                        json={"decision": "rejected", "comment": "Too late now"})
+    again = client.post(
+        f"{API}/app/deadline-swaps/{swap.id}/review",
+        headers=hdr(world, world.coordinator),
+        json={"decision": "rejected", "comment": "Too late now"},
+    )
     assert again.status_code == 409
 
 
@@ -599,9 +785,12 @@ def test_timer_sessions_and_advisor_view(client, world, db):  # type: ignore[no-
 
     a = make_assessment(db, world.s1, effort=5, title="Timed")
     h = hdr(world, world.student)
-    assert client.post(f"{API}/app/timer-sessions", headers=h, json={"taskId": str(a.id), "minutes": 25,
-                                                                       "mode": "break"}).json() == {"stored": False}
-    saved = client.post(f"{API}/app/timer-sessions", headers=h, json={"taskId": str(a.id), "minutes": 50, "mode": "focus"})
+    assert client.post(
+        f"{API}/app/timer-sessions", headers=h, json={"taskId": str(a.id), "minutes": 25, "mode": "break"}
+    ).json() == {"stored": False}
+    saved = client.post(
+        f"{API}/app/timer-sessions", headers=h, json={"taskId": str(a.id), "minutes": 50, "mode": "focus"}
+    )
     assert saved.status_code == 201 and saved.json()["minutes"] == 50 and saved.json()["courseCode"] == "CSE470"
     assert client.get(f"{API}/app/timer-sessions", headers=h).json()[0]["taskTitle"] == "Timed"
     advisor = world.h(world.advisor)
@@ -628,10 +817,15 @@ def test_reminders_notifications_and_delivery(client, world, db):  # type: ignor
     assert sent == 12 and send_deadline_reminders(db) == 0  # idempotent
     h = hdr(world, world.student)
     rows = client.get(f"{API}/app/notifications", headers=h).json()
-    assert rows[0]["category"] == "assignment_reminder" and rows[0]["read"] is False and rows[0]["courseCode"] == "CSE470"
+    assert (
+        rows[0]["category"] == "assignment_reminder" and rows[0]["read"] is False and rows[0]["courseCode"] == "CSE470"
+    )
     assert client.post(f"{API}/app/notifications/{rows[0]['id']}/read", headers=h).json() == {"ok": True}
     assert client.post(f"{API}/app/notifications/read-all", headers=h).json() == {"ok": True}
-    assert client.delete(f"{API}/app/notifications/{rows[0]['id']}", headers=hdr(world, world.students[1])).status_code == 404
+    assert (
+        client.delete(f"{API}/app/notifications/{rows[0]['id']}", headers=hdr(world, world.students[1])).status_code
+        == 404
+    )
     assert process_deliveries(db) >= 12
     statuses = {d.status for d in db.scalars(select(NotificationDelivery))}
     assert statuses <= {"simulated", "sent", "failed", "skipped"}
@@ -653,7 +847,9 @@ def test_notification_templates(client, world):  # type: ignore[no-untyped-def]
     h = hdr(world, world.admin)
     rows = client.get(f"{API}/app/notification-templates", headers=h).json()
     assert any(r["kind"] == "otp_email" and r["locked"] for r in rows)
-    ok = client.put(f"{API}/app/notification-templates/reminder", headers=h, json={"title": "Heads up: {title} {relative}"})
+    ok = client.put(
+        f"{API}/app/notification-templates/reminder", headers=h, json={"title": "Heads up: {title} {relative}"}
+    )
     assert ok.status_code == 200 and ok.json()["customized"] is True
     bad = client.put(f"{API}/app/notification-templates/reminder", headers=h, json={"title": "{secret}"})
     assert bad.status_code == 422 and bad.json()["error"]["code"] == "INVALID_TEMPLATE"
@@ -680,7 +876,10 @@ def test_repeated_misses_escalate(client, world, db):  # type: ignore[no-untyped
     assert client.get(f"{API}/alerts", headers=world.h(world.instructor2)).json() == []
     ack = client.post(f"{API}/alerts/{repeated['id']}/acknowledge", headers=hdr(world, world.instructor)).json()
     assert ack["status"] == "acknowledged"
-    assert client.post(f"{API}/alerts/{repeated['id']}/acknowledge", headers=hdr(world, world.instructor2)).status_code == 404
+    assert (
+        client.post(f"{API}/alerts/{repeated['id']}/acknowledge", headers=hdr(world, world.instructor2)).status_code
+        == 404
+    )
     advisor_alerts = client.get(f"{API}/alerts", headers=world.h(world.advisor)).json()
     assert {a["rule_key"] for a in advisor_alerts} >= {"repeated_missed"}
 
@@ -702,26 +901,55 @@ def test_groups_boards_cards_and_chat(client, world, db):  # type: ignore[no-unt
     projects = client.get(f"{API}/app/kanban/projects", headers=h).json()
     assert [p["id"] for p in projects] == [my_group["id"]] and projects[0]["canManage"]
     mate = next(m["id"] for m in my_group["members"] if m["id"] != str(world.student.id))
-    card = client.post(f"{API}/app/kanban/tasks", headers=h, json={"projectId": my_group["id"], "title": "Write intro",
-                                                                    "assigneeId": mate, "estimatedHours": 3}).json()
+    card = client.post(
+        f"{API}/app/kanban/tasks",
+        headers=h,
+        json={"projectId": my_group["id"], "title": "Write intro", "assigneeId": mate, "estimatedHours": 3},
+    ).json()
     assert card["column"] == "todo" and card["assigneeId"] == mate
     outsider = next(m["id"] for g in groups["groups"] if g["id"] != my_group["id"] for m in g["members"])
-    bad = client.post(f"{API}/app/kanban/tasks", headers=h, json={"projectId": my_group["id"], "title": "X", "assigneeId": outsider})
+    bad = client.post(
+        f"{API}/app/kanban/tasks", headers=h, json={"projectId": my_group["id"], "title": "X", "assigneeId": outsider}
+    )
     assert bad.json()["error"]["code"] == "ASSIGNEE_NOT_MEMBER"
-    assert client.post(f"{API}/app/kanban/tasks/{card['id']}/move", headers=h, json={"column": "in_progress"}).json() == {"ok": True}
-    updated = client.patch(f"{API}/app/kanban/tasks/{card['id']}", headers=h, json={"comment": "Draft is up", "priority": "high"}).json()
-    assert updated["column"] == "in_progress" and updated["comments"][0]["text"] == "Draft is up" and updated["priority"] == "high"
+    assert client.post(
+        f"{API}/app/kanban/tasks/{card['id']}/move", headers=h, json={"column": "in_progress"}
+    ).json() == {"ok": True}
+    updated = client.patch(
+        f"{API}/app/kanban/tasks/{card['id']}", headers=h, json={"comment": "Draft is up", "priority": "high"}
+    ).json()
+    assert (
+        updated["column"] == "in_progress"
+        and updated["comments"][0]["text"] == "Draft is up"
+        and updated["priority"] == "high"
+    )
     assert len(client.get(f"{API}/app/kanban/activity", headers=h).json()) >= 3
-    other = hdr(world, world.students[0] if outsider == str(world.student.id) else db.get(type(world.student), uuid.UUID(outsider)))
-    assert client.patch(f"{API}/app/kanban/tasks/{card['id']}", headers=other, json={"title": "hack"}).status_code == 404
+    other = hdr(
+        world,
+        world.students[0] if outsider == str(world.student.id) else db.get(type(world.student), uuid.UUID(outsider)),
+    )
+    assert (
+        client.patch(f"{API}/app/kanban/tasks/{card['id']}", headers=other, json={"title": "hack"}).status_code == 404
+    )
     chat = client.get(f"{API}/app/kanban/projects/{my_group['id']}/chat", headers=h).json()
     assert chat["subject"].endswith("group chat")
-    roles = client.patch(f"{API}/app/kanban/projects/{my_group['id']}/roles", headers=staff,
-                         json={"role_requirements": ["Lead"], "member_roles": {mate: "Lead"}}).json()
+    roles = client.patch(
+        f"{API}/app/kanban/projects/{my_group['id']}/roles",
+        headers=staff,
+        json={"role_requirements": ["Lead"], "member_roles": {mate: "Lead"}},
+    ).json()
     assert roles["roleRequirements"] == ["Lead"]
-    assert client.patch(f"{API}/app/kanban/projects/{my_group['id']}/roles", headers=h, json={"role_requirements": []}).status_code == 403
-    moved = client.post(f"{API}/app/project-groups/{project.id}/move", headers=staff,
-                        json={"studentId": mate, "boardId": next(g["id"] for g in groups["groups"] if g["id"] != my_group["id"])}).json()
+    assert (
+        client.patch(
+            f"{API}/app/kanban/projects/{my_group['id']}/roles", headers=h, json={"role_requirements": []}
+        ).status_code
+        == 403
+    )
+    moved = client.post(
+        f"{API}/app/project-groups/{project.id}/move",
+        headers=staff,
+        json={"studentId": mate, "boardId": next(g["id"] for g in groups["groups"] if g["id"] != my_group["id"])},
+    ).json()
     assert sum(len(g["members"]) for g in moved["groups"]) == 12
     assert client.delete(f"{API}/app/kanban/tasks/{card['id']}", headers=h).json() == {"deleted": True}
 
@@ -733,37 +961,63 @@ def test_groups_boards_cards_and_chat(client, world, db):  # type: ignore[no-unt
 
 def test_announcements(client, world, db):  # type: ignore[no-untyped-def]
     staff = hdr(world, world.instructor)
-    now_post = client.post(f"{API}/app/announcements", headers=staff, json={"courseId": str(world.s1.id), "title": "Lab moved",
-                                                                            "body": "Room 204 today", "pinned": True})
+    now_post = client.post(
+        f"{API}/app/announcements",
+        headers=staff,
+        json={"courseId": str(world.s1.id), "title": "Lab moved", "body": "Room 204 today", "pinned": True},
+    )
     assert now_post.status_code == 200 and now_post.json()["courseCode"] == "CSE470"
     later = (utcnow() + timedelta(days=2)).isoformat()
-    client.post(f"{API}/app/announcements", headers=staff, json={"courseId": str(world.s1.id), "title": "Future", "body": "x",
-                                                                  "publishAt": later})
+    client.post(
+        f"{API}/app/announcements",
+        headers=staff,
+        json={"courseId": str(world.s1.id), "title": "Future", "body": "x", "publishAt": later},
+    )
     seen = [a["title"] for a in client.get(f"{API}/app/announcements", headers=world.h(world.student)).json()]
     assert seen == ["Lab moved"]
     assert db.scalar(select(Notification).where(Notification.kind == "announcement")) is not None
-    assert client.post(f"{API}/app/announcements", headers=hdr(world, world.student), json={
-        "courseId": str(world.s1.id), "title": "x", "body": "y"}).status_code == 403
+    assert (
+        client.post(
+            f"{API}/app/announcements",
+            headers=hdr(world, world.student),
+            json={"courseId": str(world.s1.id), "title": "x", "body": "y"},
+        ).status_code
+        == 403
+    )
 
 
 def test_discussions_and_mentions(client, world, db):  # type: ignore[no-untyped-def]
     a = make_assessment(db, world.s1, title="Essay")
     h = hdr(world, world.student)
-    thread = client.post(f"{API}/app/discussions", headers=h, json={"assignmentId": str(a.id), "title": "Word limit?",
-                                                                     "body": "Is it 2000?", "tags": ["format"]}).json()
-    reply = client.post(f"{API}/app/discussions/{thread['id']}/reply", headers=hdr(world, world.instructor),
-                        json={"text": f"Yes. cc @{world.students[1].email}"}).json()
+    thread = client.post(
+        f"{API}/app/discussions",
+        headers=h,
+        json={"assignmentId": str(a.id), "title": "Word limit?", "body": "Is it 2000?", "tags": ["format"]},
+    ).json()
+    reply = client.post(
+        f"{API}/app/discussions/{thread['id']}/reply",
+        headers=hdr(world, world.instructor),
+        json={"text": f"Yes. cc @{world.students[1].email}"},
+    ).json()
     assert reply["replies"][0]["role"] == "instructor"
-    assert db.scalar(select(Notification).where(Notification.kind == "mention", Notification.user_id == world.students[1].id))
+    assert db.scalar(
+        select(Notification).where(Notification.kind == "mention", Notification.user_id == world.students[1].id)
+    )
     liked = client.post(f"{API}/app/discussions/{thread['id']}/like", headers=h).json()
     assert liked["likes"] == 1 and liked["liked"] is True
     assert client.post(f"{API}/app/discussions/{thread['id']}/view", headers=h).json()["views"] == 1
-    accepted = client.post(f"{API}/app/discussions/{thread['id']}/accept-reply", headers=h,
-                           json={"replyId": reply["replies"][0]["id"]}).json()
+    accepted = client.post(
+        f"{API}/app/discussions/{thread['id']}/accept-reply", headers=h, json={"replyId": reply["replies"][0]["id"]}
+    ).json()
     assert accepted["replies"][0]["accepted"] is True
     stranger = hdr(world, world.other_student)
-    assert client.post(f"{API}/app/discussions/{thread['id']}/reply", headers=stranger, json={"text": "hi"}).status_code == 404
-    assert [d["title"] for d in client.get(f"{API}/app/discussions", headers=world.h(world.students[2])).json()] == ["Word limit?"]
+    assert (
+        client.post(f"{API}/app/discussions/{thread['id']}/reply", headers=stranger, json={"text": "hi"}).status_code
+        == 404
+    )
+    assert [d["title"] for d in client.get(f"{API}/app/discussions", headers=world.h(world.students[2])).json()] == [
+        "Word limit?"
+    ]
 
 
 def test_messages(client, world, db):  # type: ignore[no-untyped-def]
@@ -771,19 +1025,31 @@ def test_messages(client, world, db):  # type: ignore[no-untyped-def]
     directory = client.get(f"{API}/app/directory", headers=h).json()
     names = {d["name"] for d in directory}
     assert "Ivan Instructor" in names and "Avi Advisor" in names and "Olive Other" not in names
-    blocked = client.post(f"{API}/app/conversations", headers=h, json={"recipientIds": [str(world.other_student.id)], "body": "hi"})
+    blocked = client.post(
+        f"{API}/app/conversations", headers=h, json={"recipientIds": [str(world.other_student.id)], "body": "hi"}
+    )
     assert blocked.json()["error"]["code"] == "RECIPIENT_NOT_ALLOWED"
-    convo = client.post(f"{API}/app/conversations", headers=h, json={"recipientIds": [str(world.instructor.id)],
-                                                                      "subject": "Help", "body": "Can we meet?"}).json()
+    convo = client.post(
+        f"{API}/app/conversations",
+        headers=h,
+        json={"recipientIds": [str(world.instructor.id)], "subject": "Help", "body": "Can we meet?"},
+    ).json()
     assert convo["withName"] == "Ivan Instructor" and convo["unread"] == 0
     inbox = client.get(f"{API}/app/conversations", headers=world.h(world.instructor)).json()
     assert inbox[0]["unread"] == 1 and inbox[0]["role"] == "Student"
     staff = hdr(world, world.instructor)
-    assert client.get(f"{API}/app/conversations/{convo['id']}/messages", headers=staff).json()[0]["body"] == "Can we meet?"
+    assert (
+        client.get(f"{API}/app/conversations/{convo['id']}/messages", headers=staff).json()[0]["body"] == "Can we meet?"
+    )
     assert client.get(f"{API}/app/conversations", headers=world.h(world.instructor)).json()[0]["unread"] == 0
-    sent = client.post(f"{API}/app/conversations/{convo['id']}/messages", headers=staff, json={"body": "Sure, Monday"}).json()
+    sent = client.post(
+        f"{API}/app/conversations/{convo['id']}/messages", headers=staff, json={"body": "Sure, Monday"}
+    ).json()
     assert sent["mine"] is True
-    assert client.get(f"{API}/app/conversations/{convo['id']}/messages", headers=world.h(world.other_student)).status_code == 404
+    assert (
+        client.get(f"{API}/app/conversations/{convo['id']}/messages", headers=world.h(world.other_student)).status_code
+        == 404
+    )
 
 
 # ============================================================
@@ -794,12 +1060,26 @@ def test_messages(client, world, db):  # type: ignore[no-untyped-def]
 def test_submission_analytics_and_suppression(client, world, db):  # type: ignore[no-untyped-def]
     a = make_assessment(db, world.s1, due=utcnow() - timedelta(days=1))
     for s in world.students[:6]:
-        db.add(Submission(assessment_id=a.id, student_id=s.id, submitted_at=utcnow() - timedelta(days=2),
-                          effective_due_at=a.due_at, is_late=False))
+        db.add(
+            Submission(
+                assessment_id=a.id,
+                student_id=s.id,
+                submitted_at=utcnow() - timedelta(days=2),
+                effective_due_at=a.due_at,
+                is_late=False,
+            )
+        )
     db.flush()
     out = client.get(f"{API}/app/analytics/submissions", headers=world.h(world.instructor)).json()
-    assert out["suppressed"] is False and out["cohortSize"] == 12 and out["onTimeRate"] == 50.0 and out["missingRate"] == 50.0
-    assert client.get(f"{API}/app/analytics/submissions", headers=world.h(world.instructor2)).json()["suppressed"] is True
+    assert (
+        out["suppressed"] is False
+        and out["cohortSize"] == 12
+        and out["onTimeRate"] == 50.0
+        and out["missingRate"] == 50.0
+    )
+    assert (
+        client.get(f"{API}/app/analytics/submissions", headers=world.h(world.instructor2)).json()["suppressed"] is True
+    )
     assert client.get(f"{API}/app/analytics/submissions", headers=world.h(world.student)).status_code == 403
     dept = client.get(f"{API}/app/analytics/department", headers=world.h(world.dept_head)).json()
     assert {d["code"] for d in dept} == {"CSE470", "CSE422"}
@@ -828,9 +1108,15 @@ def test_at_risk_list_and_distribution(client, world, db):  # type: ignore[no-un
     assert len(rows) == 12 and rows[0]["riskLevel"] == "critical" and rows[0]["missedDeadlines"] == 3
     assert rows[0]["riskSource"] == "rules" and len(rows[0]["gpaTrend"]) == 6
     assert db.scalar(select(AuditEvent).where(AuditEvent.action == "read.risk_list")) is not None
-    dist = {r["level"]: r["count"] for r in client.get(f"{API}/app/analytics/risk-distribution", headers=world.h(world.dept_head)).json()}
+    dist = {
+        r["level"]: r["count"]
+        for r in client.get(f"{API}/app/analytics/risk-distribution", headers=world.h(world.dept_head)).json()
+    }
     assert dist["Critical"] == 12
-    assert client.get(f"{API}/app/students-at-risk", headers=world.h(world.dept_head)).json()["error"]["code"] == "AGGREGATE_ONLY"
+    assert (
+        client.get(f"{API}/app/students-at-risk", headers=world.h(world.dept_head)).json()["error"]["code"]
+        == "AGGREGATE_ONLY"
+    )
     # The built-in advisor role holds risk.read at institution scope (unchanged from the previous backend).
     advisees = client.get(f"{API}/app/students-at-risk", headers=world.h(world.advisor)).json()
     assert "Student 00" in [r["name"] for r in advisees]
@@ -858,7 +1144,11 @@ def test_report_export_builds_and_downloads(client, world, db):  # type: ignore[
     download = client.get(f"{API}/reports/{xlsx['id']}/download", headers=world.h(world.instructor))
     assert download.status_code == 200 and download.content[:2] == b"PK"
     assert client.get(f"{API}/reports/{xlsx['id']}/download", headers=world.h(world.coordinator)).status_code == 404
-    denied = client.post(f"{API}/reports", headers=hdr(world, world.student), json={"kind": "deadlines", "file_format": "pdf", **_period()})
+    denied = client.post(
+        f"{API}/reports",
+        headers=hdr(world, world.student),
+        json={"kind": "deadlines", "file_format": "pdf", **_period()},
+    )
     assert denied.status_code == 403
 
 
@@ -869,12 +1159,18 @@ def test_student_progress_report_for_advisor(client, world, db):  # type: ignore
     db.flush()
     h = hdr(world, world.advisor)
     assert [s["name"] for s in client.get(f"{API}/reports/students", headers=h).json()] == ["Student 00"]
-    r = client.post(f"{API}/reports", headers=h, json={"kind": "student_progress", "file_format": "xlsx",
-                                                        "student_id": str(world.student.id), **_period()})
+    r = client.post(
+        f"{API}/reports",
+        headers=h,
+        json={"kind": "student_progress", "file_format": "xlsx", "student_id": str(world.student.id), **_period()},
+    )
     assert r.status_code == 202
     assert client.get(f"{API}/reports", headers=h).json()[0]["status"] == "ready"
-    other = client.post(f"{API}/reports", headers=h, json={"kind": "student_progress", "file_format": "xlsx",
-                                                            "student_id": str(world.students[1].id), **_period()})
+    other = client.post(
+        f"{API}/reports",
+        headers=h,
+        json={"kind": "student_progress", "file_format": "xlsx", "student_id": str(world.students[1].id), **_period()},
+    )
     assert other.status_code == 403
 
 
@@ -889,14 +1185,23 @@ def test_simulated_calendar_sync(client, world, db):  # type: ignore[no-untyped-
     providers_ = client.get(f"{API}/calendar-providers", headers=h).json()
     assert {p["id"]: p["mode"] for p in providers_} == {"google": "simulated", "microsoft": "simulated"}
     assert client.post(f"{API}/calendar-connections/google/start", headers=h).status_code == 501
-    conn = client.post(f"{API}/calendar-connections", headers=h, json={"provider": "google", "authorization_code": "simulated-consent"})
+    conn = client.post(
+        f"{API}/calendar-connections", headers=h, json={"provider": "google", "authorization_code": "simulated-consent"}
+    )
     assert conn.status_code == 201 and conn.json()["simulated"] is True
     first = client.post(f"{API}/calendar-connections/{conn.json()['id']}/sync", headers=h).json()
     assert first["created"] == 1
     second = client.post(f"{API}/calendar-connections/{conn.json()['id']}/sync", headers=h).json()
     assert second["created"] == 0 and second["updated"] == 0
-    assert client.post(f"{API}/calendar-connections/{conn.json()['id']}/revoke", headers=h).json()["status"] == "revoked"
-    assert client.post(f"{API}/calendar-connections/{conn.json()['id']}/sync", headers=hdr(world, world.students[1])).status_code == 404
+    assert (
+        client.post(f"{API}/calendar-connections/{conn.json()['id']}/revoke", headers=h).json()["status"] == "revoked"
+    )
+    assert (
+        client.post(
+            f"{API}/calendar-connections/{conn.json()['id']}/sync", headers=hdr(world, world.students[1])
+        ).status_code
+        == 404
+    )
 
 
 # ============================================================
@@ -910,8 +1215,11 @@ def test_settings_thresholds_and_audit(client, world):  # type: ignore[no-untype
     assert settings["workload.spread_days"]["value"] == 7 and settings["workload.spread_days"]["overridden"] is False
     updated = client.put(f"{API}/admin/settings/workload.spread_days", headers=h, json={"value": 5}).json()
     assert updated["value"] == 5 and updated["overridden"] is True
-    bad = client.put(f"{API}/admin/settings/workload.thresholds", headers=h,
-                     json={"value": {"light_max": 0.9, "moderate_max": 0.5, "heavy_max": 1}})
+    bad = client.put(
+        f"{API}/admin/settings/workload.thresholds",
+        headers=h,
+        json={"value": {"light_max": 0.9, "moderate_max": 0.5, "heavy_max": 1}},
+    )
     assert bad.status_code == 422
     assert client.delete(f"{API}/admin/settings/workload.spread_days", headers=h).json()["value"] == 7
     threshold = client.post(f"{API}/app/system-thresholds/late-per-day", headers=h, json={"value": "12.5"}).json()
@@ -949,17 +1257,36 @@ def test_exam_scheduling_clash_and_publish(client, world, db):  # type: ignore[n
     make_assessment(db, world.s2, kind="exam", weight=30, title="AI Final", due=utcnow() + timedelta(days=21))
     h = hdr(world, world.registrar)
     day = (utcnow() + timedelta(days=20)).date().isoformat()
-    first = client.post(f"{API}/app/exams", headers=h, json={"courseCode": "CSE470", "date": day, "startTime": "09:00",
-                                                              "room": "Hall A", "invigilators": ["Ivan Instructor"]})
+    first = client.post(
+        f"{API}/app/exams",
+        headers=h,
+        json={
+            "courseCode": "CSE470",
+            "date": day,
+            "startTime": "09:00",
+            "room": "Hall A",
+            "invigilators": ["Ivan Instructor"],
+        },
+    )
     assert first.status_code == 201 and first.json()["invigilators"] == ["Ivan Instructor"]
-    second = client.post(f"{API}/app/exams", headers=h, json={"courseCode": "CSE422", "date": day, "startTime": "10:00", "room": "Hall B"})
+    second = client.post(
+        f"{API}/app/exams",
+        headers=h,
+        json={"courseCode": "CSE422", "date": day, "startTime": "10:00", "room": "Hall B"},
+    )
     assert second.json()["status"] == "clash"
     blocked = client.post(f"{API}/app/exams/publish", headers=h, json={"confirm": False})
     assert blocked.status_code == 409 and blocked.json()["error"]["code"] == "EXAM_CLASHES"
     published = client.post(f"{API}/app/exams/publish", headers=h, json={"confirm": True}).json()
     assert published["notified"] == 12
-    assert client.post(f"{API}/app/exams", headers=hdr(world, world.instructor), json={
-        "courseCode": "CSE470", "date": day, "startTime": "09:00", "room": "X"}).status_code == 403
+    assert (
+        client.post(
+            f"{API}/app/exams",
+            headers=hdr(world, world.instructor),
+            json={"courseCode": "CSE470", "date": day, "startTime": "09:00", "room": "X"},
+        ).status_code
+        == 403
+    )
 
 
 # ============================================================
@@ -969,21 +1296,42 @@ def test_exam_scheduling_clash_and_publish(client, world, db):  # type: ignore[n
 
 def test_ticket_lifecycle(client, world, db):  # type: ignore[no-untyped-def]
     h = hdr(world, world.student)
-    ticket = client.post(f"{API}/app/tickets", headers=h, json={"subject": "Can't upload", "description": "The upload page fails.",
-                                                                 "category": "general", "priority": "high"}).json()
+    ticket = client.post(
+        f"{API}/app/tickets",
+        headers=h,
+        json={
+            "subject": "Can't upload",
+            "description": "The upload page fails.",
+            "category": "general",
+            "priority": "high",
+        },
+    ).json()
     assert ticket["status"] == "open" and ticket["priority"] == "high"
     agent = hdr(world, world.helpdesk)
     assert len(client.get(f"{API}/app/tickets", headers=agent).json()) == 1
     assert client.get(f"{API}/app/tickets", headers=hdr(world, world.students[1])).json() == []
-    client.post(f"{API}/app/tickets/{ticket['id']}/reply", headers=agent, json={"text": "Internal: check logs", "internal": True})
+    client.post(
+        f"{API}/app/tickets/{ticket['id']}/reply",
+        headers=agent,
+        json={"text": "Internal: check logs", "internal": True},
+    )
     reply = client.post(f"{API}/app/tickets/{ticket['id']}/reply", headers=agent, json={"text": "Try again now"}).json()
     assert len(reply["conversation"]) == 3
     student_view = client.get(f"{API}/app/tickets", headers=h).json()[0]
     assert len(student_view["conversation"]) == 2  # the internal note is hidden
-    assert client.post(f"{API}/app/tickets/{ticket['id']}/reply", headers=h, json={"text": "x", "internal": True}).status_code == 403
-    escalated = client.post(f"{API}/app/tickets/{ticket['id']}/status", headers=agent, json={"status": "escalated"}).json()
+    assert (
+        client.post(
+            f"{API}/app/tickets/{ticket['id']}/reply", headers=h, json={"text": "x", "internal": True}
+        ).status_code
+        == 403
+    )
+    escalated = client.post(
+        f"{API}/app/tickets/{ticket['id']}/status", headers=agent, json={"status": "escalated"}
+    ).json()
     assert escalated["status"] == "escalated" and escalated["priority"] == "critical"
-    resolved = client.post(f"{API}/app/tickets/{ticket['id']}/status", headers=agent, json={"status": "resolved"}).json()
+    resolved = client.post(
+        f"{API}/app/tickets/{ticket['id']}/status", headers=agent, json={"status": "resolved"}
+    ).json()
     assert resolved["status"] == "resolved"
     assert db.scalar(select(Notification).where(Notification.kind == "ticket_update")) is not None
     found = client.get(f"{API}/app/support/users?q=student 0", headers=world.h(world.helpdesk)).json()
@@ -998,13 +1346,30 @@ def test_ticket_lifecycle(client, world, db):  # type: ignore[no-untyped-def]
 def test_advisees_and_interventions(client, world, db):  # type: ignore[no-untyped-def]
     h = hdr(world, world.advisor)
     rows = client.get(f"{API}/app/advisees", headers=h).json()
-    assert [r["name"] for r in rows] == ["Student 00"] and rows[0]["visibility"] == "aggregate" and rows[0]["gpaTrend"] == []
-    out = client.post(f"{API}/app/advisees/{world.student.id}/interventions", headers=h,
-                      json={"kind": "meeting", "summary": "Discussed planning", "followUpOn": (utcnow() + timedelta(days=3)).date().isoformat()})
+    assert (
+        [r["name"] for r in rows] == ["Student 00"]
+        and rows[0]["visibility"] == "aggregate"
+        and rows[0]["gpaTrend"] == []
+    )
+    out = client.post(
+        f"{API}/app/advisees/{world.student.id}/interventions",
+        headers=h,
+        json={
+            "kind": "meeting",
+            "summary": "Discussed planning",
+            "followUpOn": (utcnow() + timedelta(days=3)).date().isoformat(),
+        },
+    )
     assert out.status_code == 200 and out.json()["kind"] == "meeting"
     assert client.get(f"{API}/app/advisees", headers=h).json()[0]["interventionStatus"] == "meeting_scheduled"
-    assert client.post(f"{API}/app/advisees/{world.students[1].id}/interventions", headers=h,
-                       json={"kind": "call", "summary": "Not my advisee"}).status_code == 404
+    assert (
+        client.post(
+            f"{API}/app/advisees/{world.students[1].id}/interventions",
+            headers=h,
+            json={"kind": "call", "summary": "Not my advisee"},
+        ).status_code
+        == 404
+    )
 
 
 # ============================================================
@@ -1012,9 +1377,18 @@ def test_advisees_and_interventions(client, world, db):  # type: ignore[no-untyp
 # ============================================================
 
 
-ROLE_USERS = {"student": "student", "instructor": "instructor", "teaching_assistant": "ta", "coordinator": "coordinator",
-              "department_head": "dept_head", "advisor": "advisor", "parent": "guardian", "registrar": "registrar",
-              "admin": "admin", "support": "helpdesk"}
+ROLE_USERS = {
+    "student": "student",
+    "instructor": "instructor",
+    "teaching_assistant": "ta",
+    "coordinator": "coordinator",
+    "department_head": "dept_head",
+    "advisor": "advisor",
+    "parent": "guardian",
+    "registrar": "registrar",
+    "admin": "admin",
+    "support": "helpdesk",
+}
 
 
 def test_every_role_card_works_with_rule_fallback(client, world, db):  # type: ignore[no-untyped-def]
@@ -1036,9 +1410,18 @@ def test_training_activation_and_scoring(client, world, db):  # type: ignore[no-
     model = train_model(db, "deadline_miss", world.admin.id, rows=400, fast=True)
     assert model.status == "candidate" and model.metrics["gate_passed"] is True
     rows = {m["task"]: m for m in client.get(f"{API}/app/ml/models", headers=world.h(world.admin)).json()}
-    assert len(rows) == 10 and rows["deadline_miss"]["latestStatus"] == "candidate" and rows["deadline_miss"]["status"] == "no active model"
-    model.status, model.activated_at = "active", utcnow()
-    db.flush()
+    assert (
+        len(rows) == 10
+        and rows["deadline_miss"]["latestStatus"] == "candidate"
+        and rows["deadline_miss"]["status"] == "no active model"
+    )
+    from app.controllers.controllers import activate_models
+
+    assert activate_models(db, ["deadline_miss", "grading"]) == {"deadline_miss": model.version}  # grading: none
+    newer = train_model(db, "deadline_miss", world.admin.id, rows=400, fast=True)
+    assert activate_models(db, ["deadline_miss"]) == {"deadline_miss": newer.version}
+    db.refresh(model)
+    assert model.status == "retired" and newer.status == "active"
     make_assessment(db, world.s1, due=utcnow() + timedelta(days=2))
     card = client.get(f"{API}/app/ml/student", headers=world.h(world.student)).json()
     assert card["model"]["method"] == "ml" and 0 <= card["predictions"]["assignmentsAtRisk"][0]["missRisk"] <= 1
@@ -1058,15 +1441,23 @@ def test_model_chat_falls_back_to_rules_and_uses_engine(client, world, db):  # t
     h = hdr(world, world.student)
     info = client.get(f"{API}/app/ml/student/chat", headers=h).json()
     assert info["suggestions"] and info["engine"]["available"] is False
-    answer = client.post(f"{API}/app/ml/student/chat", headers=h, json={"messages": [{"role": "user", "content": "Which should I start first?"}]}).json()
+    answer = client.post(
+        f"{API}/app/ml/student/chat",
+        headers=h,
+        json={"messages": [{"role": "user", "content": "Which should I start first?"}]},
+    ).json()
     assert answer["source"] == "rules" and "Essay" in answer["answer"]
     providers.chat_engine_override = lambda system, history: "Start the Essay." if "Essay" in system else "?"
     try:
-        answer = client.post(f"{API}/app/ml/student/chat", headers=h, json={"messages": [{"role": "user", "content": "What first?"}]}).json()
+        answer = client.post(
+            f"{API}/app/ml/student/chat", headers=h, json={"messages": [{"role": "user", "content": "What first?"}]}
+        ).json()
     finally:
         providers.chat_engine_override = None
     assert answer["source"] == "open_source_model" and answer["answer"] == "Start the Essay."
-    bad = client.post(f"{API}/app/ml/student/chat", headers=h, json={"messages": [{"role": "assistant", "content": "hi"}]})
+    bad = client.post(
+        f"{API}/app/ml/student/chat", headers=h, json={"messages": [{"role": "assistant", "content": "hi"}]}
+    )
     assert bad.status_code == 422
 
 
@@ -1085,7 +1476,11 @@ def test_worker_tick_runs_every_job_once_per_period(world, db):  # type: ignore[
     assert first["continuous"]["deliveries"] >= 12
     second = worker.tick()
     assert second["deadline_reminders"]["skipped"] is True
-    assert {r.job_name for r in db.scalars(select(JobRun))} >= {"deadline_reminders", "escalations", "retention_cleanup"}
+    assert {r.job_name for r in db.scalars(select(JobRun))} >= {
+        "deadline_reminders",
+        "escalations",
+        "retention_cleanup",
+    }
 
 
 def test_worker_trains_queued_models(client, world, db, monkeypatch):  # type: ignore[no-untyped-def]
@@ -1099,3 +1494,79 @@ def test_worker_trains_queued_models(client, world, db, monkeypatch):  # type: i
     assert worker.train_queued_models() == 10
     assert {j.status for j in db.scalars(select(JobRun).where(JobRun.job_name == "train_model"))} == {"succeeded"}
     assert len(db.scalars(select(ModelVersion)).all()) == 10
+
+
+# ============================================================
+# END-TO-END: THE SPECIFIED USER JOURNEY
+# ============================================================
+
+
+def test_specified_user_journey(client, world, db):  # type: ignore[no-untyped-def]
+    """Student signs in, instructor creates an assessment, student is notified, submits, the TA grades, the
+    student sees the grade, requests an extension on the next one, the instructor approves, workload moves,
+    and the advisor sees it. Every step goes through the public API."""
+    from app.models.models import UserRole
+
+    # The fixture's TA is narrowed to read-only; this journey's TA may grade.
+    for grant in db.scalars(select(UserRole).where(UserRole.user_id == world.ta.id)):
+        grant.granted_capabilities = None
+    db.flush()
+    login = client.post(f"{API}/auth/login", json={"email": world.student.email, "password": PASSWORD}, headers=ORIGIN)
+    assert login.status_code == 200 and login.json()["status"] == "authenticated"
+    student = {"Authorization": f"Bearer {login.json()['access_token']}", **ORIGIN}
+
+    first = _create(client, world, title="Journey essay", dueAt=(utcnow() + timedelta(days=3)).isoformat())
+    assert first.status_code == 201, first.text
+    first_id = first.json()["id"]
+    kinds = {n["kind"] for n in client.get(f"{API}/app/notifications", headers=student).json()}
+    assert "assessment_published" in kinds, kinds
+
+    sub = client.post(f"{API}/app/assignments/{first_id}/submit", headers=student, json={"note": "my essay"})
+    assert sub.status_code == 201 and sub.json()["onTime"] is True
+    graded = client.post(
+        f"{API}/app/grading-queue/{sub.json()['id']}/grade",
+        headers=hdr(world, world.ta),
+        json={"marks": 42, "feedback": "Clear argument"},
+    )
+    assert graded.status_code == 200, graded.text
+    card = client.get(f"{API}/app/assignments/{first_id}", headers=student).json()
+    assert card["status"] == "graded" and card["feedback"] == "Clear argument"
+
+    second = _create(
+        client, world, title="Journey lab", dueAt=(utcnow() + timedelta(days=2)).isoformat(), estimatedHours=8
+    )
+    second_id = second.json()["id"]
+    week_before = client.get(f"{API}/app/workload/week", headers=student).json()
+    req = client.post(
+        f"{API}/app/extensions",
+        headers=student,
+        json={
+            "assignmentId": second_id,
+            "requestedDeadline": (utcnow() + timedelta(days=5)).isoformat(),  # within the instructor's limit
+            "reason": "Family emergency this week",
+        },
+    )
+    assert req.status_code == 201, req.text
+    review = client.post(
+        f"{API}/app/extensions/{req.json()['id']}/review",
+        headers=hdr(world, world.instructor),
+        json={"decision": "approved", "comment": "Approved, take care"},
+    )
+    assert review.status_code == 200 and review.json()["status"] == "approved", review.text
+    assert client.get(f"{API}/app/assignments/{second_id}", headers=student).json()["extendedDeadline"] is not None
+    week_after = client.get(f"{API}/app/workload/week", headers=student).json()
+    assert week_after != week_before  # the lab's 8 hours moved out of this week
+
+    # The student lets their advisor see detail; the advisor then sees the work, including the moved deadline.
+    prefs = client.get(f"{API}/me/preferences", headers=student).json()
+    assert (
+        client.put(f"{API}/me/preferences", headers=student, json={**prefs, "advisor_visibility": "detail"}).status_code
+        == 200
+    )
+    advisees = client.get(f"{API}/app/advisees", headers=hdr(world, world.advisor)).json()
+    assert [(r["name"], r["visibility"]) for r in advisees] == [(world.student.full_name, "detail")]
+    tracking = client.get(
+        f"{API}/app/advisees/{world.student.id}/time-tracking", headers=hdr(world, world.advisor)
+    ).json()
+    lab = next(r for r in tracking["rows"] if r["title"] == "Journey lab")
+    assert lab["dueAt"] > (utcnow() + timedelta(days=4)).isoformat()[:10], lab  # the extended date

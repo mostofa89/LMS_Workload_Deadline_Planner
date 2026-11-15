@@ -17,7 +17,13 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-PATHS = ["/api/v1/workload/dashboard", "/api/v1/workload/heatmap?weeks=6", "/api/v1/assessments?limit=25", "CAL"]
+PATHS = [
+    "/api/v1/app/courses",
+    "/api/v1/app/workload/week",
+    "/api/v1/app/assessments",
+    "/api/v1/app/workload/cells",
+    "CAL",
+]
 
 
 def pct(xs: list[float], p: float) -> float:
@@ -38,7 +44,7 @@ async def user(base: str, n: int, until: float, lat: dict[str, list[float]], err
             p = random.choice(PATHS)
             if p == "CAL":
                 now = datetime.now(UTC)
-                p = f"/api/v1/calendar?start={now.isoformat()}&end={(now + timedelta(days=35)).isoformat()}".replace(
+                p = f"/api/v1/app/calendar-events?start={now.isoformat()}&end={(now + timedelta(days=35)).isoformat()}".replace(
                     "+", "%2B"
                 )
             key = p.split("?")[0]

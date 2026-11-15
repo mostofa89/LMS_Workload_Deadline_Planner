@@ -227,7 +227,10 @@ class PreferencesModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     channels: dict[Literal["in_app", "email", "sms", "push"], bool] = {
-        "in_app": True, "email": True, "sms": False, "push": False,
+        "in_app": True,
+        "email": True,
+        "sms": False,
+        "push": False,
     }
     events: dict[str, bool] = {}
     quiet_hours_start: str | None = None
@@ -311,7 +314,6 @@ class FamilyInviteIn(UIModel):
     guardian_email: str = Field("", max_length=320)
     relation: str = Field("", max_length=40)
     permitted_fields: list[str] | None = None
-
 
 
 # ============================================================
@@ -803,8 +805,15 @@ class MessageIn(UIModel):
 # FEATURE 23: REPORT EXPORT SCHEMAS
 # ============================================================
 
-ReportKind = Literal["workload", "deadlines", "extension_history", "late_submissions", "risk_list", "department_workload",
-                     "student_progress"]
+ReportKind = Literal[
+    "workload",
+    "deadlines",
+    "extension_history",
+    "late_submissions",
+    "risk_list",
+    "department_workload",
+    "student_progress",
+]
 
 
 class ReportIn(BaseModel):

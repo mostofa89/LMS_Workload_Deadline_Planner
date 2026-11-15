@@ -1,14 +1,12 @@
 # Local and single-host production-like environment.
 # Copy .env.example to .env and replace every placeholder first.
 #
-#   db, redis      PostgreSQL 16 and Redis 7 (broker, result backend, pub/sub)
+#   db             PostgreSQL 16 (also the job ledger: no broker, no Redis)
 #   migrate        one-shot: alembic upgrade head, then sync the built-in roles
-#   api            FastAPI (REST + WebSocket) behind the web container
-#   worker         Celery worker for the default queue (notifications, reminders, exports)
-#   worker-ml      Celery worker for the "ml" queue (training, risk scoring), concurrency 1
-#   beat           Celery Beat: the periodic schedule (exactly one instance)
+#   api            FastAPI (REST) behind the web container
+#   worker         python -m app.worker: emails, reminders, scheduled publishing, reports, model training
 #   web            Next.js (standalone) web UI; proxies /api/* to the api service
-#   proxy          Caddy: the only published port; security headers, WebSocket pass-through
+#   proxy          Caddy: the only published port; security headers
 name: workloadhub
 
 x-backend: &backend
@@ -17,13 +15,11 @@ x-backend: &backend
   env_file: .env
   environment:
     LMS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
-    LMS_REDIS_URL: redis://redis:6379/0
     LMS_MODEL_DIR: /var/lib/lms/models
   volumes:
     - lms_files:/var/lib/lms
   depends_on:
     migrate: { condition: service_completed_successfully }
-    redis: { condition: service_healthy }
   read_only: true
   tmpfs: [/tmp]
   security_opt: ["no-new-privileges:true"]
@@ -44,16 +40,6 @@ services:
       retries: 10
     restart: unless-stopped
 
-  redis:
-    image: redis:7.4-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes: [redis_data:/data]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      retries: 10
-    restart: unless-stopped
-
   migrate:
     <<: *backend
     command: ["sh", "-c", "alembic upgrade head && python -m app.seed roles"]
@@ -67,25 +53,7 @@ services:
 
   worker:
     <<: *backend
-    command: ["celery", "-A", "app.worker", "worker", "-Q", "default", "--concurrency", "2", "--loglevel", "INFO", "-n", "default@%h"]
-    healthcheck:
-      test: ["CMD-SHELL", "celery -A app.worker inspect ping -d default@$$HOSTNAME --timeout 5 >/dev/null"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  worker-ml:
-    <<: *backend
-    command: ["celery", "-A", "app.worker", "worker", "-Q", "ml", "--concurrency", "1", "--loglevel", "INFO", "-n", "ml@%h"]
-    healthcheck:
-      test: ["CMD-SHELL", "celery -A app.worker inspect ping -d ml@$$HOSTNAME --timeout 5 >/dev/null"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-  beat:
-    <<: *backend
-    command: ["celery", "-A", "app.worker", "beat", "--loglevel", "INFO", "-s", "/tmp/celerybeat-schedule"]
+    command: ["python", "-m", "app.worker"]
     healthcheck: { disable: true }
 
   web:
@@ -115,6 +83,5 @@ services:
 
 volumes:
   pg_data:
-  redis_data:
   lms_files:
   caddy_data:

@@ -104,7 +104,7 @@ classDiagram
   User "1" --> "*" StudentRiskScore
 ```
 
-Controllers (one per module) operate on these models; see `mvc-architecture.md`.
+Controllers (one per module) operate on these models; see `architecture.md`.
 
 ## 3. Sequence diagrams
 

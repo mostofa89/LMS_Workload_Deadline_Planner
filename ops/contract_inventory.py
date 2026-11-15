@@ -12,14 +12,14 @@ from app.main import app
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = app.openapi()
-(ROOT / "docs/openapi.json").write_text(json.dumps(spec, indent=1))
+(ROOT / "docs/openapi.json").write_text(json.dumps(spec, indent=2, sort_keys=True) + "\n")
 client = (ROOT / "frontend/src/lib/api-remote.ts").read_text()
-pattern = r"^  (\w+): (?:async )?\([^)]*\)[^=]*=>\s*(?:\{[^}]*?)?(get|post|patch|put|del|authPost|rawFetch)(?:<[^>]*>)?\(\s*[`\"]([^`\"]+)[`\"]"  # noqa: E501
+pattern = r"^  (\w+): (?:async )?\([^)]*\)[^=]*=>\s*(?:\{[^}]*?)?(get|post|patch|put|del|authPost|rawFetch|downloadFrom)(?:<[^>]*>)?\(\s*[`\"]([^`\"]+)[`\"]"  # noqa: E501
 rows = []
 for m in re.finditer(pattern, client, re.M | re.S):
     name, verb, path = m.groups()
     path = re.sub(r"\$\{(?!A\})[^}]*\}?[^/`]*", "{id}", path.replace("${A}", "/app")).split("?")[0]
-    method = {"del": "DELETE", "authPost": "POST", "rawFetch": "GET"}.get(verb, verb.upper())
+    method = {"del": "DELETE", "authPost": "POST", "rawFetch": "GET", "downloadFrom": "GET"}.get(verb, verb.upper())
     if verb == "rawFetch":  # rawFetch(path, { method: "POST", ... })
         explicit = re.match(r'[^)]*?method: "(\w+)"', client[m.end() : m.end() + 120])
         method = explicit.group(1) if explicit else method

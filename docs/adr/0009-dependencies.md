@@ -1,6 +1,6 @@
 # ADR-0009: Dependency choices
 
-Status: Accepted (revised 2026-11-04 for the full-stack brief)
+Status: Accepted (revised 2026-11-04). Backend part superseded by `docs/dependencies.md` on 2026-11-15
 
 **Backend** (pinned in `backend/requirements.txt`): FastAPI 0.162 + Starlette, Uvicorn 0.34, Pydantic 2.11 +
 pydantic-settings, SQLAlchemy 2.0 + Alembic 1.15 + psycopg 3 (PostgreSQL), argon2-cffi (Argon2id), PyJWT 2.15,

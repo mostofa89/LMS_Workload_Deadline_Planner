@@ -64,6 +64,8 @@ def _kind_median(Xtr: pd.DataFrame, ytr: Any, Xte: pd.DataFrame) -> Any:
     """Baseline prediction: the median target of the same assessment kind in the training split."""
     med = pd.Series(np.asarray(ytr), index=Xtr.index).groupby(Xtr["kind"]).median()
     return Xte["kind"].map(med).fillna(float(np.median(ytr))).to_numpy()
+
+
 @dataclass
 class TrainResult:
     task: str
@@ -115,6 +117,8 @@ def _result(
 
 
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+
 def preprocessor(numeric: list[str], categorical: list[str]) -> ColumnTransformer:
     parts: list[tuple[str, Any, list[str]]] = [
         (
@@ -237,6 +241,8 @@ def train_course_performance(df: pd.DataFrame, *, seed: int = 0, fast: bool = Fa
         baseline_name="current average carried forward",
         baseline_fn=lambda Xtr, ytr, Xte: Xte["prior_avg"].to_numpy(),
     )
+
+
 def exam_slot_frame(n: int = 3000, seed: int = 41) -> pd.DataFrame:
     """Assumption: an exam slot causes problems (students reporting a clash or an overloaded exam week) mainly
     when many of its students sit another exam that day or the next/previous day. Overlap hurts more in a
@@ -947,6 +953,7 @@ EXAMSLOT_NUMERIC: dict[str, str] = {
 
 EXAMSLOT_CATEGORICAL: dict[str, str] = {"weekday": "Day of the week"}
 
+
 def grading_frame(n: int = 3000, seed: int = 29) -> pd.DataFrame:
     """Assumption: marking time grows with the type's base time, the marks available, the length of the
     answer and attached files; late work takes a little longer (penalty checks)."""
@@ -1105,8 +1112,6 @@ def train_exam_slot(df: pd.DataFrame, *, seed: int = 0, fast: bool = False) -> T
     )
 
 
-
-
 # ============================================================
 # MODELS: DEADLINE MISS, CLASH DAY, RESOLUTION TIME
 # ============================================================
@@ -1150,15 +1155,15 @@ RESOLUTION_CATEGORICAL: dict[str, str] = {"category": "Ticket category", "priori
 
 
 CARD_LABELS: dict[str, str] = {
-        **MISS_NUMERIC,
-        **MISS_CATEGORICAL,
-        **CLASHDAY_NUMERIC,
-        **CLASHDAY_CATEGORICAL,
-        **COURSEPERF_NUMERIC,
-        **TICKETLOAD_NUMERIC,
-        **TICKETLOAD_CATEGORICAL,
-        **RESOLUTION_NUMERIC,
-        **RESOLUTION_CATEGORICAL,
+    **MISS_NUMERIC,
+    **MISS_CATEGORICAL,
+    **CLASHDAY_NUMERIC,
+    **CLASHDAY_CATEGORICAL,
+    **COURSEPERF_NUMERIC,
+    **TICKETLOAD_NUMERIC,
+    **TICKETLOAD_CATEGORICAL,
+    **RESOLUTION_NUMERIC,
+    **RESOLUTION_CATEGORICAL,
 }
 
 
@@ -1316,14 +1321,20 @@ def train_resolution_time(df: pd.DataFrame, *, seed: int = 0, fast: bool = False
     )
 
 
-
 # ============================================================
 # REGISTRY: TRAINERS, GATES, ROLE OWNERSHIP
 # ============================================================
 
 # Plain-language names of every feature, shown with explanations.
-FEATURE_LABELS: dict[str, str] = {**RISK_FEATURES, **GRADING_NUMERIC, **GRADING_CATEGORICAL, **PRESSURE_FEATURES,
-                                  **EXAMSLOT_NUMERIC, **EXAMSLOT_CATEGORICAL, **CARD_LABELS}
+FEATURE_LABELS: dict[str, str] = {
+    **RISK_FEATURES,
+    **GRADING_NUMERIC,
+    **GRADING_CATEGORICAL,
+    **PRESSURE_FEATURES,
+    **EXAMSLOT_NUMERIC,
+    **EXAMSLOT_CATEGORICAL,
+    **CARD_LABELS,
+}
 
 # Task -> the role whose prediction card it feeds.
 ROLE_TASKS = {
@@ -1407,8 +1418,8 @@ def gate_failures(task: str, metrics: dict[str, Any]) -> list[str]:
         value = _metric(metrics, path)
         if op == ">=" and value < threshold:
             out.append(f"{path} = {value:.3f} is below {threshold:.2f}")
-        elif op == "<ref" and value >= (base := _metric(metrics, "baseline." + path)):
-            out.append(f"{path} = {value:.3f} does not beat the baseline ({base:.3f})")
-        elif op == ">ref" and value <= (base := _metric(metrics, "baseline." + path)):
+        elif (op == "<ref" and value >= (base := _metric(metrics, "baseline." + path))) or (
+            op == ">ref" and value <= (base := _metric(metrics, "baseline." + path))
+        ):
             out.append(f"{path} = {value:.3f} does not beat the baseline ({base:.3f})")
     return out

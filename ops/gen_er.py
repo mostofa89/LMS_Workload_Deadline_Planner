@@ -8,6 +8,7 @@ from __future__ import annotations
 import pathlib
 
 from app.database import Base
+from app.models import models  # noqa: F401  (registers every table on Base.metadata)
 
 
 def kind(col) -> str:  # type: ignore[no-untyped-def]

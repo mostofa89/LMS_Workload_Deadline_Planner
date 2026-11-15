@@ -1,398 +1,393 @@
 # API documentation
 
-REST JSON API, versioned under `/api/v1`. **216 operations on 182 paths**, plus the WebSocket
-`/api/v1/ws`. The authoritative contract is the OpenAPI 3.1 document: live at `/api/v1/openapi.json`
-(interactive docs at `/api/v1/docs` outside production) and snapshotted in `openapi.json` (CI fails when the
-snapshot is stale). The endpoint list below is generated from that snapshot.
+REST JSON API under `/api/v1`: **199 operations on 172 paths**, plus `/health`, `/ready` and
+`/metrics` at the root. The authoritative contract is the OpenAPI document, served live at
+`/api/v1/openapi.json` with Swagger UI at `/api/v1/docs`, and snapshotted in `docs/openapi.json` (CI fails when
+the snapshot is stale). `docs/contract-inventory.md` maps every frontend client method to its route. The tables
+below are generated from the snapshot.
 
 ## Conventions
 
 | Topic | Rule |
-|---|---|
-| Authentication | `Authorization: Bearer <access token>` (15 min). Refresh: `POST /auth/refresh` with the HttpOnly `lms_refresh` cookie **and** the `X-CSRF-Token` header (value of the `lms_csrf` cookie). |
-| Authorization | Every route except sign-in, **sign-up** (`/auth/signup`, `/auth/signup/options`), refresh, password reset, email verification, SSO callback, `/health`, `/ready` requires a valid session (default deny). Capability per route + data scope per resource; resources outside scope return **404**. |
-| Origin | State-changing requests from browsers must carry an allow-listed `Origin` (else 403 `ORIGIN_REJECTED`). |
-| Errors | `{"error": {"code", "message", "details", "request_id"}}`. Stable codes, e.g. `VALIDATION_FAILED`, `INVALID_CREDENTIALS`, `EMAIL_NOT_VERIFIED`, `MFA_REQUIRED`, `PERMISSION_DENIED`, `NOT_FOUND`, `VERSION_CONFLICT`, `PUBLISH_WARNINGS`, `LATE_NOT_ACCEPTED`, `TOO_MANY_REQUESTS`, `INTERNAL_ERROR`. |
-| Rate limits | 429 `TOO_MANY_REQUESTS` with `Retry-After`. Defaults: 600 req/min per token (or per IP when anonymous), 6000/min per IP ceiling, 120 state-changing `/auth` calls/min per IP, 3 emails per address and 30 per IP per 15 min on reset/verification/OTP. Configurable (`LMS_RATE_LIMIT_*`). |
-| Pagination | `limit` (1–100, default 25) and `offset`; responses `{"items", "total", "limit", "offset"}`. |
-| Sorting / search | `sort=field` or `-field` from a per-endpoint allow-list; `q` is matched with escaped `ILIKE`. |
-| Time | ISO 8601 with offset; naive datetimes are rejected (422). Responses are UTC. |
-| Concurrency | Versioned resources take `version`; a stale version returns 409 `VERSION_CONFLICT`. |
-| Request size | 12 MB body limit; uploads 10 MB, type-checked. |
-| Versioning | Additive changes only within v1; breaking changes go to `/api/v2`. |
-
-## WebSocket `/api/v1/ws`
-
-1. Connect from an allow-listed Origin (otherwise closed with 4403).
-2. Within 5 s send `{"type": "auth", "token": "<access token>"}` (never in the URL). Reply `{"type": "ready"}`.
-3. Server events: `{"type": "notification", "id", "kind", "title", "data"}`. Send `{"type": "ping"}` to get `{"type": "pong"}` (keep-alive).
-4. The session is re-checked every 60 s; on sign-out, expiry or disablement the socket closes with 4401.
+| --- | --- |
+| Authentication | `Authorization: Bearer <access token>` (15 minutes). Refresh with `POST /auth/refresh`, which needs the HttpOnly `lms_refresh` cookie (path `/api/v1/auth`) **and** an `X-CSRF-Token` header equal to the `lms_csrf` cookie. Refresh tokens rotate; reusing an old one revokes the session. |
+| Authorization | Every route needs a live session except sign-in, sign-up, refresh, password reset, email verification, SSO, demo mode/token (development only) and the ops routes. Each route checks a capability and the data scope; resources outside your scope return 404. |
+| Origin | State-changing browser requests must carry an allow-listed `Origin` (`LMS_ALLOWED_ORIGINS`), otherwise 403 `ORIGIN_REJECTED`. |
+| Errors | `{"error": {"code", "message", "details", "request_id"}}`. Generic codes: `NOT_AUTHENTICATED` 401, `PERMISSION_DENIED` 403, `NOT_FOUND` 404, `CONFLICT` 409, `VALIDATION_FAILED` 422 (with `details.fields`), `TOO_MANY_REQUESTS` 429, `PAYLOAD_TOO_LARGE` 413. Feature codes include `INVALID_CREDENTIALS`, `MFA_REQUIRED`, `WEAK_PASSWORD`, `PUBLISH_WARNINGS`, `VERSION_CONFLICT`, `TERM_ARCHIVED`, `ESCALATION_DENIED`, `FILE_TOO_LARGE`. |
+| Rate limits | 429 with `Retry-After`. Defaults: 600 requests/min per caller, 120 state-changing `/auth` calls/min per IP, 3 emails per address and 30 per IP per 15 minutes (`LMS_RATE_LIMIT_*`). Counted per API process. |
+| Time | ISO 8601 with an offset; naive datetimes are rejected with 422. Responses are UTC. |
+| Concurrency | Versioned resources take `version`; a stale one returns 409 `VERSION_CONFLICT`. |
+| Size | Request bodies up to 12 MB; uploads up to 10 MB, type-checked against their content. |
+| Request IDs | Send `X-Request-ID` (8–64 letters, digits or hyphens) to trace a call; otherwise one is generated. It is echoed in the response and in error bodies. |
+| Naming | Screen routes under `/api/v1/app/*` return the camelCase shapes the frontend renders. Other routes use snake_case. |
 
 ## Example
 
 ```http
 POST /api/v1/auth/login
 Content-Type: application/json
-Origin: https://planner.example.edu
+Origin: http://localhost:3000
 
-{"email": "student1@demo.example.edu", "password": "…"}
+{"email": "amara.chen@demo.example.edu", "password": "…"}
 
 200 OK
-Set-Cookie: lms_refresh=…; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth
+Set-Cookie: lms_refresh=…; HttpOnly; SameSite=Strict; Path=/api/v1/auth
 {"status": "authenticated", "access_token": "eyJ…", "expires_in": 900}
 ```
 
-```http
-GET /api/v1/dashboards/student
-Authorization: Bearer eyJ…
+## Endpoints by feature
 
-200 OK
-{"role": "student", "kpis": {…}, "heatmap": {…}, "upcoming": […], "generated_at": "…"}
-```
 
-## Endpoints by module
-
-### auth (24)
+### F01 authentication (24)
 
 | Method | Path | Operation |
-|---|---|---|
+| --- | --- | --- |
+| GET | `/api/v1/auth/demo-mode` | Demo Mode |
+| POST | `/api/v1/auth/demo-token` | Demo Token |
 | POST | `/api/v1/auth/email-verification/confirm` | Verify Email |
-| POST | `/api/v1/auth/email-verification/confirm-code` | Verify Email Code (body `{email, code, new_password?}`; 6 digits, 5 wrong tries per code, throttled; `400 VERIFY_CODE_INVALID` for wrong code or unknown email) |
+| POST | `/api/v1/auth/email-verification/confirm-code` | Verify Email Code |
 | POST | `/api/v1/auth/email-verification/resend` | Resend Verification |
 | POST | `/api/v1/auth/login` | Login |
 | POST | `/api/v1/auth/logout` | Logout |
 | POST | `/api/v1/auth/logout-all` | Logout All |
 | GET | `/api/v1/auth/mfa` | Mfa Status |
-| POST | `/api/v1/auth/mfa/enrollment/confirm` | Enrollment Confirm |
-| POST | `/api/v1/auth/mfa/enrollment/start` | Enrollment Start |
-| POST | `/api/v1/auth/mfa/recovery-codes` | New Recovery Codes |
+| POST | `/api/v1/auth/mfa/enrollment/confirm` | Mfa Enrollment Confirm |
+| POST | `/api/v1/auth/mfa/enrollment/start` | Mfa Enrollment Start |
 | POST | `/api/v1/auth/mfa/send-code` | Mfa Send Code |
 | POST | `/api/v1/auth/mfa/totp/confirm` | Totp Confirm |
-| POST | `/api/v1/auth/mfa/totp/remove` | Remove Totp |
 | POST | `/api/v1/auth/mfa/totp/start` | Totp Start |
 | POST | `/api/v1/auth/mfa/verify` | Mfa Verify |
-| POST | `/api/v1/auth/password-reset/confirm` | Reset Confirm |
-| POST | `/api/v1/auth/password-reset/request` | Reset Request |
+| POST | `/api/v1/auth/password-reset/confirm` | Password Reset Confirm |
+| POST | `/api/v1/auth/password-reset/request` | Password Reset Request |
 | POST | `/api/v1/auth/password/change` | Change Password |
 | POST | `/api/v1/auth/refresh` | Refresh |
-| GET | `/api/v1/auth/sessions` | List Sessions |
-| DELETE | `/api/v1/auth/sessions/{session_id}` | Identity Revoke |
-| POST | `/api/v1/auth/signup` | Signup |
-| GET | `/api/v1/auth/signup/options` | Signup Options |
+| GET | `/api/v1/auth/sessions` | Sessions |
+| DELETE | `/api/v1/auth/sessions/{session_id}` | Revoke Session |
 | GET | `/api/v1/auth/sso/providers` | Sso Providers |
 | POST | `/api/v1/auth/sso/{provider}/callback` | Sso Callback |
+| GET | `/api/v1/auth/sso/{provider}/start` | Sso Start |
 
-### users (29)
-
-| Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/admin/registration-keys` | List Keys |
-| POST | `/api/v1/admin/registration-keys` | Issue Key |
-| POST | `/api/v1/admin/registration-keys/{key_id}/revoke` | Revoke Key |
-| POST | `/api/v1/advisor-assignments` | Assign Advisor |
-| GET | `/api/v1/capabilities` | Capabilities |
-| GET | `/api/v1/guardian-links` | My Links |
-| POST | `/api/v1/guardian-links` | Create Link |
-| POST | `/api/v1/guardian-links/{link_id}/consent` | Consent |
-| POST | `/api/v1/guardian-links/{link_id}/revoke` | Revoke Link |
-| POST | `/api/v1/guardian-links/{link_id}/verify` | Verify |
-| GET | `/api/v1/me` | Me |
-| PATCH | `/api/v1/me` | Update Me |
-| GET | `/api/v1/me/guardian-invites` | My Invites |
-| POST | `/api/v1/me/guardian-invites` | Create Invite |
-| GET | `/api/v1/me/guardian-invites/options` | Invite Field Options |
-| POST | `/api/v1/me/guardian-invites/{invite_id}/revoke` | Revoke Invite |
-| POST | `/api/v1/me/guardian-links/redeem` | Redeem Invite |
-| GET | `/api/v1/me/preferences` | Get Prefs |
-| PUT | `/api/v1/me/preferences` | Put Prefs |
-| GET | `/api/v1/roles` | List Roles |
-| POST | `/api/v1/roles` | Create Role |
-| PUT | `/api/v1/roles/{role_id}/capabilities` | Set Role Caps |
-| GET | `/api/v1/users` | List Users |
-| POST | `/api/v1/users` | Create User |
-| POST | `/api/v1/users/{user_id}/mfa-reset` | Mfa Reset |
-| GET | `/api/v1/users/{user_id}/roles` | User Grants |
-| POST | `/api/v1/users/{user_id}/roles` | Add Grant |
-| DELETE | `/api/v1/users/{user_id}/roles/{grant_id}` | Remove Grant |
-| PATCH | `/api/v1/users/{user_id}/status` | Set Status |
-
-### courses (25)
+### F02 access control (8)
 
 | Method | Path | Operation |
-|---|---|---|
+| --- | --- | --- |
+| POST | `/api/v1/app/administrators` | Grant Admin |
+| DELETE | `/api/v1/app/administrators/{user_id}` | Revoke Admin |
+| GET | `/api/v1/app/permissions/{role_key}` | Role Permissions |
+| PUT | `/api/v1/app/permissions/{role_key}` | Update Role Permissions |
+| GET | `/api/v1/app/role-permissions` | Role Permission Rows |
+| GET | `/api/v1/app/super-admin` | Super Admin |
+| GET | `/api/v1/app/users` | Users |
+| PATCH | `/api/v1/users/{user_id}/status` | Set User Status |
+
+### F03 profile (4)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/me` | Me |
+| PATCH | `/api/v1/me` | Update Profile |
+| GET | `/api/v1/me/preferences` | Get Preferences |
+| PUT | `/api/v1/me/preferences` | Save Preferences |
+
+### F04 courses (26)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/course-catalog` | Course Catalog |
+| GET | `/api/v1/app/courses` | My Courses |
+| GET | `/api/v1/app/courses/{section_id}` | Course Detail |
+| POST | `/api/v1/app/courses/{section_id}/enroll` | Self Enroll |
+| GET | `/api/v1/app/courses/{section_id}/modules` | Course Modules |
+| POST | `/api/v1/app/lessons/{lesson_id}/complete` | Complete Lesson |
+| GET | `/api/v1/app/semester` | Semester |
+| GET | `/api/v1/app/terms` | Terms Overview |
 | GET | `/api/v1/cohorts` | Cohorts |
-| POST | `/api/v1/cohorts` | Create Cohort |
+| GET | `/api/v1/courses` | Courses |
 | POST | `/api/v1/courses` | Create Course |
 | POST | `/api/v1/courses/{course_id}/sections` | Create Section |
 | GET | `/api/v1/departments` | Departments |
-| POST | `/api/v1/departments` | Create Department |
-| GET | `/api/v1/holidays` | Holidays |
 | POST | `/api/v1/holidays` | Create Holiday |
 | DELETE | `/api/v1/holidays/{holiday_id}` | Delete Holiday |
-| GET | `/api/v1/programs` | Programs |
-| POST | `/api/v1/programs` | Create Program |
-| GET | `/api/v1/sections` | My Sections |
-| GET | `/api/v1/sections/{section_id}` | Get Section |
 | POST | `/api/v1/sections/{section_id}/enrollments` | Enroll |
 | POST | `/api/v1/sections/{section_id}/enrollments/import` | Import Roster |
 | DELETE | `/api/v1/sections/{section_id}/enrollments/{student_id}` | Drop |
 | GET | `/api/v1/sections/{section_id}/roster` | Roster |
 | GET | `/api/v1/sections/{section_id}/staff` | Staff |
-| PUT | `/api/v1/sections/{section_id}/staff` | Put Staff |
-| DELETE | `/api/v1/sections/{section_id}/staff/{user_id}` | Delete Staff |
+| PUT | `/api/v1/sections/{section_id}/staff` | Set Staff |
+| DELETE | `/api/v1/sections/{section_id}/staff/{user_id}` | Remove Staff |
 | GET | `/api/v1/terms` | Terms |
 | POST | `/api/v1/terms` | Create Term |
-| GET | `/api/v1/terms/current` | Current Term |
-| PATCH | `/api/v1/terms/{term_id}` | Patch Term |
+| PATCH | `/api/v1/terms/{term_id}` | Update Term |
 | POST | `/api/v1/terms/{term_id}/archive` | Archive Term |
 
-### assessments (18)
+### F05 assessments (8)
 
 | Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/assessments` | List Assessments |
-| POST | `/api/v1/assessments` | Assessments Create |
-| GET | `/api/v1/assessments/{assessment_id}` | Assessments Get One |
-| PATCH | `/api/v1/assessments/{assessment_id}` | Patch |
-| POST | `/api/v1/assessments/{assessment_id}/cancel` | Cancel |
-| GET | `/api/v1/assessments/{assessment_id}/check` | Check |
+| --- | --- | --- |
+| GET | `/api/v1/app/assessments` | Staff Assessments |
+| POST | `/api/v1/app/assessments` | Create Assessment |
+| GET | `/api/v1/app/assignments` | My Assignments |
+| GET | `/api/v1/app/assignments/{assessment_id}` | My Assignment |
+| GET | `/api/v1/assessments/{assessment_id}` | Get Assessment |
+| PATCH | `/api/v1/assessments/{assessment_id}` | Update Assessment |
+| POST | `/api/v1/assessments/{assessment_id}/cancel` | Cancel Assessment |
+| POST | `/api/v1/assessments/{assessment_id}/publish` | Publish Assessment |
+
+### F06 calendar (2)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/calendar-events` | Calendar Events |
+| GET | `/api/v1/calendar/export.ics` | Calendar Ics |
+
+### F07 extensions (7)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/advisees/extensions` | Advisee Extensions |
+| GET | `/api/v1/app/extensions` | Extensions |
+| POST | `/api/v1/app/extensions` | Request Extension |
+| POST | `/api/v1/app/extensions/{request_id}/advise` | Advise Extension |
+| POST | `/api/v1/app/extensions/{request_id}/review` | Review Extension |
+| POST | `/api/v1/app/extensions/{request_id}/withdraw` | Withdraw Extension |
+| GET | `/api/v1/app/support/disputes` | Support Disputes |
+
+### F08 submissions (9)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/assessments/{assessment_id}/late-submissions` | Late Submissions |
+| POST | `/api/v1/app/assignments/{assessment_id}/submit` | Submit |
+| GET | `/api/v1/app/grading-queue` | Grading Queue |
+| POST | `/api/v1/app/grading-queue/{submission_id}/grade` | Grade |
+| GET | `/api/v1/app/submissions` | Submissions |
+| PUT | `/api/v1/assessments/{assessment_id}/late-policy` | Set Late Policy |
+| POST | `/api/v1/files` | Upload File |
+| GET | `/api/v1/files/{file_id}` | Download File |
+| POST | `/api/v1/submissions/{submission_id}/waive` | Waive Penalty |
+
+### F09 milestones (3)
+
+| Method | Path | Operation |
+| --- | --- | --- |
 | GET | `/api/v1/assessments/{assessment_id}/milestones` | Milestones |
 | POST | `/api/v1/assessments/{assessment_id}/milestones` | Add Milestone |
-| POST | `/api/v1/assessments/{assessment_id}/publish` | Publish |
-| GET | `/api/v1/assessments/{assessment_id}/submission` | My Submission |
-| POST | `/api/v1/assessments/{assessment_id}/submission` | Submit |
-| GET | `/api/v1/assessments/{assessment_id}/submissions` | Submissions |
-| GET | `/api/v1/calendar` | Calendar |
-| GET | `/api/v1/calendar/export.ics` | Export Ics |
 | PUT | `/api/v1/milestones/{milestone_id}` | Edit Milestone |
-| POST | `/api/v1/submissions/{submission_id}/effort` | Effort |
-| POST | `/api/v1/submissions/{submission_id}/grade` | Grade |
-| POST | `/api/v1/submissions/{submission_id}/waive` | Waive |
 
-### extensions (8)
+### F10 estimation (3)
 
 | Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/extensions` | List Requests |
-| POST | `/api/v1/extensions` | Extensions Create |
-| GET | `/api/v1/extensions/disputes` | Disputes |
-| GET | `/api/v1/extensions/{rid}` | Extensions Get One |
-| POST | `/api/v1/extensions/{rid}/counter-response` | Counter Response |
-| POST | `/api/v1/extensions/{rid}/decision` | Decide |
-| POST | `/api/v1/extensions/{rid}/dispute` | Dispute |
-| POST | `/api/v1/extensions/{rid}/withdraw` | Withdraw |
+| --- | --- | --- |
+| GET | `/api/v1/assessments/{assessment_id}/estimates/summary` | Estimate Summary |
+| GET | `/api/v1/assessments/{assessment_id}/my-estimate` | My Estimate |
+| PUT | `/api/v1/assessments/{assessment_id}/my-estimate` | Set My Estimate |
 
-### workload (12)
+### F11 workload (1)
 
 | Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/deadline-swaps` | Swaps |
-| POST | `/api/v1/deadline-swaps` | Request Swap |
-| POST | `/api/v1/deadline-swaps/{rid}/decision` | Decide Swap |
-| GET | `/api/v1/guardian/students` | Guardian Students |
-| GET | `/api/v1/guardian/students/{student_id}` | Guardian Student |
-| GET | `/api/v1/workload/cohorts/{cohort_id}/heatmap` | Cohort Heatmap |
-| GET | `/api/v1/workload/dashboard` | Workload Dashboard |
-| GET | `/api/v1/workload/departments/{department_id}/heatmap` | Department Heatmap |
-| GET | `/api/v1/workload/heatmap` | Heatmap |
-| GET | `/api/v1/workload/sections/{section_id}/heatmap` | Section Heatmap |
-| GET | `/api/v1/workload/students/{student_id}/heatmap` | Student Heatmap |
-| GET | `/api/v1/workload/week` | Week |
+| --- | --- | --- |
+| GET | `/api/v1/app/workload/by-course` | Workload By Course |
 
-### planner (13)
+### F12 heatmap (6)
 
 | Method | Path | Operation |
-|---|---|---|
-| DELETE | `/api/v1/study-blocks/{block_id}` | Delete Block |
-| PATCH | `/api/v1/study-blocks/{block_id}` | Move |
-| POST | `/api/v1/study-blocks/{block_id}/accept` | Planner Accept |
-| GET | `/api/v1/study-plan` | Study Plan |
-| POST | `/api/v1/study-plan/regenerate` | Regenerate |
-| GET | `/api/v1/study-plans` | Study Plans |
-| GET | `/api/v1/time-entries` | Entries |
-| POST | `/api/v1/time-entries` | Manual |
-| GET | `/api/v1/time-entries/active` | Active |
-| GET | `/api/v1/time-entries/summary` | Summary |
-| POST | `/api/v1/time-entries/timer` | Start |
-| DELETE | `/api/v1/time-entries/{entry_id}` | Delete Entry |
-| POST | `/api/v1/time-entries/{entry_id}/{action}` | Timer Action |
+| --- | --- | --- |
+| GET | `/api/v1/app/coordinator/calendar` | Coordinator Calendar |
+| GET | `/api/v1/app/coordinator/heatmap` | Coordinator Heatmap |
+| GET | `/api/v1/app/workload/calendar` | Workload Calendar |
+| GET | `/api/v1/app/workload/cells` | Workload Cells |
+| GET | `/api/v1/app/workload/monthly` | Workload Monthly |
+| GET | `/api/v1/app/workload/week` | Workload Week |
 
-### notifications (7)
+### F13 clashes (1)
 
 | Method | Path | Operation |
-|---|---|---|
+| --- | --- | --- |
+| GET | `/api/v1/app/workload/clashes` | Clash Alerts |
+
+### F14 planner (6)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/study-blocks` | Study Blocks |
+| POST | `/api/v1/app/study-blocks/generate` | Generate Plan |
+| DELETE | `/api/v1/app/study-blocks/{block_id}` | Delete Block |
+| PATCH | `/api/v1/app/study-blocks/{block_id}` | Move Block |
+| POST | `/api/v1/app/study-blocks/{block_id}/accept` | Accept Block |
+| POST | `/api/v1/study-plan/regenerate` | Regenerate Plan |
+
+### F15 balancing (4)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/coordinator/deadline-distribution` | Deadline Distribution |
+| GET | `/api/v1/app/deadline-swaps` | Deadline Swaps |
+| POST | `/api/v1/app/deadline-swaps/{swap_id}/review` | Review Swap |
+| GET | `/api/v1/app/instructor-workload` | Instructor Workload |
+
+### F16 time tracking (3)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/advisees/{student_id}/time-tracking` | Advisee Time Tracking |
+| GET | `/api/v1/app/timer-sessions` | Timer Sessions |
+| POST | `/api/v1/app/timer-sessions` | Log Timer Session |
+
+### F17 reminders (7)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/notification-templates` | Notification Templates |
+| DELETE | `/api/v1/app/notification-templates/{kind}` | Reset Notification Template |
+| PUT | `/api/v1/app/notification-templates/{kind}` | Update Notification Template |
+| GET | `/api/v1/app/notifications` | Notifications |
+| POST | `/api/v1/app/notifications/read-all` | Read All Notifications |
+| DELETE | `/api/v1/app/notifications/{notification_id}` | Delete Notification |
+| POST | `/api/v1/app/notifications/{notification_id}/read` | Read Notification |
+
+### F18 escalations (2)
+
+| Method | Path | Operation |
+| --- | --- | --- |
 | GET | `/api/v1/alerts` | Alerts |
-| POST | `/api/v1/alerts/{aid}/acknowledge` | Ack |
-| GET | `/api/v1/dev/outbox` | Dev Outbox |
-| GET | `/api/v1/notifications` | List Notifications |
-| POST | `/api/v1/notifications/read-all` | Mark All |
-| GET | `/api/v1/notifications/unread-count` | Unread |
-| POST | `/api/v1/notifications/{nid}/read` | Mark Read |
+| POST | `/api/v1/alerts/{alert_id}/acknowledge` | Acknowledge Alert |
 
-### collaboration (19)
+### F19 task boards (12)
 
 | Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/announcements` | Announcements |
-| POST | `/api/v1/announcements` | Create Announcement |
-| GET | `/api/v1/assessments/{assessment_id}/threads` | Threads |
-| POST | `/api/v1/assessments/{assessment_id}/threads` | Create Thread |
-| GET | `/api/v1/boards` | Boards |
-| POST | `/api/v1/boards` | Create Board |
-| GET | `/api/v1/boards/{board_id}` | Get Board |
-| POST | `/api/v1/boards/{board_id}/cards` | Create Card |
-| PUT | `/api/v1/boards/{board_id}/columns` | Set Columns |
-| DELETE | `/api/v1/cards/{card_id}` | Delete Card |
-| PATCH | `/api/v1/cards/{card_id}` | Update Card |
-| GET | `/api/v1/cards/{card_id}/activity` | Activity |
-| GET | `/api/v1/cards/{card_id}/comments` | Comments |
-| POST | `/api/v1/cards/{card_id}/comments` | Collaboration Add Comment |
-| POST | `/api/v1/cards/{card_id}/move` | Move Card |
-| POST | `/api/v1/posts/{post_id}/hide` | Hide |
-| GET | `/api/v1/threads/{tid}` | Get Thread |
-| POST | `/api/v1/threads/{tid}/accept` | Collaboration Accept |
-| POST | `/api/v1/threads/{tid}/posts` | Add Post |
+| --- | --- | --- |
+| GET | `/api/v1/app/kanban/activity` | Kanban Activity |
+| GET | `/api/v1/app/kanban/projects` | Kanban Projects |
+| GET | `/api/v1/app/kanban/projects/{board_id}/chat` | Project Chat |
+| PATCH | `/api/v1/app/kanban/projects/{board_id}/roles` | Update Project Roles |
+| GET | `/api/v1/app/kanban/tasks` | Kanban Tasks |
+| POST | `/api/v1/app/kanban/tasks` | Create Card |
+| DELETE | `/api/v1/app/kanban/tasks/{card_id}` | Delete Card |
+| PATCH | `/api/v1/app/kanban/tasks/{card_id}` | Update Card |
+| POST | `/api/v1/app/kanban/tasks/{card_id}/move` | Move Card |
+| GET | `/api/v1/app/project-groups` | Project Groups |
+| POST | `/api/v1/app/project-groups/{assessment_id}/assign` | Assign Project Groups |
+| POST | `/api/v1/app/project-groups/{assessment_id}/move` | Move Group Member |
 
-### analytics (12)
+### F20 announcements and discussions (13)
 
 | Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/advisor/students` | Advisor Students |
-| GET | `/api/v1/analytics/department-workload` | Dept Workload |
-| GET | `/api/v1/analytics/metrics` | Metric Definitions |
-| GET | `/api/v1/analytics/overview` | Overview |
-| GET | `/api/v1/analytics/risk` | Risk |
-| GET | `/api/v1/report-schedules` | Schedules |
-| POST | `/api/v1/report-schedules` | Create Schedule |
-| DELETE | `/api/v1/report-schedules/{sid}` | Delete Schedule |
-| GET | `/api/v1/reports` | My Reports |
-| POST | `/api/v1/reports` | Create Report |
-| GET | `/api/v1/reports/{rid}` | Report Status |
-| GET | `/api/v1/reports/{rid}/download` | Analytics Download |
+| --- | --- | --- |
+| GET | `/api/v1/app/announcements` | Announcements |
+| POST | `/api/v1/app/announcements` | Create Announcement |
+| GET | `/api/v1/app/conversations` | Conversations |
+| POST | `/api/v1/app/conversations` | Start Conversation |
+| GET | `/api/v1/app/conversations/{conversation_id}/messages` | Messages |
+| POST | `/api/v1/app/conversations/{conversation_id}/messages` | Send Message |
+| GET | `/api/v1/app/directory` | Directory |
+| GET | `/api/v1/app/discussions` | Discussions |
+| POST | `/api/v1/app/discussions` | Create Discussion |
+| POST | `/api/v1/app/discussions/{thread_id}/accept-reply` | Accept Reply |
+| POST | `/api/v1/app/discussions/{thread_id}/like` | Like Discussion |
+| POST | `/api/v1/app/discussions/{thread_id}/reply` | Reply Discussion |
+| POST | `/api/v1/app/discussions/{thread_id}/view` | View Discussion |
 
-### exams (5)
-
-| Method | Path | Operation |
-|---|---|---|
-| DELETE | `/api/v1/assessments/{assessment_id}/exam-session` | Unschedule Exam |
-| PUT | `/api/v1/assessments/{assessment_id}/exam-session` | Schedule Exam |
-| GET | `/api/v1/me/exams` | My Exams |
-| POST | `/api/v1/terms/{term_id}/exam-timetable/publish` | Publish Timetable |
-| GET | `/api/v1/terms/{term_id}/exams` | Exam Overview |
-
-### advising (5)
+### F21 analytics (5)
 
 | Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/advising/interventions` | Recent Interventions |
-| PATCH | `/api/v1/advising/interventions/{intervention_id}` | Update Intervention |
-| GET | `/api/v1/advising/students/{student_id}` | Student Detail |
-| GET | `/api/v1/advising/students/{student_id}/interventions` | List Interventions |
-| POST | `/api/v1/advising/students/{student_id}/interventions` | Create Intervention |
+| --- | --- | --- |
+| GET | `/api/v1/app/activity/recent` | Recent Activity |
+| GET | `/api/v1/app/analytics/department` | Department Performance |
+| GET | `/api/v1/app/analytics/monthly-activity` | Monthly Activity |
+| GET | `/api/v1/app/analytics/study-hours` | Study Hours |
+| GET | `/api/v1/app/analytics/submissions` | Submission Analytics |
 
-### support (6)
-
-| Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/support/tickets` | List Tickets |
-| POST | `/api/v1/support/tickets` | Create Ticket |
-| GET | `/api/v1/support/tickets/stats` | Ticket Stats |
-| GET | `/api/v1/support/tickets/{ticket_id}` | Get Ticket |
-| PATCH | `/api/v1/support/tickets/{ticket_id}` | Patch Ticket |
-| POST | `/api/v1/support/tickets/{ticket_id}/comments` | Support Add Comment |
-
-### ml (18)
+### F22 early warning (2)
 
 | Method | Path | Operation |
-|---|---|---|
-| POST | `/api/v1/ml/assessments/{assessment_id}/effort-prediction` | Effort Prediction |
-| GET | `/api/v1/ml/estimation-analysis` | Estimation Analysis |
-| GET | `/api/v1/ml/insights` | My Insight Roles |
-| GET | `/api/v1/ml/insights/{role}` | Insight |
-| GET | `/api/v1/ml/me/forecast` | My Forecast |
-| GET | `/api/v1/ml/models` | List Models |
-| POST | `/api/v1/ml/models/train` | Train |
-| GET | `/api/v1/ml/models/{version_id}` | Get Model |
-| POST | `/api/v1/ml/models/{version_id}/activate` | Activate |
-| GET | `/api/v1/ml/models/{version_id}/drift` | Model Drift |
-| POST | `/api/v1/ml/models/{version_id}/retire` | Retire |
-| GET | `/api/v1/ml/monitoring` | Monitoring |
-| GET | `/api/v1/ml/personal/me` | My Personal Models |
-| POST | `/api/v1/ml/personal/me/retrain` | Retrain My Personal Models |
-| GET | `/api/v1/ml/predictions` | Predictions |
-| GET | `/api/v1/ml/students/{student_id}/forecast` | Student Forecast |
-| GET | `/api/v1/ml/students/{student_id}/risk` | Get Student Risk |
-| GET | `/api/v1/ml/tickets/{ticket_id}/triage` | Ticket Triage |
+| --- | --- | --- |
+| GET | `/api/v1/app/analytics/risk-distribution` | Risk Distribution |
+| GET | `/api/v1/app/students-at-risk` | Students At Risk |
 
-### dashboards (2)
+### F23 reports (4)
 
 | Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/dashboards` | Available |
-| GET | `/api/v1/dashboards/{role}` | Dashboards Dashboard |
+| --- | --- | --- |
+| GET | `/api/v1/reports` | Reports |
+| POST | `/api/v1/reports` | Request Report |
+| GET | `/api/v1/reports/students` | Report Students |
+| GET | `/api/v1/reports/{report_id}/download` | Download Report |
 
-### search (1)
-
-| Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/search` | Search |
-
-### integrations (7)
+### F24 calendar sync (6)
 
 | Method | Path | Operation |
-|---|---|---|
-| POST | `/api/v1/ai/workload-summary` | Ai Summary |
-| GET | `/api/v1/calendar-connections` | Connections |
-| POST | `/api/v1/calendar-connections` | Connect |
-| POST | `/api/v1/calendar-connections/{cid}/revoke` | Integrations Revoke |
-| POST | `/api/v1/calendar-connections/{cid}/sync` | Sync Now |
-| POST | `/api/v1/files` | Upload |
-| GET | `/api/v1/files/{file_id}` | Integrations Download |
+| --- | --- | --- |
+| GET | `/api/v1/calendar-connections` | Calendar Connections |
+| POST | `/api/v1/calendar-connections` | Calendar Connect |
+| POST | `/api/v1/calendar-connections/{connection_id}/revoke` | Revoke Calendar |
+| POST | `/api/v1/calendar-connections/{connection_id}/sync` | Sync Calendar |
+| POST | `/api/v1/calendar-connections/{provider}/start` | Calendar Connect Start |
+| GET | `/api/v1/calendar-providers` | Calendar Providers |
 
-### admin (5)
-
-| Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/admin/integrations` | Integrations |
-| GET | `/api/v1/admin/jobs` | Job Runs |
-| GET | `/api/v1/admin/settings` | List Settings |
-| PUT | `/api/v1/admin/settings/{key}` | Put Setting (validated; audited `config.setting_changed` with before/after) |
-| DELETE | `/api/v1/admin/settings/{key}` | Reset Setting to its built-in default (audited `config.setting_reset`; no-op if not changed) |
-
-All three need `config.manage`. `notifications.templates` is validated like the template routes below.
-
-### Screen routes added for configuration (`/api/v1/app/*`, need `config.manage`)
+### F25 audit and configuration (7)
 
 | Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/app/notification-templates` | Every template kind with its effective wording, release default, allowed placeholders, `customized` and `locked` flags |
-| PUT | `/api/v1/app/notification-templates/{kind}` | Body `{title?, body?, why?}`. Only placeholders of the built-in template; max 200/2000/300 chars. `422 INVALID_TEMPLATE`, `422 TEMPLATE_LOCKED` for security messages (`otp_email`, `password_reset`, `email_verification`, `signup_existing_account`). Audited `config.template_updated` |
-| DELETE | `/api/v1/app/notification-templates/{kind}` | Restore the release wording. Audited `config.template_reset` |
-| POST | `/api/v1/app/system-thresholds/{id}` | Now also audited (`config.setting_changed`, before/after) |
+| --- | --- | --- |
+| GET | `/api/v1/admin/settings` | Settings |
+| DELETE | `/api/v1/admin/settings/{key}` | Reset Setting |
+| PUT | `/api/v1/admin/settings/{key}` | Update Setting |
+| GET | `/api/v1/app/admin/overview` | Admin Overview |
+| GET | `/api/v1/app/audit-logs` | Audit Logs |
+| GET | `/api/v1/app/system-thresholds` | System Thresholds |
+| POST | `/api/v1/app/system-thresholds/{threshold_id}` | Update Threshold |
 
-`GET /api/v1/app/students-at-risk` now answers `403 AGGREGATE_ONLY` for callers without individual early-warning
-access (department heads) instead of an empty list; `GET /api/v1/app/analytics/risk-distribution` gives them
-level counts over their analytics scope, or `[]` when fewer students than `analytics.min_cohort_size`.
-
-### audit (1)
+### F26 role dashboards (1)
 
 | Method | Path | Operation |
-|---|---|---|
-| GET | `/api/v1/audit` | List Events |
+| --- | --- | --- |
+| GET | `/api/v1/app/parent/summary` | Parent Summary |
 
-## Routes added on 2026-11-07 for the F1–F23 screens
+### F27 exam timetable (3)
 
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/api/v1/courses` | Courses the caller manages (every section) or teaches (own sections) |
-| POST | `/api/v1/sections/{id}/enrollments` | Now also accepts `{email}` instead of `{student_id}` (exactly one) |
-| PUT | `/api/v1/sections/{id}/staff` | Now also accepts `{email}` instead of `{user_id}` |
-| GET | `/api/v1/assessments/{id}/my-estimate` | Student's own estimate, history, instructor estimate, timer and reported hours |
-| PUT | `/api/v1/assessments/{id}/my-estimate` | Body `{hours (0–500], note?}`; adds a history row unless unchanged; enrolled students only |
-| GET | `/api/v1/assessments/{id}/estimates/summary` | Staff: count, median, mean of current student estimates; suppressed below `analytics.min_cohort_size` |
-| GET | `/api/v1/alerts` | Now includes `student_name` |
-| POST | `/api/v1/alerts/{id}/acknowledge` | Now audited (`academic.alert_acknowledged`) |
-| GET | `/api/v1/app/grading-queue` | Rows now include `waived` and `waiverReason` |
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/exams` | Exams |
+| POST | `/api/v1/app/exams` | Schedule Exam |
+| POST | `/api/v1/app/exams/publish` | Publish Exam Timetable |
 
-`/app/me` has a new permission key `courses.manage` (course.manage or enrollment.manage) and a *Course
-management* sidebar entry.
+### F28 support tickets (5)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/support/users` | Support User Lookup |
+| GET | `/api/v1/app/tickets` | Tickets |
+| POST | `/api/v1/app/tickets` | Create Ticket |
+| POST | `/api/v1/app/tickets/{ticket_id}/reply` | Reply Ticket |
+| POST | `/api/v1/app/tickets/{ticket_id}/status` | Set Ticket Status |
+
+### F29 advising (2)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/advisees` | Advisees |
+| POST | `/api/v1/app/advisees/{student_id}/interventions` | Add Intervention |
+
+### F31 self sign-up (10)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/family-invites` | Family Invites |
+| POST | `/api/v1/app/family-invites` | Create Family Invite |
+| POST | `/api/v1/app/family-invites/{invite_id}/revoke` | Revoke Family Invite |
+| GET | `/api/v1/app/registration-keys` | Registration Keys |
+| POST | `/api/v1/app/registration-keys` | Create Registration Key |
+| DELETE | `/api/v1/app/registration-keys/{key_id}` | Delete Registration Key |
+| POST | `/api/v1/app/registration-keys/{key_id}/revoke` | Revoke Registration Key |
+| POST | `/api/v1/auth/signup` | Signup |
+| GET | `/api/v1/auth/signup/options` | Signup Options |
+| POST | `/api/v1/auth/signup/sso` | Signup Sso |
+
+### F32 machine learning (5)
+
+| Method | Path | Operation |
+| --- | --- | --- |
+| GET | `/api/v1/app/ml/models` | Ml Models |
+| POST | `/api/v1/app/ml/retrain` | Retrain Models |
+| GET | `/api/v1/app/ml/{role}` | Role Predictions |
+| GET | `/api/v1/app/ml/{role}/chat` | Model Chat Info |
+| POST | `/api/v1/app/ml/{role}/chat` | Ask Model |
