@@ -504,9 +504,14 @@ def google_calendar_exchange(code: str) -> str:
         body = r.json() if r.content else {}
     except (httpx.HTTPError, ValueError) as exc:
         raise CalendarProviderError("Couldn't reach Google. Try again in a moment.") from exc
-    refresh = body.get("refresh_token") if isinstance(body, dict) and r.status_code == 200 else None
+    if r.status_code != 200 or not isinstance(body, dict):
+        raise CalendarProviderError("Google didn't accept the connection. Start again from Settings.")
+    if GOOGLE_CALENDAR_SCOPE not in str(body.get("scope") or "").split():
+        raise CalendarProviderError("Calendar access wasn't granted. Connect again and allow calendar access.")
+    refresh = body.get("refresh_token")
     if not refresh:
-        raise CalendarProviderError("Google didn't grant calendar access. Try connecting again.")
+        raise CalendarProviderError("Google didn't grant ongoing access. Remove WorkloadHub under your Google Account's "
+                                    "third-party access, then connect again.")
     return str(refresh)
 
 
@@ -617,3 +622,18 @@ def load_bytes(key: str, folder: str | None = None) -> bytes:
     if not re.fullmatch(r"[0-9a-f]{32}", key):
         raise FileNotFoundError(key)
     return (_storage_root(folder or get_settings().upload_dir) / key).read_bytes()
+
+
+REPORT_FILE = re.compile(r"^[0-9a-f]{32}\.(xlsx|pdf)$")
+
+
+def save_report_file(name: str, data: bytes) -> None:
+    if not REPORT_FILE.match(name):
+        raise ValueError("invalid report file name")
+    (_storage_root(get_settings().report_dir) / name).write_bytes(data)
+
+
+def load_report_file(name: str) -> bytes:
+    if not REPORT_FILE.match(name):
+        raise FileNotFoundError(name)
+    return (_storage_root(get_settings().report_dir) / name).read_bytes()

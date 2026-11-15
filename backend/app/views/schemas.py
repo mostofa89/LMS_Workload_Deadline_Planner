@@ -797,3 +797,131 @@ class ConversationIn(UIModel):
 
 class MessageIn(UIModel):
     body: str = Field(min_length=1, max_length=5000)
+
+
+# ============================================================
+# FEATURE 23: REPORT EXPORT SCHEMAS
+# ============================================================
+
+ReportKind = Literal["workload", "deadlines", "extension_history", "late_submissions", "risk_list", "department_workload",
+                     "student_progress"]
+
+
+class ReportIn(BaseModel):
+    kind: ReportKind
+    file_format: Literal["xlsx", "pdf"]
+    date_from: date
+    date_to: date
+    section_id: uuid.UUID | None = None
+    student_id: uuid.UUID | None = None
+
+
+class ReportOut(BaseModel):
+    id: uuid.UUID
+    kind: str
+    file_format: str
+    status: str
+    row_count: int | None
+    error: str | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+# ============================================================
+# FEATURE 24: CALENDAR SYNCHRONIZATION SCHEMAS
+# ============================================================
+
+
+class CalendarConnectIn(BaseModel):
+    provider: Literal["google", "microsoft"]
+    authorization_code: str = Field(min_length=1, max_length=2000)
+    state: str | None = Field(None, max_length=4000)
+
+
+class CalendarConnectionOut(BaseModel):
+    id: uuid.UUID
+    provider: str
+    status: str
+    simulated: bool
+    last_sync_at: datetime | None
+    last_error: str | None
+
+
+class CalendarProviderOut(BaseModel):
+    id: str
+    name: str
+    mode: str
+
+
+# ============================================================
+# FEATURE 25: AUDIT LOGS AND SYSTEM CONFIGURATION SCHEMAS
+# ============================================================
+
+
+class SettingIn(BaseModel):
+    value: Any
+
+
+class SettingOut(BaseModel):
+    key: str
+    value: Any
+    default: Any
+    description: str
+    overridden: bool
+
+
+class ThresholdIn(UIModel):
+    value: str = Field(max_length=40)
+
+
+# ============================================================
+# FEATURE 27: EXAM TIMETABLE SCHEMAS
+# ============================================================
+
+
+class ExamIn(UIModel):
+    assessment_id: uuid.UUID | None = None
+    course_code: str = Field("", max_length=20)
+    date: str = Field(max_length=10)
+    start_time: str = Field(pattern=HHMM.pattern)
+    duration_minutes: int = Field(120, ge=15, le=480)
+    room: str = Field(min_length=1, max_length=60)
+    seats: int | None = Field(None, ge=1, le=5000)
+    invigilators: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ConfirmIn(UIModel):
+    confirm: bool = False
+
+
+# ============================================================
+# FEATURE 28: SUPPORT TICKETS SCHEMAS
+# ============================================================
+
+
+class TicketIn(UIModel):
+    subject: str = Field(min_length=5, max_length=200)
+    description: str = Field(min_length=10, max_length=5000)
+    category: str = Field("general", max_length=30)
+    priority: str = Field("medium", max_length=10)
+
+
+class TicketReplyIn(UIModel):
+    text: str = Field(min_length=1, max_length=5000)
+    internal: bool = False
+
+
+class TicketStatusIn(UIModel):
+    status: Literal["open", "pending", "resolved", "escalated"]
+
+
+# ============================================================
+# FEATURE 29: ADVISING AND INTERVENTIONS SCHEMAS
+# ============================================================
+
+
+class InterventionIn(UIModel):
+    kind: Literal["meeting", "email", "call", "referral", "study_plan", "other"]
+    summary: str = Field(min_length=5, max_length=300)
+    notes: str = Field("", max_length=5000)
+    follow_up_on: date | None = None

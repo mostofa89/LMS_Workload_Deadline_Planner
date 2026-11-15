@@ -834,3 +834,174 @@ def test_at_risk_list_and_distribution(client, world, db):  # type: ignore[no-un
     # The built-in advisor role holds risk.read at institution scope (unchanged from the previous backend).
     advisees = client.get(f"{API}/app/students-at-risk", headers=world.h(world.advisor)).json()
     assert "Student 00" in [r["name"] for r in advisees]
+
+
+# ============================================================
+# FEATURE 23: REPORT EXPORT
+# ============================================================
+
+
+def _period():  # type: ignore[no-untyped-def]
+    today = utcnow().date()
+    return {"date_from": (today - timedelta(days=30)).isoformat(), "date_to": (today + timedelta(days=1)).isoformat()}
+
+
+def test_report_export_builds_and_downloads(client, world, db):  # type: ignore[no-untyped-def]
+    make_assessment(db, world.s1, due=utcnow() - timedelta(days=2), title="Old")
+    h = hdr(world, world.instructor)
+    for fmt in ("xlsx", "pdf"):
+        r = client.post(f"{API}/reports", headers=h, json={"kind": "deadlines", "file_format": fmt, **_period()})
+        assert r.status_code == 202, r.text
+    rows = client.get(f"{API}/reports", headers=h).json()
+    assert {x["status"] for x in rows} == {"ready"} and {x["row_count"] for x in rows} == {1}
+    xlsx = next(x for x in rows if x["file_format"] == "xlsx")
+    download = client.get(f"{API}/reports/{xlsx['id']}/download", headers=world.h(world.instructor))
+    assert download.status_code == 200 and download.content[:2] == b"PK"
+    assert client.get(f"{API}/reports/{xlsx['id']}/download", headers=world.h(world.coordinator)).status_code == 404
+    denied = client.post(f"{API}/reports", headers=hdr(world, world.student), json={"kind": "deadlines", "file_format": "pdf", **_period()})
+    assert denied.status_code == 403
+
+
+def test_student_progress_report_for_advisor(client, world, db):  # type: ignore[no-untyped-def]
+    from app.models.models import UserPreferences
+
+    db.get(UserPreferences, world.student.id).advisor_visibility = "detail"
+    db.flush()
+    h = hdr(world, world.advisor)
+    assert [s["name"] for s in client.get(f"{API}/reports/students", headers=h).json()] == ["Student 00"]
+    r = client.post(f"{API}/reports", headers=h, json={"kind": "student_progress", "file_format": "xlsx",
+                                                        "student_id": str(world.student.id), **_period()})
+    assert r.status_code == 202
+    assert client.get(f"{API}/reports", headers=h).json()[0]["status"] == "ready"
+    other = client.post(f"{API}/reports", headers=h, json={"kind": "student_progress", "file_format": "xlsx",
+                                                            "student_id": str(world.students[1].id), **_period()})
+    assert other.status_code == 403
+
+
+# ============================================================
+# FEATURE 24: CALENDAR SYNCHRONIZATION
+# ============================================================
+
+
+def test_simulated_calendar_sync(client, world, db):  # type: ignore[no-untyped-def]
+    make_assessment(db, world.s1, title="Synced")
+    h = hdr(world, world.student)
+    providers_ = client.get(f"{API}/calendar-providers", headers=h).json()
+    assert {p["id"]: p["mode"] for p in providers_} == {"google": "simulated", "microsoft": "simulated"}
+    assert client.post(f"{API}/calendar-connections/google/start", headers=h).status_code == 501
+    conn = client.post(f"{API}/calendar-connections", headers=h, json={"provider": "google", "authorization_code": "simulated-consent"})
+    assert conn.status_code == 201 and conn.json()["simulated"] is True
+    first = client.post(f"{API}/calendar-connections/{conn.json()['id']}/sync", headers=h).json()
+    assert first["created"] == 1
+    second = client.post(f"{API}/calendar-connections/{conn.json()['id']}/sync", headers=h).json()
+    assert second["created"] == 0 and second["updated"] == 0
+    assert client.post(f"{API}/calendar-connections/{conn.json()['id']}/revoke", headers=h).json()["status"] == "revoked"
+    assert client.post(f"{API}/calendar-connections/{conn.json()['id']}/sync", headers=hdr(world, world.students[1])).status_code == 404
+
+
+# ============================================================
+# FEATURE 25: AUDIT LOGS AND SYSTEM CONFIGURATION
+# ============================================================
+
+
+def test_settings_thresholds_and_audit(client, world):  # type: ignore[no-untyped-def]
+    h = hdr(world, world.admin)
+    settings = {s["key"]: s for s in client.get(f"{API}/admin/settings", headers=h).json()}
+    assert settings["workload.spread_days"]["value"] == 7 and settings["workload.spread_days"]["overridden"] is False
+    updated = client.put(f"{API}/admin/settings/workload.spread_days", headers=h, json={"value": 5}).json()
+    assert updated["value"] == 5 and updated["overridden"] is True
+    bad = client.put(f"{API}/admin/settings/workload.thresholds", headers=h,
+                     json={"value": {"light_max": 0.9, "moderate_max": 0.5, "heavy_max": 1}})
+    assert bad.status_code == 422
+    assert client.delete(f"{API}/admin/settings/workload.spread_days", headers=h).json()["value"] == 7
+    threshold = client.post(f"{API}/app/system-thresholds/late-per-day", headers=h, json={"value": "12.5"}).json()
+    assert threshold["value"] == "12.5"
+    logs = client.get(f"{API}/app/audit-logs", headers=world.h(world.admin)).json()
+    assert any(r["action"] == "config.setting_changed" and r["user"] == "Ada Admin" for r in logs)
+    minimal = client.get(f"{API}/app/audit-logs", headers=world.h(world.helpdesk)).json()
+    assert all(r["category"] in ("security", "access") and r["ip"] == "" for r in minimal)
+    assert client.get(f"{API}/app/audit-logs", headers=world.h(world.student)).status_code == 403
+    overview = client.get(f"{API}/app/admin/overview", headers=world.h(world.admin)).json()
+    assert overview["totalUsers"] == 24 and len(overview["userGrowth"]) == 6
+
+
+# ============================================================
+# FEATURE 26: ROLE DASHBOARDS
+# ============================================================
+
+
+def test_parent_summary_respects_permitted_fields(client, world, db):  # type: ignore[no-untyped-def]
+    make_assessment(db, world.s1, title="This week", due=utcnow() + timedelta(days=2))
+    assert client.get(f"{API}/app/parent/summary", headers=world.h(world.guardian)).status_code == 404
+    world.link(fields=["deadlines"])
+    out = client.get(f"{API}/app/parent/summary", headers=world.h(world.guardian)).json()
+    assert out["permittedFields"] == ["deadlines"] and out["gpa"] is None and out["courseProgress"] == []
+    assert out["upcomingDeadlines"][0]["title"] == "This week"
+
+
+# ============================================================
+# FEATURE 27: EXAM TIMETABLE
+# ============================================================
+
+
+def test_exam_scheduling_clash_and_publish(client, world, db):  # type: ignore[no-untyped-def]
+    make_assessment(db, world.s1, kind="exam", weight=30, title="SE Final", due=utcnow() + timedelta(days=20))
+    make_assessment(db, world.s2, kind="exam", weight=30, title="AI Final", due=utcnow() + timedelta(days=21))
+    h = hdr(world, world.registrar)
+    day = (utcnow() + timedelta(days=20)).date().isoformat()
+    first = client.post(f"{API}/app/exams", headers=h, json={"courseCode": "CSE470", "date": day, "startTime": "09:00",
+                                                              "room": "Hall A", "invigilators": ["Ivan Instructor"]})
+    assert first.status_code == 201 and first.json()["invigilators"] == ["Ivan Instructor"]
+    second = client.post(f"{API}/app/exams", headers=h, json={"courseCode": "CSE422", "date": day, "startTime": "10:00", "room": "Hall B"})
+    assert second.json()["status"] == "clash"
+    blocked = client.post(f"{API}/app/exams/publish", headers=h, json={"confirm": False})
+    assert blocked.status_code == 409 and blocked.json()["error"]["code"] == "EXAM_CLASHES"
+    published = client.post(f"{API}/app/exams/publish", headers=h, json={"confirm": True}).json()
+    assert published["notified"] == 12
+    assert client.post(f"{API}/app/exams", headers=hdr(world, world.instructor), json={
+        "courseCode": "CSE470", "date": day, "startTime": "09:00", "room": "X"}).status_code == 403
+
+
+# ============================================================
+# FEATURE 28: SUPPORT TICKETS
+# ============================================================
+
+
+def test_ticket_lifecycle(client, world, db):  # type: ignore[no-untyped-def]
+    h = hdr(world, world.student)
+    ticket = client.post(f"{API}/app/tickets", headers=h, json={"subject": "Can't upload", "description": "The upload page fails.",
+                                                                 "category": "general", "priority": "high"}).json()
+    assert ticket["status"] == "open" and ticket["priority"] == "high"
+    agent = hdr(world, world.helpdesk)
+    assert len(client.get(f"{API}/app/tickets", headers=agent).json()) == 1
+    assert client.get(f"{API}/app/tickets", headers=hdr(world, world.students[1])).json() == []
+    client.post(f"{API}/app/tickets/{ticket['id']}/reply", headers=agent, json={"text": "Internal: check logs", "internal": True})
+    reply = client.post(f"{API}/app/tickets/{ticket['id']}/reply", headers=agent, json={"text": "Try again now"}).json()
+    assert len(reply["conversation"]) == 3
+    student_view = client.get(f"{API}/app/tickets", headers=h).json()[0]
+    assert len(student_view["conversation"]) == 2  # the internal note is hidden
+    assert client.post(f"{API}/app/tickets/{ticket['id']}/reply", headers=h, json={"text": "x", "internal": True}).status_code == 403
+    escalated = client.post(f"{API}/app/tickets/{ticket['id']}/status", headers=agent, json={"status": "escalated"}).json()
+    assert escalated["status"] == "escalated" and escalated["priority"] == "critical"
+    resolved = client.post(f"{API}/app/tickets/{ticket['id']}/status", headers=agent, json={"status": "resolved"}).json()
+    assert resolved["status"] == "resolved"
+    assert db.scalar(select(Notification).where(Notification.kind == "ticket_update")) is not None
+    found = client.get(f"{API}/app/support/users?q=student 0", headers=world.h(world.helpdesk)).json()
+    assert found and "permissions" in found[0] and "mfaEnrolled" in found[0]
+
+
+# ============================================================
+# FEATURE 29: ADVISING AND INTERVENTIONS
+# ============================================================
+
+
+def test_advisees_and_interventions(client, world, db):  # type: ignore[no-untyped-def]
+    h = hdr(world, world.advisor)
+    rows = client.get(f"{API}/app/advisees", headers=h).json()
+    assert [r["name"] for r in rows] == ["Student 00"] and rows[0]["visibility"] == "aggregate" and rows[0]["gpaTrend"] == []
+    out = client.post(f"{API}/app/advisees/{world.student.id}/interventions", headers=h,
+                      json={"kind": "meeting", "summary": "Discussed planning", "followUpOn": (utcnow() + timedelta(days=3)).date().isoformat()})
+    assert out.status_code == 200 and out.json()["kind"] == "meeting"
+    assert client.get(f"{API}/app/advisees", headers=h).json()[0]["interventionStatus"] == "meeting_scheduled"
+    assert client.post(f"{API}/app/advisees/{world.students[1].id}/interventions", headers=h,
+                       json={"kind": "call", "summary": "Not my advisee"}).status_code == 404

@@ -11,15 +11,16 @@ import uuid
 from typing import Any, Literal
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.constants import DEMO_PERSONAS, OAUTH_SSO_COOKIE
+from app.constants import DEMO_PERSONAS, OAUTH_CALENDAR_COOKIE, OAUTH_SSO_COOKIE
 from app.controllers import controllers as c
 from app.controllers import providers
+from app.controllers.controller_helpers import AnalyticsScope
 from app.controllers.permissions import Principal
 from app.database import get_db
 from app.exceptions import NotAuthenticated
@@ -1264,3 +1265,213 @@ def students_at_risk(p: Principal = P, db: Session = DB) -> list[Json]:
 @router.get("/app/analytics/risk-distribution", tags=["F22 early warning"])
 def risk_distribution(p: Principal = P, db: Session = DB) -> list[Json]:
     return c.risk_distribution(db, p)
+
+
+# ============================================================
+# FEATURE 23: REPORT EXPORT - API
+# ============================================================
+
+
+@router.get("/reports", response_model=list[schemas.ReportOut], tags=["F23 reports"])
+def reports(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.my_reports(db, p)
+
+
+@router.post("/reports", response_model=schemas.ReportOut, status_code=202, tags=["F23 reports"])
+def request_report(body: schemas.ReportIn, background: BackgroundTasks, p: Principal = P, db: Session = DB) -> Json:
+    scope = AnalyticsScope(body.date_from, body.date_to, body.section_id, body.student_id)
+    out = c.request_report(db, p, body.kind, body.file_format, scope)
+    db.commit()
+    background.add_task(c.build_report_in_background, out["id"])
+    return out
+
+
+@router.get("/reports/students", tags=["F23 reports"])
+def report_students(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.report_students(db, p)
+
+
+@router.get("/reports/{report_id}/download", tags=["F23 reports"])
+def download_report(report_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Response:
+    filename, media_type, data = c.download_report(db, p, report_id)
+    db.commit()  # the download is audited
+    return attachment(data, filename, media_type)
+
+
+# ============================================================
+# FEATURE 24: CALENDAR SYNCHRONIZATION - API
+# ============================================================
+
+
+@router.get("/calendar-connections", response_model=list[schemas.CalendarConnectionOut], tags=["F24 calendar sync"])
+def calendar_connections(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.calendar_connections(db, p)
+
+
+@router.get("/calendar-providers", response_model=list[schemas.CalendarProviderOut], tags=["F24 calendar sync"])
+def calendar_providers(p: Principal = P) -> list[dict[str, str]]:
+    return providers.calendar_providers()
+
+
+@router.post("/calendar-connections/{provider}/start", response_model=schemas.UrlOut, tags=["F24 calendar sync"])
+def calendar_connect_start(provider: Literal["google", "microsoft"], response: Response, p: Principal = P) -> schemas.UrlOut:
+    url, binder = c.calendar_connect_start(p, provider)
+    set_oauth_cookie(response, OAUTH_CALENDAR_COOKIE, binder)
+    return schemas.UrlOut(url=url)
+
+
+@router.post("/calendar-connections", response_model=schemas.CalendarConnectionOut, status_code=201, tags=["F24 calendar sync"])
+def calendar_connect(body: schemas.CalendarConnectIn, request: Request, response: Response, p: Principal = P, db: Session = DB) -> Json:
+    out = c.calendar_connect(db, p, body.provider, body.authorization_code, body.state, request.cookies.get(OAUTH_CALENDAR_COOKIE))
+    db.commit()
+    response.delete_cookie(OAUTH_CALENDAR_COOKIE, path="/api/v1", domain=get_settings().cookie_domain)
+    return out
+
+
+@router.post("/calendar-connections/{connection_id}/sync", tags=["F24 calendar sync"])
+def sync_calendar(connection_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.sync_calendar(db, p, connection_id)
+    db.commit()
+    return out
+
+
+@router.post("/calendar-connections/{connection_id}/revoke", response_model=schemas.CalendarConnectionOut, tags=["F24 calendar sync"])
+def revoke_calendar(connection_id: uuid.UUID, p: Principal = P, db: Session = DB) -> Json:
+    out = c.revoke_calendar(db, p, connection_id)
+    db.commit()
+    return out
+
+
+# ============================================================
+# FEATURE 25: AUDIT LOGS AND SYSTEM CONFIGURATION - API
+# ============================================================
+
+
+@router.get("/app/audit-logs", tags=["F25 audit and configuration"])
+def audit_logs(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.audit_logs(db, p)
+
+
+@router.get("/admin/settings", response_model=list[schemas.SettingOut], tags=["F25 audit and configuration"])
+def settings(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.settings_rows(db, p)
+
+
+@router.put("/admin/settings/{key}", response_model=schemas.SettingOut, tags=["F25 audit and configuration"])
+def update_setting(key: str, body: schemas.SettingIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.update_setting(db, p, key, body.value)
+    db.commit()
+    return out
+
+
+@router.delete("/admin/settings/{key}", response_model=schemas.SettingOut, tags=["F25 audit and configuration"])
+def reset_setting(key: str, p: Principal = P, db: Session = DB) -> Json:
+    out = c.reset_setting(db, p, key)
+    db.commit()
+    return out
+
+
+@router.get("/app/system-thresholds", tags=["F25 audit and configuration"])
+def system_thresholds(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.system_thresholds(db, p)
+
+
+@router.post("/app/system-thresholds/{threshold_id}", tags=["F25 audit and configuration"])
+def update_threshold(threshold_id: str, body: schemas.ThresholdIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.update_threshold(db, p, threshold_id, body.value)
+    db.commit()
+    return out
+
+
+@router.get("/app/admin/overview", tags=["F25 audit and configuration"])
+def admin_overview(p: Principal = P, db: Session = DB) -> Json:
+    return c.admin_overview(db, p)
+
+
+# ============================================================
+# FEATURE 26: ROLE DASHBOARDS - API
+# ============================================================
+
+
+@router.get("/app/parent/summary", tags=["F26 role dashboards"])
+def parent_summary(p: Principal = P, db: Session = DB) -> Json:
+    return c.parent_summary(db, p)
+
+
+# ============================================================
+# FEATURE 27: EXAM TIMETABLE - API
+# ============================================================
+
+
+@router.get("/app/exams", tags=["F27 exam timetable"])
+def exams(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.exams(db, p)
+
+
+@router.post("/app/exams", status_code=201, tags=["F27 exam timetable"])
+def schedule_exam(body: schemas.ExamIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.schedule_exam(db, p, body.model_dump())
+    db.commit()
+    return out
+
+
+@router.post("/app/exams/publish", tags=["F27 exam timetable"])
+def publish_exam_timetable(body: schemas.ConfirmIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.publish_exam_timetable(db, p, body.confirm)
+    db.commit()
+    return out
+
+
+# ============================================================
+# FEATURE 28: SUPPORT TICKETS - API
+# ============================================================
+
+
+@router.get("/app/tickets", tags=["F28 support tickets"])
+def tickets(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.tickets(db, p)
+
+
+@router.post("/app/tickets", tags=["F28 support tickets"])
+def create_ticket(body: schemas.TicketIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.create_ticket(db, p, body.subject, body.description, body.category, body.priority)
+    db.commit()
+    return out
+
+
+@router.post("/app/tickets/{ticket_id}/reply", tags=["F28 support tickets"])
+def reply_ticket(ticket_id: uuid.UUID, body: schemas.TicketReplyIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.reply_ticket(db, p, ticket_id, body.text, body.internal)
+    db.commit()
+    return out
+
+
+@router.post("/app/tickets/{ticket_id}/status", tags=["F28 support tickets"])
+def set_ticket_status(ticket_id: uuid.UUID, body: schemas.TicketStatusIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.set_ticket_status(db, p, ticket_id, body.status)
+    db.commit()
+    return out
+
+
+@router.get("/app/support/users", tags=["F28 support tickets"])
+def support_user_lookup(q: str = Query("", max_length=80), p: Principal = P, db: Session = DB) -> list[Json]:
+    out = c.support_user_lookup(db, p, q)
+    db.commit()  # the lookup is audited
+    return out
+
+
+# ============================================================
+# FEATURE 29: ADVISING AND INTERVENTIONS - API
+# ============================================================
+
+
+@router.get("/app/advisees", tags=["F29 advising"])
+def advisees(p: Principal = P, db: Session = DB) -> list[Json]:
+    return c.advisees(db, p)
+
+
+@router.post("/app/advisees/{student_id}/interventions", tags=["F29 advising"])
+def add_intervention(student_id: uuid.UUID, body: schemas.InterventionIn, p: Principal = P, db: Session = DB) -> Json:
+    out = c.add_intervention(db, p, student_id, body.model_dump())
+    db.commit()
+    return out
