@@ -350,3 +350,4 @@ class SsoIdentity(UUIDPk, Timestamps, Base):
     provider: Mapped[str] = mapped_column(String(30))
     subject: Mapped[str] = mapped_column(String(255))
     email: Mapped[str] = mapped_column(String(254), default="")
+

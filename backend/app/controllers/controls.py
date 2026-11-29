@@ -42,6 +42,9 @@ from app.controllers.formatting import KEY_ALPHABET, human_code, normalize_code,
 from app.controllers.notifications import send_transactional_email
 from app.controllers.roles import (
     SIGNUP_KEY_ROLES,
+    STAFF_ONLY,
+    SYSTEM_ROLES,
+    check_caps_known,
     ensure_no_escalation,
     get_role,
     institution_setting,
@@ -68,13 +71,17 @@ from app.models import (
     EmailVerificationToken,
     GuardianInvite,
     GuardianLink,
+    Institution,
     LoginThrottle,
     MfaFactor,
     OtpChallenge,
     PasswordResetToken,
+    PermissionOverride,
     RecoveryCode,
     RefreshToken,
     RegistrationKey,
+    Role,
+    RoleCapability,
     SsoIdentity,
     User,
     UserPreferences,
@@ -1061,14 +1068,6 @@ def change_password(
 # ============================================================================================
 # Single Sign-On                                                                            ||
 #=============================================================================================
-#
-# 1. sso_start: a signed, 10-minute `state` (carrying a nonce and a digest of a random "binder" the
-#    browser keeps in an HttpOnly cookie) goes to the provider. A state is useless in any other
-#    browser, which stops login CSRF.
-# 2. sso_sign_in: the provider's code is exchanged and its ID token verified. A known identity signs
-#    in; an unknown one with a verified email is linked to the account with that email; otherwise
-#    the caller gets a short-lived signup token to finish with `sso_signup` (the registration key
-#    or guardian code is still required). Two-step verification applies exactly as for passwords.
 
 OAUTH_STATE_MINUTES = 10
 _NO_USER = uuid.UUID(int=0)  # JWT subject for tokens issued before anyone is signed in
@@ -1219,10 +1218,6 @@ def unlink_identity(db: Session, user: User, identity_id: uuid.UUID, ip: str | N
 #=============================================================================================
 # Account recovery by administrators                                                                     ||
 #=============================================================================================
-# For people who lost their phone, got locked out, or think their account was taken over. Needs the
-# `auth.manage` capability (administrators). Administrators can't act on their own account, and
-# only a super administrator can act on a super administrator. Every action needs a reason and is
-# audited; none of them reveals or sets a password.
 
 
 def _recovery_target(db: Session, actor: Any, user_id: uuid.UUID) -> User:
@@ -1307,3 +1302,477 @@ def admin_unlock_user(db: Session, actor: Any, user_id: uuid.UUID, reason: str) 
            target_type="user", target_id=target.id, ip=actor.ip, summary="Sign-in lockout cleared by administrator",
            meta={"reason": reason})
     db.commit()
+
+
+# ==================================================================================================
+# ROLES, USERS & REGISTRATION KEYS (ADMIN & RBAC)                                                 ||
+# ==================================================================================================
+
+
+def ensure_system_roles(db: Session) -> dict[str, Role]:
+    """Ensure all built-in system roles and their default capabilities exist in the database."""
+    roles = {
+        r.key: r
+        for r in db.scalars(select(Role).where(Role.is_system.is_(True), Role.institution_id.is_(None)))
+    }
+    for key, spec in SYSTEM_ROLES.items():
+        role = roles.get(key)
+        if role is None:
+            role = Role(
+                key=key,
+                name=str(spec["name"]),
+                is_system=True,
+                default_scope=str(spec["scope"]),
+                institution_id=None,
+            )
+            db.add(role)
+            db.flush()
+            roles[key] = role
+        role.capabilities = [RoleCapability(capability=c) for c in spec["caps"]]
+    db.flush()
+    return roles
+
+
+def list_roles(db: Session, institution_id: uuid.UUID | None) -> list[Role]:
+    stmt = select(Role).where(
+        (Role.institution_id == institution_id) | (Role.institution_id.is_(None))
+    ).order_by(Role.is_system.desc(), Role.key.asc())
+    return list(db.scalars(stmt).all())
+
+
+def create_custom_role(
+    db: Session,
+    actor: Any,
+    key: str,
+    name: str,
+    default_scope: str,
+    caps: list[str],
+    description: str = "",
+) -> Role:
+    check_caps_known(caps)
+    if key in SYSTEM_ROLES:
+        raise Conflict("That role key is reserved for system use.", code="ROLE_KEY_RESERVED")
+    if default_scope == "self" and (set(caps) & STAFF_ONLY):
+        raise ValidationFailed(
+            "Staff-only capabilities can't be granted to self-scoped roles.",
+            code="ROLE_SCOPE_INVALID",
+        )
+    ensure_no_escalation(actor, set(caps))
+    if db.scalar(select(Role.id).where(Role.institution_id == actor.institution_id, Role.key == key)):
+        raise Conflict("A role with that key already exists.", code="ROLE_KEY_EXISTS")
+
+    role = Role(
+        institution_id=actor.institution_id,
+        key=key,
+        name=name.strip(),
+        description=(description or "").strip()[:500],
+        default_scope=default_scope,
+        is_system=False,
+        capabilities=[RoleCapability(capability=c) for c in sorted(set(caps))],
+    )
+    db.add(role)
+    db.flush()
+    record(
+        db,
+        "access.role_created",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        target_type="role",
+        target_id=role.id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Custom role '{role.key}' created by administrator",
+        meta={"capabilities": sorted(set(caps))},
+    )
+    db.commit()
+    return role
+
+
+def update_role_capabilities(db: Session, actor: Any, role_id: uuid.UUID, caps: list[str]) -> Role:
+    role = db.get(Role, role_id)
+    if role is None or role.institution_id != actor.institution_id:
+        raise NotFound("We couldn't find that custom role.")
+    if role.is_system:
+        raise PermissionDenied("System role capabilities cannot be modified directly.", code="SYSTEM_ROLE_READONLY")
+    check_caps_known(caps)
+    if role.default_scope == "self" and (set(caps) & STAFF_ONLY):
+        raise ValidationFailed(
+            "Staff-only capabilities can't be granted to self-scoped roles.",
+            code="ROLE_SCOPE_INVALID",
+        )
+    ensure_no_escalation(actor, set(caps))
+    role.capabilities = [RoleCapability(capability=c) for c in sorted(set(caps))]
+    record(
+        db,
+        "access.role_updated",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        target_type="role",
+        target_id=role.id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Capabilities updated for role '{role.key}'",
+        meta={"capabilities": sorted(set(caps))},
+    )
+    db.commit()
+    return role
+
+
+def update_permission_override(
+    db: Session,
+    actor: Any,
+    role_key: str,
+    overrides: dict[str, bool],
+    reset: bool = False,
+) -> PermissionOverride | None:
+    if actor.institution_id is None:
+        raise ValidationFailed("An institution is required to manage permission overrides.", code="INSTITUTION_REQUIRED")
+    existing = db.scalar(
+        select(PermissionOverride).where(
+            PermissionOverride.institution_id == actor.institution_id,
+            PermissionOverride.role_key == role_key,
+        )
+    )
+    if reset:
+        if existing is not None:
+            db.delete(existing)
+            record(
+                db,
+                "access.permission_override_reset",
+                category="access",
+                actor_id=actor.id,
+                institution_id=actor.institution_id,
+                ip=getattr(actor, "ip", None),
+                summary=f"Permission overrides reset for role '{role_key}'",
+            )
+            db.commit()
+        return None
+
+    check_caps_known(set(overrides.keys()))
+    enabled_caps = {cap for cap, allowed in overrides.items() if allowed}
+    ensure_no_escalation(actor, enabled_caps)
+
+    if existing is None:
+        existing = PermissionOverride(
+            institution_id=actor.institution_id,
+            role_key=role_key,
+            overrides=dict(overrides),
+            updated_by=actor.id,
+        )
+        db.add(existing)
+    else:
+        existing.overrides = dict(overrides)
+        existing.updated_by = actor.id
+
+    record(
+        db,
+        "access.permission_override_updated",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Permission overrides updated for role '{role_key}'",
+        meta={"overrides": dict(overrides)},
+    )
+    db.commit()
+    return existing
+
+
+def grant_role(
+    db: Session,
+    actor: Any,
+    target: User,
+    role_key: str,
+    scope_type: str,
+    scope_id: uuid.UUID | None,
+    granted_capabilities: list[str] | None = None,
+) -> UserRole:
+    if target.institution_id != actor.institution_id:
+        raise NotFound("We couldn't find that user.")
+    if scope_type not in ("institution", "department", "program", "section", "self"):
+        raise ValidationFailed("Choose a valid scope.", code="INVALID_SCOPE")
+    if scope_type in ("department", "program", "section") and scope_id is None:
+        raise ValidationFailed("Choose the department, program or section for this grant.", code="SCOPE_ID_REQUIRED")
+    if scope_type in ("institution", "self"):
+        scope_id = None
+
+    role = get_role(db, actor.institution_id, role_key)
+    role_caps = {c.capability for c in role.capabilities} | set(SYSTEM_ROLES.get(role.key, {}).get("caps", ()))
+    if granted_capabilities is not None:
+        check_caps_known(granted_capabilities)
+        effective_caps = set(granted_capabilities)
+    else:
+        effective_caps = set(role_caps)
+
+    ensure_no_escalation(actor, effective_caps)
+
+    existing = db.scalar(
+        select(UserRole).where(
+            UserRole.user_id == target.id,
+            UserRole.role_id == role.id,
+            UserRole.scope_type == scope_type,
+            UserRole.scope_id == scope_id,
+        )
+    )
+    if existing is not None:
+        raise Conflict("The user already holds that role in this scope.", code="ROLE_ALREADY_GRANTED")
+
+    grant = UserRole(
+        user_id=target.id,
+        role_id=role.id,
+        scope_type=scope_type,
+        scope_id=scope_id,
+        granted_capabilities=sorted(set(granted_capabilities)) if granted_capabilities is not None else None,
+        created_by=actor.id,
+    )
+    db.add(grant)
+    db.flush()
+    record(
+        db,
+        "access.role_granted",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        target_type="user",
+        target_id=target.id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Granted role '{role.key}' ({scope_type}) to user",
+        meta={"role": role.key, "scope_type": scope_type, "scope_id": str(scope_id) if scope_id else None},
+    )
+    return grant
+
+
+def revoke_role(db: Session, actor: Any, user_id: uuid.UUID, grant_id: uuid.UUID) -> None:
+    target = db.get(User, user_id)
+    if target is None or target.institution_id != actor.institution_id:
+        raise NotFound("We couldn't find that user.")
+    grant = db.get(UserRole, grant_id)
+    if grant is None or grant.user_id != target.id:
+        raise NotFound("We couldn't find that role assignment.")
+    if grant.role.key == "superadmin" and "superadmin" not in getattr(actor, "roles", []):
+        raise PermissionDenied("Only a super administrator can revoke a superadmin role.", code="ESCALATION_DENIED")
+    role_key = grant.role.key
+    db.delete(grant)
+    record(
+        db,
+        "access.role_revoked",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        target_type="user",
+        target_id=target.id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Revoked role '{role_key}' from user",
+        meta={"role": role_key, "grant_id": str(grant_id)},
+    )
+    db.commit()
+
+
+def create_user(
+    db: Session,
+    actor: Any,
+    email: str,
+    full_name: str,
+    tz: str = "UTC",
+    role_key: str | None = None,
+) -> User:
+    email = normalize_email(email)
+    full_name = " ".join(full_name.split())
+    if not full_name:
+        raise ValidationFailed("Enter a full name.", code="NAME_REQUIRED")
+    if db.scalar(select(User).where(User.email == email)):
+        raise Conflict("A user with that email already exists.", code="EMAIL_EXISTS")
+
+    user = User(
+        institution_id=actor.institution_id,
+        email=email,
+        full_name=full_name[:200],
+        timezone=tz or "UTC",
+    )
+    db.add(user)
+    db.flush()
+    db.add(UserPreferences(user_id=user.id))
+    record(
+        db,
+        "access.user_created",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        target_type="user",
+        target_id=user.id,
+        ip=getattr(actor, "ip", None),
+        summary="User account created by administrator",
+    )
+    if role_key:
+        grant_role(
+            db,
+            actor,
+            user,
+            role_key,
+            "self" if role_key == "student" else "institution",
+            None,
+        )
+    issue_email_verification(db, user)
+    db.commit()
+    return user
+
+
+def admin_set_user_status(db: Session, actor: Any, user_id: uuid.UUID, status: str, reason: str) -> User:
+    if status not in ("active", "disabled"):
+        raise ValidationFailed("Status must be 'active' or 'disabled'.", code="INVALID_STATUS")
+    target = _recovery_target(db, actor, user_id)
+    reason = _require_reason(reason)
+    target.status = status
+    revoked = 0
+    if status == "disabled":
+        revoked = revoke_all_sessions(db, target.id, "account_disabled")
+    record(
+        db,
+        f"access.user_{status}",
+        category="security",
+        actor_id=actor.id,
+        institution_id=target.institution_id,
+        target_type="user",
+        target_id=target.id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Account set to '{status}' by administrator",
+        meta={"reason": reason, "sessions_revoked": revoked},
+    )
+    db.commit()
+    return target
+
+
+def list_registration_keys(db: Session, institution_id: uuid.UUID | None) -> list[RegistrationKey]:
+    if institution_id is None:
+        return []
+    return list(
+        db.scalars(
+            select(RegistrationKey)
+            .where(RegistrationKey.institution_id == institution_id)
+            .order_by(RegistrationKey.created_at.desc())
+        ).all()
+    )
+
+
+def revoke_registration_key(db: Session, actor: Any, key_id: uuid.UUID, reason: str) -> None:
+    key_row = db.get(RegistrationKey, key_id)
+    if key_row is None or key_row.institution_id != actor.institution_id:
+        raise NotFound("We couldn't find that registration key.")
+    if key_row.revoked_at is not None:
+        return
+    reason = _require_reason(reason)
+    key_row.revoked_at = utcnow()
+    record(
+        db,
+        "access.registration_key_revoked",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        target_type="registration_key",
+        target_id=key_row.id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Registration key ••••{key_row.key_hint} revoked",
+        meta={"reason": reason},
+    )
+    db.commit()
+
+
+def issue_guardian_invite(
+    db: Session,
+    student: User,
+    *,
+    guardian_email: str = "",
+    relation: str = "",
+    permitted_fields: list[str] | None = None,
+    notify: bool = False,
+    expires_in_days: int = 7,
+    ip: str | None = None,
+) -> tuple[GuardianInvite, str]:
+    if not (1 <= expires_in_days <= 30):
+        raise ValidationFailed("Guardian invite validity must be 1-30 days.", code="INVALID_EXPIRES")
+    raw = "GRD-" + human_code(3)
+    invite = GuardianInvite(
+        student_id=student.id,
+        code_hash=guardian_code_digest(raw),
+        code_hint=raw[-4:],
+        guardian_email=normalize_email(guardian_email) if guardian_email else "",
+        relation=relation.strip()[:40],
+        permitted_fields=list(permitted_fields or []),
+        notify=notify,
+        expires_at=utcnow() + timedelta(days=expires_in_days),
+    )
+    db.add(invite)
+    db.flush()
+    record(
+        db,
+        "access.guardian_invite_issued",
+        category="access",
+        actor_id=student.id,
+        institution_id=student.institution_id,
+        target_type="guardian_invite",
+        target_id=invite.id,
+        ip=ip,
+        summary=f"Guardian invite ••••{invite.code_hint} created",
+    )
+    db.commit()
+    return invite, raw
+
+
+def list_guardian_links(db: Session, student_id: uuid.UUID) -> list[GuardianLink]:
+    return list(
+        db.scalars(
+            select(GuardianLink)
+            .where(GuardianLink.student_id == student_id, GuardianLink.revoked_at.is_(None))
+            .order_by(GuardianLink.created_at.desc())
+        ).all()
+    )
+
+
+def revoke_guardian_link(db: Session, actor_user: User, link_id: uuid.UUID, ip: str | None = None) -> None:
+    link = db.get(GuardianLink, link_id)
+    if link is None or (link.student_id != actor_user.id and link.guardian_id != actor_user.id):
+        raise NotFound("We couldn't find that guardian link.")
+    if link.revoked_at is None:
+        link.revoked_at = utcnow()
+        link.status = "revoked"
+        record(
+            db,
+            "access.guardian_link_revoked",
+            category="access",
+            actor_id=actor_user.id,
+            institution_id=actor_user.institution_id,
+            target_type="guardian_link",
+            target_id=link.id,
+            ip=ip,
+            summary="Guardian link revoked",
+        )
+        db.commit()
+
+
+def update_institution_settings(db: Session, actor: Any, settings_patch: dict[str, Any]) -> Institution:
+    if actor.institution_id is None:
+        raise ValidationFailed("An institution is required.", code="INSTITUTION_REQUIRED")
+    inst = db.get(Institution, actor.institution_id)
+    if inst is None:
+        raise NotFound("We couldn't find that institution.")
+    allowed_keys = {"signup.student_open", "signup.parent_open", "signup.student_email_domains"}
+    unknown = set(settings_patch.keys()) - allowed_keys
+    if unknown:
+        raise ValidationFailed("Unknown setting(s): " + ", ".join(sorted(unknown)), code="UNKNOWN_SETTING")
+    current = dict(inst.settings or {})
+    current.update(settings_patch)
+    inst.settings = current
+    record(
+        db,
+        "institution.settings_updated",
+        category="access",
+        actor_id=actor.id,
+        institution_id=inst.id,
+        target_type="institution",
+        target_id=inst.id,
+        ip=getattr(actor, "ip", None),
+        summary="Institution signup settings updated",
+        meta={"keys": sorted(settings_patch.keys())},
+    )
+    db.commit()
+    return inst

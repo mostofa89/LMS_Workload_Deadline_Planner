@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.controllers.exceptions import PermissionDenied
+from app.controllers.exceptions import PermissionDenied, ValidationFailed
 from app.models import Institution, Role, User
 
 STAFF_SIGNUP_ROLES = (
@@ -39,10 +39,59 @@ ROLE_KEY_PREFIX: dict[str, str] = {
 
 # Capabilities every built-in role carries, on top of any stored in `role_capabilities`.
 # auth.manage   recover other people's accounts: reset 2FA, sign them out, unlock them (Feature F1)
-SYSTEM_ROLE_CAPABILITIES: dict[str, set[str]] = {
-    "admin": {"auth.manage"},
-    "superadmin": {"auth.manage"},
+CAPABILITY_CATALOG: dict[str, str] = {
+    "auth.manage": "Recover accounts, reset 2FA, sign out or unlock users",
+    "users.read": "View user profiles and directory",
+    "users.write": "Create and update user accounts",
+    "roles.read": "View roles and capabilities",
+    "roles.write": "Create custom roles and assign role grants",
+    "regkeys.manage": "Issue, view and revoke self-signup registration keys",
+    "institution.manage": "Update institution signup and policy settings",
+    "courses.read": "View courses and workloads",
+    "courses.write": "Manage courses, deadlines and assignments",
+    "advising.read": "View assigned students' aggregate workload",
+    "guardian.read": "View linked student progress",
+    "workload.self": "Manage own workload and study plan",
 }
+KNOWN_CAPABILITIES: set[str] = set(CAPABILITY_CATALOG)
+STAFF_ONLY: set[str] = {
+    "auth.manage",
+    "users.read",
+    "users.write",
+    "roles.read",
+    "roles.write",
+    "regkeys.manage",
+    "institution.manage",
+    "courses.write",
+    "advising.read",
+}
+
+SYSTEM_ROLES: dict[str, dict[str, Any]] = {
+    "student": {"name": "Student", "scope": "self", "caps": ["workload.self", "courses.read"]},
+    "parent": {"name": "Parent / Guardian", "scope": "self", "caps": ["guardian.read"]},
+    "instructor": {"name": "Instructor", "scope": "section", "caps": ["courses.read", "courses.write", "users.read"]},
+    "teaching_assistant": {"name": "Teaching Assistant", "scope": "section", "caps": ["courses.read", "courses.write"]},
+    "coordinator": {"name": "Course Coordinator", "scope": "program", "caps": ["courses.read", "courses.write", "users.read"]},
+    "department_head": {"name": "Department Head", "scope": "department", "caps": ["courses.read", "courses.write", "users.read", "roles.read"]},
+    "advisor": {"name": "Academic Advisor", "scope": "institution", "caps": ["courses.read", "users.read", "advising.read"]},
+    "registrar": {"name": "Registrar", "scope": "institution", "caps": ["users.read", "users.write", "regkeys.manage", "courses.read"]},
+    "support": {"name": "Support / Help Desk", "scope": "institution", "caps": ["users.read", "auth.manage"]},
+    "admin": {"name": "System Administrator", "scope": "institution", "caps": sorted(KNOWN_CAPABILITIES)},
+    "superadmin": {"name": "Super Administrator", "scope": "institution", "caps": sorted(KNOWN_CAPABILITIES)},
+}
+
+SYSTEM_ROLE_CAPABILITIES: dict[str, set[str]] = {
+    key: set(spec["caps"]) for key, spec in SYSTEM_ROLES.items()
+}
+
+
+def check_caps_known(caps: list[str] | set[str]) -> None:
+    unknown = sorted(set(caps) - KNOWN_CAPABILITIES)
+    if unknown:
+        raise ValidationFailed(
+            "Unknown capability: " + ", ".join(unknown),
+            code="UNKNOWN_CAPABILITY",
+        )
 
 # Defaults for keys stored in `Institution.settings`.
 INSTITUTION_SETTING_DEFAULTS: dict[str, Any] = {

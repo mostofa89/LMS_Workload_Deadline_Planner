@@ -23,8 +23,8 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.controllers import controls, sso
-from app.controllers.exceptions import NotAuthenticated
-from app.controllers.roles import user_role_keys
+from app.controllers.exceptions import NotAuthenticated, NotFound
+from app.controllers.roles import CAPABILITY_CATALOG, SYSTEM_ROLE_CAPABILITIES, user_role_keys
 from app.database import get_db
 from app.models import User
 from app.views import schemas
@@ -417,3 +417,267 @@ def admin_unlock(
 ) -> schemas.MessageOut:
     controls.admin_unlock_user(db, p, user_id, body.reason)
     return schemas.MessageOut(message="The account can sign in again.")
+
+
+#=============================================================================================
+# Registration keys & Guardian invites                                                      ||
+#=============================================================================================
+
+_regkeys = require_capability("regkeys.manage")
+
+
+@identity_router.post("/registration-keys", response_model=schemas.RegistrationKeyIssuedOut, status_code=201)
+def issue_registration_key_view(
+    body: schemas.RegistrationKeyIn, p: Principal = Depends(_regkeys), db: Session = Depends(get_db)
+) -> schemas.RegistrationKeyIssuedOut:
+    if p.institution_id is None:
+        raise NotAuthenticated("An institution context is required.")
+    k, raw = controls.issue_registration_key(
+        db,
+        institution_id=p.institution_id,
+        role_key=body.role_key,
+        scope_type=body.scope_type,
+        scope_id=body.scope_id,
+        label=body.label,
+        max_uses=body.max_uses,
+        expires_in_days=body.expires_in_days,
+        actor_id=p.id,
+        ip=p.ip,
+        actor=p,
+    )
+    db.commit()
+    return schemas.RegistrationKeyIssuedOut(
+        id=k.id,
+        role_key=k.role_key,
+        scope_type=k.scope_type,
+        scope_id=k.scope_id,
+        label=k.label,
+        key_hint=k.key_hint,
+        max_uses=k.max_uses,
+        uses=k.uses,
+        expires_at=k.expires_at,
+        revoked_at=k.revoked_at,
+        raw_key=raw,
+    )
+
+
+@identity_router.get("/registration-keys", response_model=list[schemas.RegistrationKeyOut])
+def list_registration_keys_view(
+    p: Principal = Depends(_regkeys), db: Session = Depends(get_db)
+) -> list[schemas.RegistrationKeyOut]:
+    return [
+        schemas.RegistrationKeyOut(
+            id=k.id,
+            role_key=k.role_key,
+            scope_type=k.scope_type,
+            scope_id=k.scope_id,
+            label=k.label,
+            key_hint=k.key_hint,
+            max_uses=k.max_uses,
+            uses=k.uses,
+            expires_at=k.expires_at,
+            revoked_at=k.revoked_at,
+        )
+        for k in controls.list_registration_keys(db, p.institution_id)
+    ]
+
+
+@identity_router.post("/registration-keys/{key_id}/revoke", response_model=schemas.MessageOut)
+def revoke_registration_key_view(
+    key_id: uuid.UUID, body: schemas.ReasonIn, p: Principal = Depends(_regkeys), db: Session = Depends(get_db)
+) -> schemas.MessageOut:
+    controls.revoke_registration_key(db, p, key_id, body.reason)
+    return schemas.MessageOut(message="Registration key revoked.")
+
+
+@identity_router.post("/guardian-invites", response_model=schemas.GuardianInviteOut, status_code=201)
+def issue_guardian_invite_view(
+    body: schemas.GuardianInviteIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
+) -> schemas.GuardianInviteOut:
+    invite, raw = controls.issue_guardian_invite(
+        db,
+        _user(db, p),
+        guardian_email=body.guardian_email,
+        relation=body.relation,
+        permitted_fields=body.permitted_fields,
+        notify=body.notify,
+        expires_in_days=body.expires_in_days,
+        ip=p.ip,
+    )
+    return schemas.GuardianInviteOut(
+        id=invite.id,
+        code=raw,
+        code_hint=invite.code_hint,
+        expires_at=invite.expires_at,
+    )
+
+
+@identity_router.get("/guardian-links", response_model=list[schemas.GuardianLinkOut])
+def list_guardian_links_view(
+    p: Principal = Depends(get_principal), db: Session = Depends(get_db)
+) -> list[schemas.GuardianLinkOut]:
+    return [
+        schemas.GuardianLinkOut(
+            id=lnk.id,
+            guardian_id=lnk.guardian_id,
+            student_id=lnk.student_id,
+            status=lnk.status,
+            permitted_fields=list(lnk.permitted_fields or []),
+            notify=lnk.notify,
+            created_at=lnk.created_at,
+        )
+        for lnk in controls.list_guardian_links(db, p.id)
+    ]
+
+
+@identity_router.delete("/guardian-links/{link_id}", status_code=204)
+def revoke_guardian_link_view(
+    link_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
+) -> Response:
+    controls.revoke_guardian_link(db, _user(db, p), link_id, p.ip)
+    return Response(status_code=204)
+
+
+#=============================================================================================
+# Admin RBAC, Users & Institution Settings                                                  ||
+#=============================================================================================
+
+_users_write = require_capability("users.write")
+_roles_read = require_capability("roles.read")
+_roles_write = require_capability("roles.write")
+_inst_manage = require_capability("institution.manage")
+
+
+@identity_router.post("/admin/users", response_model=schemas.AdminUserOut, status_code=201)
+def admin_create_user_view(
+    body: schemas.UserCreateIn, p: Principal = Depends(_users_write), db: Session = Depends(get_db)
+) -> schemas.AdminUserOut:
+    user = controls.create_user(db, p, body.email, body.full_name, body.timezone, body.role_key)
+    return schemas.AdminUserOut(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        status=user.status,
+        timezone=user.timezone,
+        last_login_at=user.last_login_at,
+        roles=sorted(user_role_keys(user)),
+    )
+
+
+@identity_router.post("/admin/users/{user_id}/status", response_model=schemas.AdminUserOut)
+def admin_set_user_status_view(
+    user_id: uuid.UUID, body: schemas.UserStatusIn, p: Principal = Depends(_users_write), db: Session = Depends(get_db)
+) -> schemas.AdminUserOut:
+    user = controls.admin_set_user_status(db, p, user_id, body.status, body.reason)
+    return schemas.AdminUserOut(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        status=user.status,
+        timezone=user.timezone,
+        last_login_at=user.last_login_at,
+        roles=sorted(user_role_keys(user)),
+    )
+
+
+@identity_router.post("/admin/users/{user_id}/roles", response_model=schemas.GrantOut, status_code=201)
+def admin_grant_role_view(
+    user_id: uuid.UUID, body: schemas.GrantIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
+) -> schemas.GrantOut:
+    target = db.get(User, user_id)
+    if target is None or target.institution_id != p.institution_id:
+        raise NotFound("We couldn't find that user.")
+    grant = controls.grant_role(
+        db, p, target, body.role_key, body.scope_type, body.scope_id, body.granted_capabilities
+    )
+    db.commit()
+    return schemas.GrantOut(
+        id=grant.id,
+        role_key=grant.role.key,
+        role_name=grant.role.name,
+        scope_type=grant.scope_type,
+        scope_id=grant.scope_id,
+        granted_capabilities=grant.granted_capabilities,
+    )
+
+
+@identity_router.delete("/admin/users/{user_id}/roles/{grant_id}", status_code=204)
+def admin_revoke_role_view(
+    user_id: uuid.UUID, grant_id: uuid.UUID, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
+) -> Response:
+    controls.revoke_role(db, p, user_id, grant_id)
+    return Response(status_code=204)
+
+
+@identity_router.get("/admin/roles", response_model=list[schemas.RoleOut])
+def admin_list_roles_view(
+    p: Principal = Depends(_roles_read), db: Session = Depends(get_db)
+) -> list[schemas.RoleOut]:
+    roles = controls.list_roles(db, p.institution_id)
+    return [
+        schemas.RoleOut(
+            id=r.id,
+            key=r.key,
+            name=r.name,
+            description=r.description,
+            is_system=r.is_system,
+            default_scope=r.default_scope,
+            capabilities=sorted({c.capability for c in r.capabilities} | SYSTEM_ROLE_CAPABILITIES.get(r.key, set())),
+        )
+        for r in roles
+    ]
+
+
+@identity_router.post("/admin/roles", response_model=schemas.RoleOut, status_code=201)
+def admin_create_role_view(
+    body: schemas.RoleIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
+) -> schemas.RoleOut:
+    role = controls.create_custom_role(
+        db, p, body.key, body.name, body.default_scope, body.capabilities, body.description or ""
+    )
+    return schemas.RoleOut(
+        id=role.id,
+        key=role.key,
+        name=role.name,
+        description=role.description,
+        is_system=role.is_system,
+        default_scope=role.default_scope,
+        capabilities=sorted(c.capability for c in role.capabilities),
+    )
+
+
+@identity_router.put("/admin/roles/{role_id}/capabilities", response_model=schemas.RoleOut)
+def admin_update_role_caps_view(
+    role_id: uuid.UUID, body: schemas.RoleCapsIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
+) -> schemas.RoleOut:
+    role = controls.update_role_capabilities(db, p, role_id, body.capabilities)
+    return schemas.RoleOut(
+        id=role.id,
+        key=role.key,
+        name=role.name,
+        description=role.description,
+        is_system=role.is_system,
+        default_scope=role.default_scope,
+        capabilities=sorted(c.capability for c in role.capabilities),
+    )
+
+
+@identity_router.get("/admin/capabilities", response_model=list[schemas.CapabilityOut])
+def admin_list_capabilities_view(p: Principal = Depends(_roles_read)) -> list[schemas.CapabilityOut]:
+    return [schemas.CapabilityOut(key=k, name=v) for k, v in sorted(CAPABILITY_CATALOG.items())]
+
+
+@identity_router.put("/admin/permissions/{role_key}", response_model=schemas.MessageOut)
+def admin_update_permissions_view(
+    role_key: str, body: schemas.UIPermissionsIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
+) -> schemas.MessageOut:
+    controls.update_permission_override(db, p, role_key, body.overrides, body.reset)
+    return schemas.MessageOut(message="Permission overrides updated.")
+
+
+@identity_router.patch("/admin/institution/settings", response_model=schemas.MessageOut)
+def admin_update_institution_settings_view(
+    body: schemas.InstitutionSettingsIn, p: Principal = Depends(_inst_manage), db: Session = Depends(get_db)
+) -> schemas.MessageOut:
+    controls.update_institution_settings(db, p, body.settings)
+    return schemas.MessageOut(message="Institution settings updated.")
