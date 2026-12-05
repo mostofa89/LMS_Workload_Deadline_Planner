@@ -169,6 +169,7 @@ def me(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> 
         timezone=user.timezone,
         email_verified=user.email_verified_at is not None,
         roles=sorted(user_role_keys(user)),
+        capabilities=sorted(p.capabilities),
     )
 
 

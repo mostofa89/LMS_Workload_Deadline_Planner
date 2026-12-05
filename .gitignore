@@ -5,26 +5,19 @@
 
 # Python virtual environment
 venv/
-env/
-ENV/
-.venv/
-
-# Byte-compiled / optimized files
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
+.pytest_cache/
+.venv/
+*.egg-info/
 
-# IDE and Editor files
-.vscode/
-.idea/
-*.swp
-*.swo
+# Environment and secrets
+.env
+.env.*
+*.p8
 
-# OS generated files
-.DS_Store
-Thumbs.db
-
-# Database / SQLite local test files (if any)
+# Local databases
 *.db
 *.sqlite3
 
@@ -36,3 +29,5 @@ tests/
 
 # Local dev seed script (prints registration keys)
 backend/scripts/seed_keys.py
+
+*.env

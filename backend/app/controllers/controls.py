@@ -1,16 +1,3 @@
-"""CONTROLLERS — all business logic (the C in MVC), one section per feature.
-
-Helpers live in their own files: security.py (crypto), throttle.py (lockout), roles.py (roles and
-institution settings), sso.py (Google / Apple protocol), audit.py, notifications.py (email),
-formatting.py (text), exceptions.py.
-
-Sections
-  SIGN-UP              Feature F31 / FR-31 — Self Sign-up (Owner: Member 1)
-  AUTHENTICATION       Feature F1 / FR-01 — User Authentication (Owner: Member 1)
-                       sessions · sign-in · two-step verification · email verification · passwords ·
-                       sign in with Google / Apple · account recovery by administrators
-"""
-
 from __future__ import annotations
 
 import secrets
@@ -47,6 +34,7 @@ from app.controllers.roles import (
     check_caps_known,
     ensure_no_escalation,
     get_role,
+    grant_role,
     institution_setting,
     role_prefix,
     user_role_keys,
@@ -88,6 +76,9 @@ from app.models import (
     UserRole,
 )
 
+from app.controllers.exceptions import NotFound, PermissionDenied, ValidationFailed
+from app.controllers.roles import get_role, user_role_keys, user_capabilities
+
 RECOVERY_CODE_COUNT = 10
 
 
@@ -122,7 +113,7 @@ def _expired(value: datetime | None, now: datetime) -> bool:
 # ==================================================================================================
 # SIGN-UP                                                                                         ||
 # ==================================================================================================
-# Feature F31 / FR-31 — Self Sign-up (Owner: Member 1).
+# Self Sign-up (Owner: Member 1).
 #
 # Who can sign up (everyone confirms their email before they can sign in):
 #   student          with a student registration key, if the institution allows student sign-up
@@ -217,15 +208,7 @@ def signup(
     sso_identity: sso.Identity | None = None,
     sso_provider: str | None = None,
 ) -> User | None:
-    """Creates an unverified account and emails a confirmation code and link.
 
-    Returns the new user, or None when the email already had an account (its owner is emailed).
-    Callers must answer both cases identically.
-
-    With `sso_identity` the account is for a Google/Apple identity the provider already verified:
-    no password, the email counts as confirmed, and the identity is linked. The registration key or
-    guardian code is still required.
-    """
     now = utcnow()
     email = normalize_email(email)
     full_name = " ".join(full_name.split())
@@ -1427,6 +1410,15 @@ def update_permission_override(
 ) -> PermissionOverride | None:
     if actor.institution_id is None:
         raise ValidationFailed("An institution is required to manage permission overrides.", code="INSTITUTION_REQUIRED")
+    # Overrides may only target a role this institution (or the platform) actually defines.
+    role_exists = db.scalar(
+        select(Role.id).where(
+            Role.key == role_key,
+            (Role.institution_id == actor.institution_id) | (Role.institution_id.is_(None)),
+        )
+    )
+    if role_exists is None:
+        raise NotFound("We couldn't find that role.", code="ROLE_NOT_FOUND")
     existing = db.scalar(
         select(PermissionOverride).where(
             PermissionOverride.institution_id == actor.institution_id,
@@ -1476,70 +1468,6 @@ def update_permission_override(
     )
     db.commit()
     return existing
-
-
-def grant_role(
-    db: Session,
-    actor: Any,
-    target: User,
-    role_key: str,
-    scope_type: str,
-    scope_id: uuid.UUID | None,
-    granted_capabilities: list[str] | None = None,
-) -> UserRole:
-    if target.institution_id != actor.institution_id:
-        raise NotFound("We couldn't find that user.")
-    if scope_type not in ("institution", "department", "program", "section", "self"):
-        raise ValidationFailed("Choose a valid scope.", code="INVALID_SCOPE")
-    if scope_type in ("department", "program", "section") and scope_id is None:
-        raise ValidationFailed("Choose the department, program or section for this grant.", code="SCOPE_ID_REQUIRED")
-    if scope_type in ("institution", "self"):
-        scope_id = None
-
-    role = get_role(db, actor.institution_id, role_key)
-    role_caps = {c.capability for c in role.capabilities} | set(SYSTEM_ROLES.get(role.key, {}).get("caps", ()))
-    if granted_capabilities is not None:
-        check_caps_known(granted_capabilities)
-        effective_caps = set(granted_capabilities)
-    else:
-        effective_caps = set(role_caps)
-
-    ensure_no_escalation(actor, effective_caps)
-
-    existing = db.scalar(
-        select(UserRole).where(
-            UserRole.user_id == target.id,
-            UserRole.role_id == role.id,
-            UserRole.scope_type == scope_type,
-            UserRole.scope_id == scope_id,
-        )
-    )
-    if existing is not None:
-        raise Conflict("The user already holds that role in this scope.", code="ROLE_ALREADY_GRANTED")
-
-    grant = UserRole(
-        user_id=target.id,
-        role_id=role.id,
-        scope_type=scope_type,
-        scope_id=scope_id,
-        granted_capabilities=sorted(set(granted_capabilities)) if granted_capabilities is not None else None,
-        created_by=actor.id,
-    )
-    db.add(grant)
-    db.flush()
-    record(
-        db,
-        "access.role_granted",
-        category="access",
-        actor_id=actor.id,
-        institution_id=actor.institution_id,
-        target_type="user",
-        target_id=target.id,
-        ip=getattr(actor, "ip", None),
-        summary=f"Granted role '{role.key}' ({scope_type}) to user",
-        meta={"role": role.key, "scope_type": scope_type, "scope_id": str(scope_id) if scope_id else None},
-    )
-    return grant
 
 
 def revoke_role(db: Session, actor: Any, user_id: uuid.UUID, grant_id: uuid.UUID) -> None:

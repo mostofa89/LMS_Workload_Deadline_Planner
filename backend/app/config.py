@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     env: str = "development"  # development | test | production
     app_name: str = "LMS Workload & Deadline Planner"
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5433/lms_workload_planner"
-    public_app_url: str = "http://localhost:8000"  # the web app
+    public_app_url: str = "http://localhost:3000"  # the web app (Next.js dev server)
     api_public_url: str = "http://localhost:8080"  # this API, as the browser reaches it (Apple posts back here)
 
     # ---- secrets
@@ -54,10 +54,21 @@ class Settings(BaseSettings):
     login_lockout_threshold: int = 10
     login_lockout_minutes: int = 15
 
-    # ---- two-step verification
+    # ---- two-step verification. The spec allows 2FA to be mandatory for staff roles; per the
+    # project's policy it is required for every staff role except registrar and TA. Values are
+    # ROLE KEYS (see SYSTEM_ROLES in app/controllers/roles.py) — display names like
+    # "support / help desk" or "department head" would never match and silently disable 2FA.
     mfa_token_minutes: int = 5
     mfa_email_otp_enabled: bool = True
-    mfa_required_roles: list[str] = ["admin", "superadmin"]
+    mfa_required_roles: list[str] = [
+        "admin",
+        "superadmin",
+        "instructor",
+        "support",
+        "advisor",
+        "department_head",
+        "coordinator",
+    ]
 
     # ---- email verification and password reset
     require_email_verification: bool = True

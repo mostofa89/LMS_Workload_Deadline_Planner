@@ -82,14 +82,6 @@ class OAuthStartOut(BaseModel):
 class MFAResetIn(BaseModel):
     reason : str = Field(min_length = 5, max_length = 300)
 
-
-class UIDemoTokenIN(BaseModel):
-    reason : str = Field(min_length = 5, max_length = 40)
-
-
-class UILessonIn(BaseModel):
-    done : bool = True
-
 class LinkedIdentityOut(BaseModel):
     id: uuid.UUID
     provider: str
@@ -180,10 +172,6 @@ class VerifyEmailCodeIn(BaseModel):
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
-class ResendVerificationIn(BaseModel):
-    email : EmailStr
-
-
 class EmailIn(BaseModel):
     email: EmailStr
 
@@ -214,6 +202,7 @@ class UserOut(BaseModel):
     timezone: str = "UTC"
     email_verified: bool = False
     roles: list[str] = Field(default_factory=list)
+    capabilities: list[str] = Field(default_factory=list)
 
 
 class SessionOut(BaseModel):

@@ -1,16 +1,54 @@
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.config import get_settings
 from app.controllers.exceptions import AppError
 from app.views import identity_router
 
-logging.basicConfig(level = logging.INFO, format = "%(levelname)s [%(name)s] %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(levelname)s [%(name)s] %(message)s")
+log = logging.getLogger("app.startup")
 
-app = FastAPI(title="LMS Workload Deadline Planner")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Seed the built-in system roles and their capabilities once at start-up.
+
+    Without this the roles table stays empty until each role happens to be created on demand, so
+    GET /admin/roles would list almost nothing. Skipped with a warning when the database is not
+    ready yet (e.g. before `alembic upgrade head`, or in unit tests that use their own tables).
+    """
+    from app.controllers.controls import ensure_system_roles
+    from app.database import SessionLocal
+
+    try:
+        with SessionLocal() as db:
+            ensure_system_roles(db)
+            db.commit()
+        log.info("system roles ensured")
+    except Exception as exc:  # pragma: no cover - startup guard
+        log.warning("Skipped system-role seeding (database not ready): %s", type(exc).__name__)
+    yield
+
+
+app = FastAPI(title="LMS Workload Deadline Planner", lifespan=lifespan)
+
+# The Next.js web app calls this API from another origin (localhost:3000 -> localhost:8080) with
+# cookies for /refresh and /logout, so credentialed CORS is required.
+settings = get_settings()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[settings.public_app_url],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(identity_router, prefix="/api/v1")
 
 

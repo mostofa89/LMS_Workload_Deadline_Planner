@@ -11,6 +11,9 @@ import logging
 from collections import deque
 from typing import Any
 
+import smtplib
+from email.message import EmailMessage
+
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -42,12 +45,27 @@ TEMPLATES: dict[str, dict[str, str]] = {
     },
 }
 
-# Development only: the most recent simulated messages (newest last).
 DEV_OUTBOX: deque[dict[str, str]] = deque(maxlen=50)
 
 
 def _deliver(to: str, subject: str, body: str) -> None:
-    if get_settings().env == "production":
+    settings = get_settings()
+
+    if settings.smtp_host:
+        msg = EmailMessage()
+        msg["From"] = settings.email_from
+        msg["To"] = to
+        msg["Subject"] = subject
+        msg.set_content(body)
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
+            if settings.smtp_starttls:
+                smtp.starttls()
+            if settings.smtp_user:
+                smtp.login(settings.smtp_user, settings.smtp_password)
+            smtp.send_message(msg)
+        return
+
+    if settings.env == "production":
         log.warning("email_not_sent_no_provider to_domain=%s subject=%s", to.rsplit("@", 1)[-1], subject)
         return
     DEV_OUTBOX.append({"to": to, "subject": subject, "body": body})

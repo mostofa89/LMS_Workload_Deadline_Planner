@@ -8,8 +8,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.controllers.exceptions import PermissionDenied, ValidationFailed
-from app.models import Institution, Role, User
+from app.controllers.audit import record
+from app.controllers.exceptions import Conflict, NotFound, PermissionDenied, ValidationFailed
+from app.models import Institution, PermissionOverride, Role, User, UserRole
 
 STAFF_SIGNUP_ROLES = (
     "instructor",
@@ -131,12 +132,23 @@ def user_role_keys(user: User) -> set[str]:
     return {ur.role.key for ur in user.roles}
 
 
-def user_capabilities(user: User) -> set[str]:
+def user_capabilities(user: User, db: Session | None = None) -> set[str]:
+    overrides: dict[str, dict[str, bool]] = {}
+    if db is not None and user.institution_id is not None:
+        rows = db.scalars(
+            select(PermissionOverride).where(PermissionOverride.institution_id == user.institution_id)
+        )
+        overrides = {row.role_key: dict(row.overrides or {}) for row in rows}
+
     caps: set[str] = set()
     for ur in user.roles:
         role_caps = {c.capability for c in ur.role.capabilities} | SYSTEM_ROLE_CAPABILITIES.get(ur.role.key, set())
         if ur.granted_capabilities is not None:
             role_caps &= set(ur.granted_capabilities)
+        ov = overrides.get(ur.role.key)
+        if ov:
+            role_caps |= {c for c, allowed in ov.items() if allowed}
+            role_caps -= {c for c, allowed in ov.items() if not allowed}
         caps |= role_caps
     return caps
 
@@ -148,3 +160,93 @@ def ensure_no_escalation(actor: Any, capabilities: set[str]) -> None:
     missing = set(capabilities) - set(getattr(actor, "capabilities", set()))
     if missing:
         raise PermissionDenied("You can't grant capabilities you don't hold.", code="PRIVILEGE_ESCALATION")
+
+
+def grant_role(
+    db: Session,
+    actor: Any,
+    target: User,
+    role_key: str,
+    scope_type: str,
+    scope_id: uuid.UUID | None,
+    granted_capabilities: list[str] | None = None,
+) -> UserRole:
+    if target.institution_id != actor.institution_id:
+        raise NotFound("We couldn't find that user.")
+    if scope_type not in ("institution", "department", "program", "section", "self"):
+        raise ValidationFailed("Choose a valid scope.", code="INVALID_SCOPE")
+    if scope_type in ("department", "program", "section") and scope_id is None:
+        raise ValidationFailed("Choose the department, program or section for this grant.", code="SCOPE_ID_REQUIRED")
+    if scope_type in ("institution", "self"):
+        scope_id = None
+
+    role = get_role(db, actor.institution_id, role_key)
+    role_caps = {c.capability for c in role.capabilities} | set(SYSTEM_ROLES.get(role.key, {}).get("caps", ()))
+    if granted_capabilities is not None:
+        check_caps_known(granted_capabilities)
+        effective_caps = set(granted_capabilities)
+    else:
+        effective_caps = set(role_caps)
+
+    ensure_no_escalation(actor, effective_caps)
+
+    existing = db.scalar(
+        select(UserRole).where(
+            UserRole.user_id == target.id,
+            UserRole.role_id == role.id,
+            UserRole.scope_type == scope_type,
+            UserRole.scope_id == scope_id,
+        )
+    )
+    if existing is not None:
+        raise Conflict("The user already holds that role in this scope.", code="ROLE_ALREADY_GRANTED")
+
+    grant = UserRole(
+        user_id=target.id,
+        role_id=role.id,
+        scope_type=scope_type,
+        scope_id=scope_id,
+        granted_capabilities=sorted(set(granted_capabilities)) if granted_capabilities is not None else None,
+        created_by=actor.id,
+    )
+    db.add(grant)
+    db.flush()
+    record(
+        db,
+        "access.role_granted",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        target_type="user",
+        target_id=target.id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Granted role '{role.key}' ({scope_type}) to user",
+        meta={"role": role.key, "scope_type": scope_type, "scope_id": str(scope_id) if scope_id else None},
+    )
+    return grant
+
+
+def revoke_role(db: Session, actor: Any, user_id: uuid.UUID, grant_id: uuid.UUID) -> None:
+    target = db.get(User, user_id)
+    if target is None or target.institution_id != actor.institution_id:
+        raise NotFound("We couldn't find that user.")
+    grant = db.get(UserRole, grant_id)
+    if grant is None or grant.user_id != target.id:
+        raise NotFound("We couldn't find that role assignment.")
+    if grant.role.key == "superadmin" and "superadmin" not in getattr(actor, "roles", []):
+        raise PermissionDenied("Only a super administrator can revoke a superadmin role.", code="ESCALATION_DENIED")
+    role_key = grant.role.key
+    db.delete(grant)
+    record(
+        db,
+        "access.role_revoked",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        target_type="user",
+        target_id=target.id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Revoked role '{role_key}' from user",
+        meta={"role": role_key, "grant_id": str(grant_id)},
+    )
+    db.commit()
