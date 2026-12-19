@@ -31,5 +31,8 @@ Thumbs.db
 # Log files
 *.log
 
+# Test folders
+tests/
+
 # Local dev seed script (prints registration keys)
 backend/scripts/seed_keys.py

@@ -5,9 +5,13 @@ from __future__ import annotations
 import base64
 import secrets
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _generate_default_fernet_key() -> str:
@@ -16,16 +20,17 @@ def _generate_default_fernet_key() -> str:
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=(".env", "backend/.env"),
+        # Absolute paths so settings load the same whether you start from the repo root or backend/.
+        env_file=(_REPO_ROOT / ".env", _REPO_ROOT / "backend" / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
     env: str = "development"  # development | test | production
     app_name: str = "LMS Workload & Deadline Planner"
-    DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/lms_workload_planner"
-    public_app_url: str = "http://localhost:3000"  # the web app
-    api_public_url: str = "http://localhost:3030"  # this API, as the browser reaches it (Apple posts back here)
+    DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5433/lms_workload_planner"
+    public_app_url: str = "http://localhost:8000"  # the web app
+    api_public_url: str = "http://localhost:8080"  # this API, as the browser reaches it (Apple posts back here)
 
     # ---- secrets
     jwt_secret: SecretStr = SecretStr("insecure-dev-secret-key-for-jwt-signing-minimum-32-bytes!!")
