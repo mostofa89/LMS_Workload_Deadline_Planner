@@ -248,11 +248,17 @@ class ProfileIn(BaseModel):
     phone: str | None = Field(None, max_length=32, pattern=r"^\+?[0-9 ()-]{6,32}$")
     timezone: str | None = Field(None, max_length=64)
 
+    @field_validator("full_name", "timezone")
+    @classmethod
+    def _reject_null(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("This field cannot be null.")
+        return value
+
     @field_validator("timezone")
     @classmethod
     def _zone(cls, value: str | None) -> str | None:
         return _check_zone(value) if value is not None else None
-
 
 class PreferencesModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)

@@ -508,6 +508,47 @@ def test_preferences_round_trip_and_validation(client, world):  # type: ignore[n
     prefs["study_window_start"] = "25:99"
     assert client.put(f"{API}/me/preferences", headers=h, json=prefs).status_code == 422
 
+@pytest.mark.parametrize("field", ["full_name", "timezone"])
+def test_profile_rejects_null_fields(client, world, field):
+    h = {**world.h(world.student), **ORIGIN}
+
+    response = client.patch(
+        f"{API}/me",
+        headers=h,
+        json={field: None}
+    )
+
+    assert response.status_code == 422
+
+def test_profile_allows_partial_update_and_clear_phone(client, world, db):
+    h = {**world.h(world.student), **ORIGIN}
+
+    original_name = world.student.full_name
+    original_timezone = world.student.timezone
+
+    response = client.patch(
+        f"{API}/me",
+        headers=h,
+        json={"phone": "01234567890"}
+    )
+    assert response.status_code == 200
+
+    db.refresh(world.student)
+    assert world.student.phone == "01234567890"
+
+    response = client.patch(
+        f"{API}/me",
+        headers=h,
+        json={"phone": None}
+    )
+    assert response.status_code == 200
+
+    db.refresh(world.student)
+
+    assert world.student.phone is None
+    assert world.student.full_name == original_name
+    assert world.student.timezone == original_timezone
+
 
 # ============================================================
 # FEATURE 31: SELF SIGN-UP
