@@ -15,6 +15,10 @@ from app.models.models import (
     Enrollment,
     Notification,
     Submission,
+    Cohort,
+    Department,
+    Program,
+    Term,
 )
 from app.utils import utcnow
 from tests.conftest import API, PASSWORD, make_assessment
@@ -230,7 +234,148 @@ def test_semester(client, world):  # type: ignore[no-untyped-def]
     assert out["current"] == "Current Term" and out["weeksElapsed"] >= 1
 
 
-# ============================================================
+
+def test_cannot_create_section_in_archived_term(client, world):
+    archived = client.post(
+        f"{API}/terms/{world.term.id}/archive",
+        headers=hdr(world, world.registrar)
+    )
+
+    assert archived.status_code == 200
+
+    response = client.post(
+        f"{API}/courses/{world.c1.id}/sections",
+        headers=hdr(world, world.admin),
+        json={
+            "code": "99",
+            "cohort_id": None,
+            "schedule": []
+        }
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "TERM_ARCHIVED"
+
+
+
+def test_section_rejects_invalid_meeting_times(client, world):
+    h = hdr(world, world.admin)
+
+    for start, end in [("12:00", "10:00"), ("10:00", "10:00")]:
+        response = client.post(
+            f"{API}/courses/{world.c1.id}/sections",
+            headers=h,
+            json={
+                "code": "98",
+                "cohort_id": None,
+                "schedule": [
+                    {
+                        "weekday": 1,
+                        "start": start,
+                        "end": end,
+                        "room": "R101"
+                    }
+                ]
+            }
+        )
+
+        assert response.status_code == 422
+
+def test_course_rejects_foreign_term(client, world, db):
+    other_term = Term(
+        institution_id=world.inst2.id,
+        code="OTHER",
+        name="Other University Term",
+        start_date=world.term.start_date,
+        end_date=world.term.end_date
+    )
+
+    db.add(other_term)
+    db.flush()
+
+    response = client.post(
+        f"{API}/courses",
+        headers=hdr(world, world.admin),
+        json={
+            "department_id": str(world.dept.id),
+            "term_id": str(other_term.id),
+            "code": "CSE998",
+            "title": "Test Course"
+        }
+    )
+
+    assert response.status_code == 404
+
+
+def test_section_rejects_unknown_cohort(client, world):
+    response = client.post(
+        f"{API}/courses/{world.c1.id}/sections",
+        headers=hdr(world, world.admin),
+        json={
+            "code": "97",
+            "cohort_id": str(uuid.uuid4()),
+            "schedule": []
+        }
+    )
+
+    assert response.status_code == 404
+
+
+def test_section_rejects_foreign_cohort(client, world, db):
+    department = Department(
+        institution_id=world.inst2.id,
+        code="CSE",
+        name="Computer Science"
+    )
+    db.add(department)
+    db.flush()
+
+    program = Program(
+        institution_id=world.inst2.id,
+        department_id=department.id,
+        code="BSCSE",
+        name="Computer Science"
+    )
+    db.add(program)
+    db.flush()
+
+    cohort = Cohort(
+        institution_id=world.inst2.id,
+        program_id=program.id,
+        code="2027",
+        name="Other University Cohort"
+    )
+    db.add(cohort)
+    db.flush()
+
+    response = client.post(
+        f"{API}/courses/{world.c1.id}/sections",
+        headers=hdr(world, world.admin),
+        json={
+            "code": "96",
+            "cohort_id": str(cohort.id),
+            "schedule": []
+        }
+    )
+
+    assert response.status_code == 404
+
+def test_section_accepts_own_cohort(client, world):
+    response = client.post(
+        f"{API}/courses/{world.c1.id}/sections",
+        headers=hdr(world, world.admin),
+        json={
+            "code": "95",
+            "cohort_id": str(world.cohort.id),
+            "schedule": []
+        }
+    )
+
+    assert response.status_code == 201
+    assert response.json()["cohort_id"] == str(world.cohort.id)
+
+# ====================================
+# ========================
 # FEATURE 05: ASSESSMENT AND DEADLINE CREATION
 # ============================================================
 

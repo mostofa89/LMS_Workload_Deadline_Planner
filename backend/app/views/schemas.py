@@ -414,6 +414,12 @@ class Meeting(BaseModel):
     end: str = Field(pattern=HHMM.pattern)
     room: str = Field("", max_length=60)
 
+    @model_validator(mode="after")
+    def _validate_time_order(self) -> Meeting:
+        if self.end <= self.start:
+            raise ValueError("End time must be after start time.")
+        return self
+
 
 class CourseIn(BaseModel):
     department_id: uuid.UUID
