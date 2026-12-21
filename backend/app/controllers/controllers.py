@@ -1879,7 +1879,12 @@ def _course_record(course: Course, sections: list[dict[str, Any]]) -> dict[str, 
 def create_course(db: Session, p: Principal, fields: dict[str, Any]) -> dict[str, Any]:
     department = db.get(Department, fields["department_id"])
     term = db.get(Term, fields["term_id"])
-    if department is None or term is None or department.institution_id != p.institution_id:
+    if (
+    department is None
+    or term is None
+    or department.institution_id != p.institution_id
+    or term.institution_id != p.institution_id
+    ):
         raise NotFound()
     if not can_on_department(p, "course.manage", department.id):
         raise PermissionDenied()
@@ -1915,6 +1920,18 @@ def create_section(
         raise NotFound()
     if not can_on_department(p, "course.manage", course.department_id):
         raise PermissionDenied()
+    if course.term.status == "archived":
+        raise Conflict(
+        "This term is archived and read-only.",
+        code="TERM_ARCHIVED"
+    )
+
+    if cohort_id is not None:
+        cohort = db.get(Cohort, cohort_id)
+
+        if cohort is None or cohort.institution_id != p.institution_id:
+            raise NotFound()
+    
     if db.scalar(select(Section.id).where(Section.course_id == course.id, Section.code == code)):
         raise Conflict("This course already has a section with that code.", code="SECTION_EXISTS")
     section = Section(course_id=course.id, code=code, cohort_id=cohort_id, schedule=schedule)
