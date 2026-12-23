@@ -75,6 +75,7 @@ class Settings(BaseSettings):
         "advisor",
         "department_head",
         "coordinator",
+        "exam_controller",
     ]
 
     # ---- email verification and password reset

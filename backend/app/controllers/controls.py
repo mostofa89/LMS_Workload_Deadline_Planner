@@ -30,6 +30,7 @@ from app.controllers.exceptions import (
 from app.controllers.formatting import KEY_ALPHABET, human_code, normalize_code, normalize_email
 from app.controllers.notifications import send_transactional_email
 from app.controllers.roles import (
+    INSTITUTION_SETTING_DEFAULTS,
     SIGNUP_KEY_ROLES,
     STAFF_ONLY,
     SYSTEM_ROLES,
@@ -61,6 +62,7 @@ from app.models import (
     AssessmentSection,
     AuthSession,
     Course,
+    DeadlineScan,
     Department,
     Enrollment,
     EmailVerificationToken,
@@ -1693,7 +1695,33 @@ def update_institution_settings(db: Session, actor: Any, settings_patch: dict[st
     inst = db.get(Institution, actor.institution_id)
     if inst is None:
         raise NotFound("We couldn't find that institution.")
-    allowed_keys = {"signup.student_open", "signup.parent_open", "signup.student_email_domains"}
+    allowed_keys = set(INSTITUTION_SETTING_DEFAULTS) | {"timezone"}
+    for key, high in (("workload.spread_days", 30), ("clash.window_hours", 168), ("clash.suggestion_days", 30)):
+        value = settings_patch.get(key, 1)
+        if type(value) is not int or not 1 <= value <= high:
+            raise ValidationFailed(f"{key} must be an integer between 1 and {high}.")
+    for key in ("workload.daily_threshold_hours", "workload.weekly_threshold_hours"):
+        value = settings_patch.get(key, 1)
+        if type(value) not in (float, int) or not 0 < value <= 168:
+            raise ValidationFailed(f"{key} must be positive and at most 168.")
+    if "workload.daily_thresholds" in settings_patch:
+        limits = settings_patch["workload.daily_thresholds"]
+        defaults = INSTITUTION_SETTING_DEFAULTS["workload.daily_thresholds"]
+        if not isinstance(limits, dict) or set(limits) - defaults.keys() or any(
+            type(v) not in (float, int) or not 0 < v < float("inf") for v in limits.values()
+        ):
+            raise ValidationFailed("Invalid daily workload ratios.")
+    if "clash.major_types" in settings_patch:
+        kinds = settings_patch["clash.major_types"]
+        if not isinstance(kinds, list) or not kinds or any(
+            k not in ("exam", "project", "presentation", "assignment", "quiz", "lab") for k in kinds
+        ):
+            raise ValidationFailed("Choose valid major assessment types.")
+    if "timezone" in settings_patch:
+        try:
+            ZoneInfo(settings_patch["timezone"])
+        except (TypeError, ValueError, ZoneInfoNotFoundError):
+            raise ValidationFailed("Choose a valid time zone.")
     unknown = set(settings_patch.keys()) - allowed_keys
     if unknown:
         raise ValidationFailed("Unknown setting(s): " + ", ".join(sorted(unknown)), code="UNKNOWN_SETTING")
@@ -1709,7 +1737,7 @@ def update_institution_settings(db: Session, actor: Any, settings_patch: dict[st
         target_type="institution",
         target_id=inst.id,
         ip=getattr(actor, "ip", None),
-        summary="Institution signup settings updated",
+        summary="Institution settings updated",
         meta={"keys": sorted(settings_patch.keys())},
     )
     db.commit()
@@ -1967,6 +1995,255 @@ def term_heatmap(db: Session, p: Any) -> dict:
     }
 
 
+# FEATURE 13: DEADLINE CLASHES AND OVERLOADS
+
+def _deadline_analysis(
+    db: Session,
+    institution_id: uuid.UUID,
+    term: Term,
+    section_scope: set[uuid.UUID] | None = None,
+    self_id: uuid.UUID | None = None,
+) -> list[dict]:
+    """Rule-based clash and overload analysis for one term and its enrolled students."""
+    institution = db.get(Institution, institution_id)
+    settings = institution.settings if institution and institution.settings else {}
+    major_types = {str(value).casefold() for value in settings.get("clash.major_types", ["exam", "project", "presentation"])}
+    window = max(1, min(int(settings.get("clash.window_hours", 24)), 168))
+    spread = max(1, min(int(settings.get("workload.spread_days", 7)), 30))
+    suggestion_days = max(1, min(int(settings.get("clash.suggestion_days", 7)), 30))
+    daily_heavy = float(settings.get("workload.daily_thresholds", {}).get("heavy_max", 1.0)) or 1.0
+    weekly_default = float(settings.get("workload.weekly_threshold_hours", 20.0))
+
+    def limits_for(prefs):
+        daily = prefs.daily_available_hours if prefs else 4.0
+        weekly = prefs.available_hours_per_week if prefs else 20.0
+        return (min(daily * daily_heavy, settings.get("workload.daily_threshold_hours", float("inf"))),
+                min(weekly, weekly_default))
+    try:
+        institution_tz = ZoneInfo(str(settings.get("timezone", "UTC")))
+    except (ZoneInfoNotFoundError, ValueError):
+        institution_tz = timezone.utc
+
+    stmt = (
+        select(Assessment, Course, AssessmentSection.section_id)
+        .join(Course, Course.id == Assessment.course_id)
+        .join(AssessmentSection, AssessmentSection.assessment_id == Assessment.id)
+        .where(Course.institution_id == institution_id, Course.term_id == term.id, Assessment.state == "published")
+        .order_by(Assessment.due_at)
+    )
+    if section_scope is not None:
+        stmt = stmt.where(AssessmentSection.section_id.in_(section_scope))
+    rows = db.execute(stmt).all()
+    if not rows:
+        return []
+
+    section_ids = {section_id for _, _, section_id in rows}
+    enrollments = db.execute(
+        select(Enrollment.student_id, Enrollment.section_id, UserPreferences)
+        .join(User, User.id == Enrollment.student_id)
+        .outerjoin(UserPreferences, UserPreferences.user_id == User.id)
+        .where(Enrollment.section_id.in_(section_ids), Enrollment.status == "active", User.institution_id == institution_id)
+    ).all()
+    members_by_section: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    prefs_by_student: dict[uuid.UUID, UserPreferences | None] = {}
+    for student_id, section_id, prefs in enrollments:
+        if self_id is not None and student_id != self_id:
+            continue
+        members_by_section[section_id].add(student_id)
+        prefs_by_student[student_id] = prefs
+
+    task_data: dict[uuid.UUID, dict] = {}
+    for assessment, course, section_id in rows:
+        entry = task_data.setdefault(assessment.id, {
+            "id": str(assessment.id), "title": assessment.title, "type": assessment.type,
+            "course_code": course.code, "due_at": as_utc(assessment.due_at).astimezone(timezone.utc),
+            "release_at": as_utc(assessment.release_at),
+            "hours": max(0.0, float(assessment.estimated_hours or 0)),
+            "members": set(),
+        })
+        entry["members"].update(members_by_section.get(section_id, set()))
+
+    tasks = [t for t in task_data.values() if t["members"]]
+
+    def clash(a, b):
+        return (abs(a - b) <= timedelta(hours=window)
+                or a.astimezone(institution_tz).date() == b.astimezone(institution_tz).date())
+
+    major = [task for task in tasks if task["type"].casefold() in major_types]
+    alerts: list[dict] = []
+    for index, left in enumerate(major):
+        for right in major[index + 1:]:
+            shared = left["members"] & right["members"]
+            delta_hours = abs((right["due_at"] - left["due_at"]).total_seconds()) / 3600
+            if delta_hours > max(window, 48):
+                break
+            if shared and clash(left["due_at"], right["due_at"]):
+                alerts.append({
+                    "type": "deadline_clash", "severity": "high", "assessment_ids": [left["id"], right["id"]],
+                    "titles": [left["title"], right["title"]], "course_codes": [left["course_code"], right["course_code"]],
+                    "due_at": [left["due_at"].isoformat(), right["due_at"].isoformat()],
+                    "affected_students": len(shared), "within_hours": round(delta_hours, 2),
+                })
+
+    # Spread estimated effort over the configured study days preceding each deadline.
+    daily_load: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
+    tasks_by_day: dict[date, list[dict]] = defaultdict(list)
+    for task in tasks:
+        due_day = task["due_at"].astimezone(institution_tz).date()
+        daily_hours = task["hours"] / spread
+        for offset in range(spread):
+            day = due_day - timedelta(days=offset)
+            if term.start_date <= day <= term.end_date:
+                tasks_by_day[day].append(task)
+                for student_id in task["members"]:
+                    daily_load[(student_id, day)] += daily_hours
+
+    over_daily: dict[date, list[tuple[uuid.UUID, float, float]]] = defaultdict(list)
+    for (student_id, day), hours in daily_load.items():
+        prefs = prefs_by_student.get(student_id)
+        capacity, _ = limits_for(prefs)
+        if hours > capacity + 1e-9:
+            over_daily[day].append((student_id, hours, capacity))
+    for day, students in sorted(over_daily.items()):
+        affected = {sid for sid, _, _ in students}
+        contributing = [t for t in tasks_by_day[day] if t["hours"] and t["members"] & affected]
+        alerts.append({
+            "type": "daily_overload", "severity": "high", "date": day.isoformat(),
+            "affected_students": len(students), "hours": round(sum(value for _, value, _ in students), 2),
+            "threshold_hours": round(sum(limit for _, _, limit in students), 2),
+            "assessment_ids": sorted({task["id"] for task in contributing}),
+            "titles": sorted({task["title"] for task in contributing}),
+        })
+
+    weekly: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
+    for (student_id, day), hours in daily_load.items():
+        monday = day - timedelta(days=day.weekday())
+        weekly[(student_id, monday)] += hours
+    over_week: dict[date, list[tuple[uuid.UUID, float, float]]] = defaultdict(list)
+    for (student_id, monday), hours in weekly.items():
+        prefs = prefs_by_student.get(student_id)
+        _, capacity = limits_for(prefs)
+        if hours > capacity + 1e-9:
+            over_week[monday].append((student_id, hours, capacity))
+    for monday, students in sorted(over_week.items()):
+        affected = {sid for sid, _, _ in students}
+        ids = {t["id"] for i in range(7) for t in tasks_by_day.get(monday + timedelta(days=i), ())
+               if t["hours"] and t["members"] & affected}
+        involved = [task for task in tasks if task["id"] in ids]
+        alerts.append({
+            "type": "weekly_overload", "severity": "high", "week_start": monday.isoformat(),
+            "affected_students": len(students), "hours": round(sum(value for _, value, _ in students), 2),
+            "threshold_hours": round(sum(limit for _, _, limit in students), 2),
+            "assessment_ids": sorted(ids), "titles": sorted({task["title"] for task in involved}),
+        })
+
+    # Give clashes and overloaded tasks concrete lower-load dates within the configured window.
+    affected_ids = {assessment_id for alert in alerts for assessment_id in alert.get("assessment_ids", [])}
+    for task in tasks:
+        if task["id"] not in affected_ids:
+            continue
+        alternatives = []
+        original = task["due_at"]
+        original_day = original.astimezone(institution_tz).date()
+        daily_hours = task["hours"] / spread
+
+        def date_score(candidate_day: date, candidate_at: datetime) -> float:
+            clashes = sum(
+                1 for other in major if task["type"].casefold() in major_types and other["id"] != task["id"]
+                and bool(task["members"] & other["members"])
+                and clash(candidate_at, other["due_at"])
+            )
+            peak_ratio = 0.0
+            weekly_peak_ratio = 0.0
+            for student_id in task["members"]:
+                prefs = prefs_by_student.get(student_id)
+                capacity, weekly_capacity = limits_for(prefs)
+                weekly_delta: dict[date, float] = defaultdict(float)
+                for offset in range(spread):
+                    previous_day = original_day - timedelta(days=offset)
+                    if not term.start_date <= previous_day <= term.end_date:
+                        continue
+                    weekly_delta[previous_day - timedelta(days=previous_day.weekday())] -= daily_hours
+                for offset in range(spread):
+                    day = candidate_day - timedelta(days=offset)
+                    if not term.start_date <= day <= term.end_date:
+                        continue
+                    projected = daily_load.get((student_id, day), 0.0)
+                    # Remove this task's current contribution before placing its proposed date.
+                    if 0 <= (original_day - day).days < spread:
+                        projected -= daily_hours
+                    projected += daily_hours
+                    if capacity > 0:
+                        peak_ratio = max(peak_ratio, projected / capacity)
+                    weekly_delta[day - timedelta(days=day.weekday())] += daily_hours
+                if weekly_capacity > 0:
+                    weekly_peak_ratio = max(
+                        weekly_peak_ratio,
+                        max(
+                            (weekly.get((student_id, monday), 0.0) + delta for monday, delta in weekly_delta.items()),
+                            default=0.0,
+                        ) / weekly_capacity,
+                    )
+            return clashes * 100_000 + peak_ratio * 100 + weekly_peak_ratio
+
+        baseline = date_score(original_day, original)
+        for offset in range(-suggestion_days, suggestion_days + 1):
+            if offset == 0:
+                continue
+            candidate = (original.astimezone(institution_tz) + timedelta(days=offset)).astimezone(timezone.utc)
+            if candidate <= utcnow() or (task["release_at"] and candidate <= task["release_at"]):
+                continue
+            candidate_day = candidate.astimezone(institution_tz).date()
+            if not term.start_date <= candidate_day <= term.end_date:
+                continue
+            alternatives.append((date_score(candidate_day, candidate), abs(offset), candidate))
+        alternatives.sort(key=lambda item: (item[0], item[1], item[2]))
+        suggestion = alternatives[0][2].isoformat() if alternatives and alternatives[0][0] < baseline else None
+        for alert in alerts:
+            if task["id"] in alert.get("assessment_ids", []):
+                alert.setdefault("suggestions", {})[task["id"]] = suggestion
+    return alerts
+
+
+def workload_deadline_checks(db: Session, p: Any, term_id: uuid.UUID | None = None) -> dict:
+    if p.institution_id is None:
+        raise PermissionDenied()
+    sections, self_only = _visible_sections(db, p)
+    terms = select(Term).where(Term.institution_id == p.institution_id)
+    if term_id:
+        terms = terms.where(Term.id == term_id)
+    else:
+        today = utcnow().date()
+        terms = terms.where(Term.status == "active", Term.end_date >= today)
+    selected = list(db.scalars(terms.order_by(Term.start_date)))
+    if not selected:
+        raise NotFound("No active or upcoming term is available.", code="TERM_NOT_FOUND")
+    return {"terms": [{"id": str(term.id), "code": term.code, "alerts": _deadline_analysis(
+        db, p.institution_id, term, sections, p.id if self_only else None
+    )} for term in selected]}
+
+
+def scan_institution_deadlines(db: Session, institution_id: uuid.UUID) -> dict:
+    today = utcnow().date()
+    terms = list(db.scalars(select(Term).where(
+        Term.institution_id == institution_id, Term.status == "active", Term.end_date >= today
+    ).order_by(Term.start_date)))
+    scanned_at = utcnow()
+    results = []
+    for term in terms:
+        alerts = _deadline_analysis(db, institution_id, term)
+        run = db.scalar(select(DeadlineScan).where(DeadlineScan.term_id == term.id, DeadlineScan.scan_date == today))
+        if run is None:
+            run = DeadlineScan(term_id=term.id, scan_date=today, results=alerts)
+            db.add(run)
+        else:
+            run.results = alerts
+            run.updated_at = scanned_at
+        results.append({"id": str(term.id), "code": term.code, "alerts": alerts})
+    db.flush()
+    return {"institution_id": str(institution_id), "scanned_at": scanned_at.isoformat(), "terms": results}
+
+
 def import_workload(db: Session, p: Any, batch: Any) -> dict:
     """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
     if (
@@ -2073,6 +2350,8 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
                     enrollment_count += 1
 
         for assessment_data in course_data.assessments:
+            due_at = assessment_data.due_at.astimezone(timezone.utc)
+            release_at = assessment_data.release_at.astimezone(timezone.utc) if assessment_data.release_at else None
             requested_codes = {code.strip().upper() for code in assessment_data.section_codes}
             unknown = requested_codes - set(section_by_code)
             if unknown:
@@ -2089,15 +2368,15 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
             if assessment is None:
                 assessment = Assessment(course_id=course.id, external_id=assessment_data.external_id,
                                         title=assessment_data.title, type=assessment_data.type,
-                                        due_at=assessment_data.due_at, release_at=assessment_data.release_at,
+                                        due_at=due_at, release_at=release_at,
                                         estimated_hours=assessment_data.estimated_hours, state="published")
                 db.add(assessment)
                 db.flush()
             else:
                 assessment.title = assessment_data.title
                 assessment.type = assessment_data.type
-                assessment.due_at = assessment_data.due_at
-                assessment.release_at = assessment_data.release_at
+                assessment.due_at = due_at
+                assessment.release_at = release_at
                 assessment.estimated_hours = assessment_data.estimated_hours
                 assessment.state = "published"
             db.execute(delete(AssessmentSection).where(AssessmentSection.assessment_id == assessment.id))
@@ -2120,10 +2399,12 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
               "assessments": assessment_count},
     )
     db.flush()
+    deadline_checks = _deadline_analysis(db, p.institution_id, term)
     return {
         "term_id": term.id,
         "courses": course_count,
         "sections": section_count,
         "enrollments": enrollment_count,
         "assessments": assessment_count,
+        "deadline_checks": deadline_checks,
     }

@@ -18,6 +18,7 @@ STAFF_SIGNUP_ROLES = (
     "coordinator",
     "department_head",
     "advisor",
+    "exam_controller",
     "registrar",
     "admin",
     "superadmin",
@@ -32,6 +33,7 @@ ROLE_KEY_PREFIX: dict[str, str] = {
     "coordinator": "CORD",
     "department_head": "DHOD",
     "advisor": "ADV",
+    "exam_controller": "EXAM",
     "registrar": "REG",
     "admin": "ADM",
     "superadmin": "SADM",
@@ -75,6 +77,7 @@ SYSTEM_ROLES: dict[str, dict[str, Any]] = {
     "coordinator": {"name": "Course Coordinator", "scope": "program", "caps": ["courses.read", "courses.write", "users.read"]},
     "department_head": {"name": "Department Head", "scope": "department", "caps": ["courses.read", "courses.write", "users.read", "roles.read"]},
     "advisor": {"name": "Academic Advisor", "scope": "institution", "caps": ["courses.read", "users.read", "advising.read"]},
+    "exam_controller": {"name": "Exam Controller", "scope": "institution", "caps": ["courses.read"]},
     "registrar": {"name": "Registrar", "scope": "institution", "caps": ["users.read", "users.write", "regkeys.manage", "courses.read"]},
     "support": {"name": "Support / Help Desk", "scope": "institution", "caps": ["users.read", "auth.manage"]},
     "admin": {"name": "System Administrator", "scope": "institution", "caps": sorted(KNOWN_CAPABILITIES)},
@@ -101,6 +104,11 @@ INSTITUTION_SETTING_DEFAULTS: dict[str, Any] = {
     "signup.student_email_domains": [],
     "workload.spread_days": 7,
     "workload.daily_thresholds": {"light_max": 0.5, "moderate_max": 0.8, "heavy_max": 1.0},
+    "workload.daily_threshold_hours": None,
+    "workload.weekly_threshold_hours": 20.0,
+    "clash.window_hours": 24,
+    "clash.major_types": ["exam", "project", "presentation"],
+    "clash.suggestion_days": 7,
 }
 
 

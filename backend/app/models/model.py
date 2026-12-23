@@ -422,7 +422,6 @@ class Enrollment(UUIDPk, Timestamps, Base):
 class Assessment(UUIDPk, Timestamps, Base):
     __tablename__ = "assessments"
     __table_args__ = (
-        Index("ix_assessments_due_at", "due_at"),
         UniqueConstraint("course_id", "external_id"),
     )
 
@@ -441,4 +440,13 @@ class AssessmentSection(Base):
 
     assessment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"), primary_key=True)
     section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class DeadlineScan(UUIDPk, Timestamps, Base):
+    __tablename__ = "deadline_scans"
+    __table_args__ = (UniqueConstraint("term_id", "scan_date"), Index("ix_deadline_scans_scan_date", "scan_date"))
+
+    term_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("terms.id", ondelete="CASCADE"), index=True)
+    scan_date: Mapped[date] = mapped_column(Date)
+    results: Mapped[list[dict]] = mapped_column(JSON, default=list)
 

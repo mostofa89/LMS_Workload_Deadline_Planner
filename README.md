@@ -277,6 +277,17 @@ Example import body:
 }
 ```
 
+## Deadline clashes and overload detection (Feature 13)
+
+| Route / process | Purpose |
+| --- | --- |
+| `GET /api/v1/workload/clashes?term_id=<uuid>` | Return deadline clashes and daily/weekly overloads for the caller's visible student groups. Omitting `term_id` checks active and upcoming terms. |
+| `POST /api/v1/workload/import` | Rechecks the term after imported deadlines are created or changed and returns findings in `deadline_checks`. |
+| `POST /api/v1/workload/clashes/scan` | Admin/superadmin full institution scan; saves an idempotent result for the current UTC date. |
+| Docker `deadline-worker` | Runs the same full institution scan once per UTC day and stores each term result in `deadline_scans`. |
+
+Major deadline clashes use shared active enrollments and default to exams, projects and presentations on the same institution calendar day or within 24 hours. Workload is estimated hours spread across the configured `workload.spread_days`; daily overload compares that load with each student's daily availability and `workload.daily_thresholds.heavy_max`, while weekly overload compares with their weekly availability. Admins can use `PATCH /api/v1/auth/admin/institution/settings` with a `settings` object to set `timezone` (default UTC), `workload.daily_threshold_hours`, `clash.window_hours`, `clash.major_types`, `clash.suggestion_days`, and `workload.weekly_threshold_hours` (default 20). The lower of the institution cap and personal availability applies. Findings include affected student counts and lower-load date suggestions when a better date exists inside the term and suggestion window. The Exam Controller role (`exam_controller`) has read access and defaults to institution scope. Students retrieve their personal alerts through the API. The `/clashes` response is scoped to the student's own sections or the staff member's authorized sections/program/department.
+
 ## TODO: what still needs to be added or fixed
 
 - [x] **Assign the role at signup.** Done in [backend/app/controllers/controls.py](backend/app/controllers/controls.py).

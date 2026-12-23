@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.controllers import controls, sso
-from app.controllers.exceptions import NotAuthenticated, NotFound
+from app.controllers.exceptions import NotAuthenticated, NotFound, PermissionDenied
 from app.controllers.roles import CAPABILITY_CATALOG, SYSTEM_ROLE_CAPABILITIES, user_role_keys
 from app.database import get_db
 from app.models import User
@@ -61,6 +61,30 @@ def workload_heatmap(
 def workload_term(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> dict:
     """Weekly workload for the active/upcoming term, including its peak week."""
     return controls.term_heatmap(db, p)
+
+
+@workload_router.get("/clashes")
+def workload_clashes(
+    term_id: uuid.UUID | None = Query(None),
+    p: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Current clash and daily/weekly overload findings visible to this user."""
+    return controls.workload_deadline_checks(db, p, term_id)
+
+
+@workload_router.post("/clashes/scan")
+def workload_scan_clashes(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> dict:
+    """Run and save a whole-institution scan for active and upcoming terms."""
+    if p.institution_id is None or not (set(p.roles) & {"admin", "superadmin"}):
+        raise PermissionDenied()
+    try:
+        result = controls.scan_institution_deadlines(db, p.institution_id)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
 
 
 @workload_router.post("/import", response_model=schemas.WorkloadImportOut)

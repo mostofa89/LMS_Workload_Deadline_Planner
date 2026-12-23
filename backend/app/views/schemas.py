@@ -431,3 +431,4 @@ class WorkloadImportOut(BaseModel):
     sections: int
     enrollments: int
     assessments: int
+    deadline_checks: list[dict[str, object]] = Field(default_factory=list)

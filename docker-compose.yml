@@ -33,7 +33,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5433/lms_workload_planner
+      - DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/lms_workload_planner
       - PUBLIC_APP_URL=http://localhost:8000
       - API_PUBLIC_URL=http://localhost:8080
     depends_on:
@@ -41,6 +41,21 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+
+  deadline-worker:
+    build:
+      context: .
+      dockerfile: dockerfile
+    container_name: lms_deadline_worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    healthcheck:
+      disable: true
+    environment:
+      - DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/lms_workload_planner
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   pgdata:
