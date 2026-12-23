@@ -27,11 +27,18 @@ class Settings(BaseSettings):
     )
 
     env: str = "development"  # development | test | production
-    app_name: str = "LMS Workload & Deadline Planner"
+    app_name: str = "Deadline X"
     DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5433/lms_workload_planner"
     public_app_url: str = "http://localhost:3000"  # the web app (Next.js dev server)
     api_public_url: str = "http://localhost:8080"  # this API, as the browser reaches it (Apple posts back here)
 
+    #---email settings
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_starttls: bool = True
+    email_from: str = "noreply@example.com"
     # ---- secrets
     jwt_secret: SecretStr = SecretStr("insecure-dev-secret-key-for-jwt-signing-minimum-32-bytes!!")
     jwt_audience: str = "lms-workload-planner"
@@ -90,7 +97,22 @@ class Settings(BaseSettings):
     @field_validator("DATABASE_URL", mode="after")
     @classmethod
     def normalize_database_url(cls, v: str) -> str:
-        """Ensure postgresql:// and postgres:// URLs use the psycopg3 driver."""
+        """Accept friendly spellings and make sure the right driver is used.
+
+        - `file:/path/to.db` (or `file:///path`) -> a SQLite file database, e.g. the
+          project's `db/custom.db`;
+        - `postgresql://` / `postgres://` -> the psycopg3 driver.
+        """
+        if v.startswith("file:"):
+            rest = v[len("file:"):]
+            slashes = len(rest) - len(rest.lstrip("/"))
+            if slashes == 2 and rest.strip():
+                path = str(_REPO_ROOT / rest.lstrip("/"))      # file://rel/path -> repo root
+            elif rest.strip():
+                path = "/" + rest.lstrip("/")                  # file:/abs or file:///abs
+            else:
+                path = str(_REPO_ROOT / "db" / "custom.db")    # bare `file:` -> default
+            return f"sqlite:///{path}"
         if v.startswith("postgresql://"):
             return v.replace("postgresql://", "postgresql+psycopg://", 1)
         if v.startswith("postgres://"):
