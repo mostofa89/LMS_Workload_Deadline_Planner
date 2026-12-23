@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -350,4 +351,94 @@ class SsoIdentity(UUIDPk, Timestamps, Base):
     provider: Mapped[str] = mapped_column(String(30))
     subject: Mapped[str] = mapped_column(String(255))
     email: Mapped[str] = mapped_column(String(254), default="")
+
+
+# ==============================================================================================
+# Academic workload data (Features F5 / F12 / F13)
+# ==============================================================================================
+
+
+class Term(UUIDPk, Timestamps, Base):
+    __tablename__ = "terms"
+    __table_args__ = (UniqueConstraint("institution_id", "code"),)
+
+    institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(30))
+    name: Mapped[str] = mapped_column(String(120))
+    start_date: Mapped[date] = mapped_column(Date)
+    end_date: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
+
+
+class Department(UUIDPk, Timestamps, Base):
+    __tablename__ = "departments"
+    __table_args__ = (UniqueConstraint("institution_id", "code"),)
+
+    institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(30))
+    name: Mapped[str] = mapped_column(String(200))
+
+
+class Program(UUIDPk, Timestamps, Base):
+    __tablename__ = "programs"
+    __table_args__ = (UniqueConstraint("institution_id", "code"),)
+
+    institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"), index=True)
+    department_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(30))
+    name: Mapped[str] = mapped_column(String(200))
+
+
+class Course(UUIDPk, Timestamps, Base):
+    __tablename__ = "courses"
+    __table_args__ = (UniqueConstraint("term_id", "code"),)
+
+    institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"), index=True)
+    term_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("terms.id", ondelete="CASCADE"), index=True)
+    program_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("programs.id", ondelete="SET NULL"), index=True, nullable=True)
+    code: Mapped[str] = mapped_column(String(30))
+    title: Mapped[str] = mapped_column(String(200))
+    color: Mapped[str] = mapped_column(String(9), default="#3b4fd8", server_default="#3b4fd8")
+
+
+class Section(UUIDPk, Timestamps, Base):
+    __tablename__ = "sections"
+    __table_args__ = (UniqueConstraint("course_id", "code"),)
+
+    course_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    code: Mapped[str] = mapped_column(String(30))
+    cohort_code: Mapped[str] = mapped_column(String(60), default="", server_default="")
+
+
+class Enrollment(UUIDPk, Timestamps, Base):
+    __tablename__ = "enrollments"
+    __table_args__ = (UniqueConstraint("section_id", "student_id"), Index("ix_enrollments_student_status", "student_id", "status"))
+
+    section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), index=True)
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
+
+
+class Assessment(UUIDPk, Timestamps, Base):
+    __tablename__ = "assessments"
+    __table_args__ = (
+        Index("ix_assessments_due_at", "due_at"),
+        UniqueConstraint("course_id", "external_id"),
+    )
+
+    course_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    external_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    title: Mapped[str] = mapped_column(String(200))
+    type: Mapped[str] = mapped_column(String(30), default="assignment", server_default="assignment")
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    estimated_hours: Mapped[float] = mapped_column(Float, default=1.0, server_default="1")
+    release_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    state: Mapped[str] = mapped_column(String(20), default="published", server_default="published")
+
+
+class AssessmentSection(Base):
+    __tablename__ = "assessment_sections"
+
+    assessment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"), primary_key=True)
+    section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), primary_key=True, index=True)
 

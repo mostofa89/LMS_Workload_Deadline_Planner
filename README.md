@@ -10,7 +10,7 @@ The application code is organized into three layers under `backend/app/`. `main.
 | --- | --- |
 | `models/model.py` | Every SQLAlchemy model |
 | `controllers/controls.py` | **All business logic**, one section per feature: sign-up (F31) and authentication (F1: sign-in, sessions, two-step verification, email verification, passwords, Google/Apple sign-in, account recovery) |
-| `views/routes.py` | **All HTTP routes**, under `/api/v1/auth` |
+| `views/routes.py` | HTTP routes for authentication and workload heatmaps |
 | `views/schemas.py` | Request and response bodies |
 | `views/helpers.py` | View helpers: the signed-in caller (`get_principal`), client IP, session and CSRF cookies |
 | `controllers/sso.py` | Helper: Google / Apple sign-in protocol (consent URL, code exchange, ID-token checks) |
@@ -43,7 +43,7 @@ alembic upgrade head
 cd backend && uvicorn app.main:app --reload --port 3030
 ```
 
-Run the whole stack in Docker instead with `docker compose up --build`. The API listens on `http://localhost:3030`, and its routes are mounted under `/api/v1/auth/...`.
+Run the whole stack in Docker instead with `docker compose up --build`. The API listens on `http://localhost:3030`; authentication routes are under `/api/v1/auth/...` and workload routes under `/api/v1/workload/...`.
 
 ### Environment variables
 
@@ -244,6 +244,38 @@ No email provider is connected yet. Outside production, emails (confirmation cod
 | `API_PUBLIC_URL` | `http://localhost:3030` | This API's address as browsers reach it (for Apple's return URL) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | empty | Google sign-in credentials |
 | `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | empty | Apple sign-in: Services ID, team, key id, and the `.p8` key's contents |
+
+## Weekly workload heatmap (Feature 12)
+
+The authenticated heatmap API provides daily workload cells and current-term weekly totals:
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/v1/workload/heatmap?weeks=4&start=YYYY-MM-DD` | Daily estimated hours, intensity, load level, deadlines and contributing tasks for 1–16 weeks. `start` defaults to this week’s Monday. |
+| `GET /api/v1/workload/term` | Weekly combined load for the active or next term, including the peak week. |
+| `POST /api/v1/workload/import` | Admin/superadmin LMS sync: idempotently upsert one term/program snapshot, its courses, sections, enrolled students and published assessments. |
+
+Students see their own enrolled sections. Staff results are scoped by section, program, department or institution role grants, and include combined cohort hours. Assessment effort is spread over the configured `workload.spread_days` (default 7); `workload.daily_thresholds` controls the returned load levels. The tables required for academic workload data are created by the latest Alembic migration.
+
+An LMS sync should post its term, department, program, courses, sections (student emails) and assessments (stable `external_id`, due date, estimated hours and section codes) to `/api/v1/workload/import` using an admin or superadmin bearer token. Repeating the same snapshot updates existing records rather than duplicating assessments. The returned heatmap data is intended for the frontend UI.
+
+Example import body:
+
+```json
+{
+  "term": {"code": "2027S", "name": "Spring 2027", "start_date": "2027-01-11", "end_date": "2027-05-14"},
+  "department_code": "CS",
+  "department_name": "Computer Science",
+  "program_code": "BSCS",
+  "program_name": "BSc Computer Science",
+  "courses": [{
+    "code": "CS101",
+    "title": "Introduction to Computing",
+    "sections": [{"code": "A", "cohort_code": "2027", "student_emails": ["student@example.edu"]}],
+    "assessments": [{"external_id": "cs101-a1", "title": "Assignment 1", "type": "assignment", "due_at": "2027-02-08T23:59:00+06:00", "estimated_hours": 5, "section_codes": ["A"]}]
+  }]
+}
+```
 
 ## TODO: what still needs to be added or fixed
 

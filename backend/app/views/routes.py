@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Query, Request, Response
@@ -42,6 +43,40 @@ from app.views.helpers import (
 from app.views.schemas import Principal
 
 identity_router = APIRouter(prefix="/auth", tags=["auth"])
+workload_router = APIRouter(prefix="/workload", tags=["workload"])
+
+
+@workload_router.get("/heatmap")
+def workload_heatmap(
+    weeks: int = Query(4, ge=1, le=16),
+    start: date | None = Query(None),
+    p: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Daily workload grid. Staff receive a cohort total plus per-student mean and task details."""
+    return controls.heatmap_cells(db, p, weeks, start)
+
+
+@workload_router.get("/term")
+def workload_term(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> dict:
+    """Weekly workload for the active/upcoming term, including its peak week."""
+    return controls.term_heatmap(db, p)
+
+
+@workload_router.post("/import", response_model=schemas.WorkloadImportOut)
+def workload_import(
+    body: schemas.WorkloadImportIn,
+    p: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> schemas.WorkloadImportOut:
+    """Upsert a program/term snapshot from the institution's LMS sync."""
+    try:
+        result = controls.import_workload(db, p, body)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return schemas.WorkloadImportOut(**result)
 
 
 def _ua(request: Request) -> str | None:

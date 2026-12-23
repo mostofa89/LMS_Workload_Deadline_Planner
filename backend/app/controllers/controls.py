@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import secrets
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pyotp
 from sqlalchemy import delete, select, update
@@ -55,7 +57,12 @@ from app.controllers.security import (
 )
 from app.database import as_utc, utcnow
 from app.models import (
+    Assessment,
+    AssessmentSection,
     AuthSession,
+    Course,
+    Department,
+    Enrollment,
     EmailVerificationToken,
     GuardianInvite,
     GuardianLink,
@@ -65,12 +72,15 @@ from app.models import (
     OtpChallenge,
     PasswordResetToken,
     PermissionOverride,
+    Program,
     RecoveryCode,
     RefreshToken,
     RegistrationKey,
     Role,
     RoleCapability,
     SsoIdentity,
+    Section,
+    Term,
     User,
     UserPreferences,
     UserRole,
@@ -1704,3 +1714,416 @@ def update_institution_settings(db: Session, actor: Any, settings_patch: dict[st
     )
     db.commit()
     return inst
+
+
+# ==================================================================================================
+# FEATURE 12: WEEKLY WORKLOAD HEATMAP
+# ==================================================================================================
+
+def _zone(user: User):
+    try:
+        return ZoneInfo(user.timezone or "UTC")
+    except ZoneInfoNotFoundError:
+        return timezone.utc
+
+
+def _visible_sections(db: Session, p: Any) -> tuple[set[uuid.UUID], bool]:
+    """Return readable section IDs and whether the caller is a student looking at self."""
+    if p.institution_id is None:
+        raise PermissionDenied()
+    if "student" in p.roles:
+        ids = set(
+            db.scalars(
+                select(Enrollment.section_id).where(
+                    Enrollment.student_id == p.id, Enrollment.status == "active"
+                )
+            )
+        )
+        return ids, True
+    if "courses.read" not in p.capabilities:
+        raise PermissionDenied()
+
+    grants = list(
+        db.execute(
+            select(UserRole.scope_type, UserRole.scope_id, Role.key)
+            .join(Role, Role.id == UserRole.role_id)
+            .where(UserRole.user_id == p.id)
+        )
+    )
+    section_ids = {scope_id for scope_type, scope_id, _ in grants if scope_type == "section" and scope_id}
+    program_ids = {scope_id for scope_type, scope_id, _ in grants if scope_type == "program" and scope_id}
+    department_ids = {scope_id for scope_type, scope_id, _ in grants if scope_type == "department" and scope_id}
+    institution_wide = bool(set(p.roles) & {"admin", "superadmin", "registrar"}) or any(
+        scope_type == "institution" for scope_type, _, _ in grants
+    )
+    if department_ids:
+        program_ids.update(
+            db.scalars(select(Program.id).where(Program.department_id.in_(department_ids)))
+        )
+    if program_ids:
+        section_ids.update(
+            db.scalars(
+                select(Section.id)
+                .join(Course, Course.id == Section.course_id)
+                .where(Course.program_id.in_(program_ids), Course.institution_id == p.institution_id)
+            )
+        )
+    if institution_wide:
+        section_ids.update(
+            db.scalars(
+                select(Section.id)
+                .join(Course, Course.id == Section.course_id)
+                .where(Course.institution_id == p.institution_id)
+            )
+        )
+    if section_ids:
+        section_ids = set(
+            db.scalars(
+                select(Section.id)
+                .join(Course, Course.id == Section.course_id)
+                .where(Section.id.in_(section_ids), Course.institution_id == p.institution_id)
+            )
+        )
+    if not section_ids:
+        raise PermissionDenied()
+    return section_ids, False
+
+
+def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self_only: bool) -> list[dict]:
+    if not days:
+        return []
+    user = db.get(User, p.id)
+    if user is None:
+        raise PermissionDenied()
+    tz = _zone(user)
+    first, last = days[0], days[-1]
+    institution = db.get(Institution, p.institution_id) if p.institution_id else None
+    settings = institution.settings if institution and institution.settings else {}
+    spread = max(1, min(int(settings.get("workload.spread_days", 7)), 30))
+    thresholds = settings.get("workload.daily_thresholds", {})
+    heavy_max = float(thresholds.get("heavy_max", 1.0)) or 1.0
+    moderate_max = float(thresholds.get("moderate_max", 0.8))
+    light_max = float(thresholds.get("light_max", 0.5))
+
+    enrol_rows = list(
+        db.execute(
+            select(Enrollment.student_id, Enrollment.section_id, User, UserPreferences)
+            .join(User, User.id == Enrollment.student_id)
+            .outerjoin(UserPreferences, UserPreferences.user_id == User.id)
+            .where(Enrollment.section_id.in_(sections), Enrollment.status == "active")
+            .where(User.institution_id == p.institution_id)
+        )
+    )
+    students: dict[uuid.UUID, tuple[User, UserPreferences | None]] = {}
+    section_students: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    for sid, section_id, student, prefs in enrol_rows:
+        if self_only and sid != p.id:
+            continue
+        students[sid] = (student, prefs)
+        section_students[section_id].add(sid)
+    if self_only and user.id not in students:
+        students[user.id] = (user, user.preferences)
+
+    local_start = datetime.combine(first - timedelta(days=spread), time.min, tzinfo=tz).astimezone(timezone.utc)
+    local_end = datetime.combine(last + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc)
+    rows = db.execute(
+        select(Assessment, Course, AssessmentSection.section_id)
+        .join(Course, Course.id == Assessment.course_id)
+        .join(AssessmentSection, AssessmentSection.assessment_id == Assessment.id)
+        .where(
+            AssessmentSection.section_id.in_(sections),
+            Course.institution_id == p.institution_id,
+            Assessment.state == "published",
+            Assessment.due_at >= local_start,
+            Assessment.due_at < local_end,
+        )
+        .order_by(Assessment.due_at)
+    ).all()
+
+    hours_by_day: dict[date, dict[uuid.UUID, float]] = defaultdict(lambda: defaultdict(float))
+    task_days: dict[date, dict[uuid.UUID, dict]] = defaultdict(dict)
+    task_students: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    task_rows: dict[uuid.UUID, tuple[Assessment, Course]] = {}
+    for assessment, course, section_id in rows:
+        task_rows[assessment.id] = (assessment, course)
+        task_students[assessment.id].update(section_students.get(section_id, set()))
+
+    for assessment_id, (assessment, course) in task_rows.items():
+        members = task_students[assessment_id]
+        member_count = max(1, len(members))
+        due = as_utc(assessment.due_at)
+        assert due is not None
+        due_day = due.astimezone(tz).date()
+        effort_each = max(0.0, float(assessment.estimated_hours or 0.0))
+        daily_each = effort_each / spread
+        task = {
+            "id": str(assessment.id),
+            "title": assessment.title,
+            "course_code": course.code,
+            "course_title": course.title,
+            "hours": round(daily_each * member_count, 2),
+            "hours_per_student": round(daily_each, 2),
+            "due_at": due.isoformat(),
+        }
+        for offset in range(spread):
+            day = due_day - timedelta(days=offset)
+            if first <= day <= last:
+                for sid in members:
+                    hours_by_day[day][sid] += daily_each
+                task_days[day][assessment_id] = task
+
+    result = []
+    for day in days:
+        tasks = sorted(task_days[day].values(), key=lambda task: (task["course_code"], task["title"]))
+        total = sum(hours_by_day[day].values())
+        available = sum(
+            max(0.0, float(prefs.daily_available_hours or 0.0)) if prefs else 4.0
+            for _, prefs in students.values()
+        ) or (4.0 if self_only else 0.0)
+        ratio = total / available if available else 0.0
+        level = "overloaded" if ratio > heavy_max else "heavy" if ratio >= moderate_max else "moderate" if ratio >= light_max else "light"
+        mean = total / max(1, len(students))
+        result.append(
+            {
+                "date": day.isoformat(),
+                "day": day.strftime("%A"),
+                "hours": round(mean if not self_only else total, 2),
+                "combined_hours": round(total, 2),
+                "assignments": len(tasks),
+                "deadlines": [task["title"] for task in tasks],
+                "courses": sorted({task["course_code"] for task in tasks}),
+                "tasks": tasks,
+                "students": len(students),
+                "ratio": round(ratio, 3),
+                "intensity": round(min(ratio / heavy_max, 1.5), 3),
+                "level": level,
+            }
+        )
+    return result
+
+
+def heatmap_cells(db: Session, p: Any, weeks: int = 4, start: date | None = None) -> dict:
+    if not 1 <= weeks <= 16:
+        raise ValidationFailed("Choose between 1 and 16 weeks.", code="BAD_WEEKS")
+    sections, self_only = _visible_sections(db, p)
+    user = db.get(User, p.id)
+    if user is None:
+        raise PermissionDenied()
+    today = utcnow().astimezone(_zone(user)).date()
+    if start is not None and start.weekday() != 0:
+        raise ValidationFailed("The heatmap start date must be a Monday.", code="BAD_WEEK_START")
+    if start is not None and abs((start - today).days) > 5 * 366:
+        raise ValidationFailed("Choose a start date within five years of today.", code="BAD_WEEK_START")
+    week_start = start or (today - timedelta(days=today.weekday()))
+    days = [week_start + timedelta(days=i) for i in range(weeks * 7)]
+    cells = _cells(db, p, days, sections, self_only)
+    return {"week_start": week_start.isoformat(), "weeks": weeks, "students": cells[0]["students"] if cells else 0, "days": cells}
+
+
+def term_heatmap(db: Session, p: Any) -> dict:
+    sections, self_only = _visible_sections(db, p)
+    if p.institution_id is None:
+        raise PermissionDenied()
+    today = utcnow().date()
+    terms = list(
+        db.scalars(
+            select(Term)
+            .where(Term.institution_id == p.institution_id, Term.status == "active")
+            .order_by(Term.start_date)
+        )
+    )
+    current = next((term for term in terms if term.start_date <= today <= term.end_date), None)
+    term = current or next((term for term in terms if term.start_date > today), None)
+    if term is None:
+        raise NotFound("No active or upcoming term is available.", code="TERM_NOT_FOUND")
+    first = term.start_date - timedelta(days=term.start_date.weekday())
+    week_count = ((term.end_date - first).days // 7) + 1
+    all_days = [first + timedelta(days=i) for i in range((term.end_date - first).days + 1)]
+    cells = _cells(db, p, all_days, sections, self_only)
+    by_week: dict[date, list[dict]] = defaultdict(list)
+    for cell in cells:
+        day = date.fromisoformat(cell["date"])
+        monday = day - timedelta(days=day.weekday())
+        by_week[monday].append(cell)
+    weeks = []
+    for index in range(week_count):
+        monday = first + timedelta(weeks=index)
+        days = by_week[monday]
+        hours = round(sum(cell["combined_hours"] for cell in days), 2)
+        weeks.append(
+            {
+                "week_start": monday.isoformat(),
+                "hours": hours,
+                "level": max((cell["level"] for cell in days), default="light", key=lambda level: {"light": 0, "moderate": 1, "heavy": 2, "overloaded": 3}[level]),
+                "deadlines": [task for cell in days for task in cell["tasks"]],
+            }
+        )
+    peak = max(range(len(weeks)), key=lambda index: weeks[index]["hours"]) if weeks else None
+    return {
+        "term": {"id": str(term.id), "code": term.code, "name": term.name, "start_date": term.start_date.isoformat(), "end_date": term.end_date.isoformat()},
+        "students": cells[0]["students"] if cells else 0,
+        "weeks": weeks,
+        "peak_week_start": weeks[peak]["week_start"] if peak is not None else None,
+    }
+
+
+def import_workload(db: Session, p: Any, batch: Any) -> dict:
+    """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
+    if (
+        p.institution_id is None
+        or "courses.write" not in p.capabilities
+        or not (set(p.roles) & {"admin", "superadmin"})
+    ):
+        raise PermissionDenied()
+    term_code = batch.term.code.strip().upper()
+    department_code = batch.department_code.strip().upper()
+    program_code = batch.program_code.strip().upper()
+    course_codes = [course.code.strip().upper() for course in batch.courses]
+    if len(course_codes) != len(set(course_codes)):
+        raise ValidationFailed("Course codes must be unique within an import batch.", code="DUPLICATE_COURSE")
+
+    term = db.scalar(select(Term).where(Term.institution_id == p.institution_id, Term.code == term_code))
+    if term is None:
+        term = Term(institution_id=p.institution_id, code=term_code, name=batch.term.name,
+                    start_date=batch.term.start_date, end_date=batch.term.end_date)
+        db.add(term)
+        db.flush()
+    else:
+        term.name, term.start_date, term.end_date = batch.term.name, batch.term.start_date, batch.term.end_date
+
+    department = db.scalar(
+        select(Department).where(Department.institution_id == p.institution_id, Department.code == department_code)
+    )
+    if department is None:
+        department = Department(institution_id=p.institution_id, code=department_code, name=batch.department_name)
+        db.add(department)
+        db.flush()
+    else:
+        department.name = batch.department_name
+
+    program = db.scalar(
+        select(Program).where(Program.institution_id == p.institution_id, Program.code == program_code)
+    )
+    if program is None:
+        program = Program(institution_id=p.institution_id, department_id=department.id,
+                          code=program_code, name=batch.program_name)
+        db.add(program)
+        db.flush()
+    else:
+        program.department_id, program.name = department.id, batch.program_name
+
+    emails = {
+        normalize_email(str(email))
+        for course in batch.courses
+        for section in course.sections
+        for email in section.student_emails
+    }
+    users = {
+        user.email: user
+        for user in db.scalars(
+            select(User).where(User.institution_id == p.institution_id, User.status == "active", User.email.in_(emails))
+        )
+    } if emails else {}
+    missing_emails = sorted(emails - set(users))
+    if missing_emails:
+        raise ValidationFailed(
+            "Some imported student emails do not belong to active accounts in this institution.",
+            code="UNKNOWN_STUDENTS",
+            details={"emails": missing_emails[:20]},
+        )
+
+    course_count = section_count = enrollment_count = assessment_count = 0
+    for course_data in batch.courses:
+        section_codes = [section.code.strip().upper() for section in course_data.sections]
+        if len(section_codes) != len(set(section_codes)):
+            raise ValidationFailed(f"Section codes in {course_data.code} must be unique.", code="DUPLICATE_SECTION")
+        course_code = course_data.code.strip().upper()
+        course = db.scalar(select(Course).where(Course.term_id == term.id, Course.code == course_code))
+        if course is None:
+            course = Course(institution_id=p.institution_id, term_id=term.id, program_id=program.id,
+                            code=course_code, title=course_data.title, color=course_data.color)
+            db.add(course)
+            db.flush()
+        else:
+            course.program_id, course.title, course.color = program.id, course_data.title, course_data.color
+        course_count += 1
+
+        section_by_code: dict[str, Section] = {}
+        for section_data in course_data.sections:
+            code = section_data.code.strip().upper()
+            section = db.scalar(select(Section).where(Section.course_id == course.id, Section.code == code))
+            if section is None:
+                section = Section(course_id=course.id, code=code, cohort_code=section_data.cohort_code)
+                db.add(section)
+                db.flush()
+            else:
+                section.cohort_code = section_data.cohort_code
+            section_by_code[code] = section
+            section_count += 1
+            for raw_email in section_data.student_emails:
+                student = users[normalize_email(str(raw_email))]
+                enrollment = db.scalar(
+                    select(Enrollment).where(Enrollment.section_id == section.id, Enrollment.student_id == student.id)
+                )
+                if enrollment is None:
+                    db.add(Enrollment(section_id=section.id, student_id=student.id, status="active"))
+                    enrollment_count += 1
+                elif enrollment.status != "active":
+                    enrollment.status = "active"
+                    enrollment_count += 1
+
+        for assessment_data in course_data.assessments:
+            requested_codes = {code.strip().upper() for code in assessment_data.section_codes}
+            unknown = requested_codes - set(section_by_code)
+            if unknown:
+                raise ValidationFailed(
+                    f"Assessment {assessment_data.external_id} references sections outside this course batch.",
+                    code="UNKNOWN_SECTIONS",
+                    details={"section_codes": sorted(unknown)},
+                )
+            assessment = db.scalar(
+                select(Assessment).where(
+                    Assessment.course_id == course.id, Assessment.external_id == assessment_data.external_id
+                )
+            )
+            if assessment is None:
+                assessment = Assessment(course_id=course.id, external_id=assessment_data.external_id,
+                                        title=assessment_data.title, type=assessment_data.type,
+                                        due_at=assessment_data.due_at, release_at=assessment_data.release_at,
+                                        estimated_hours=assessment_data.estimated_hours, state="published")
+                db.add(assessment)
+                db.flush()
+            else:
+                assessment.title = assessment_data.title
+                assessment.type = assessment_data.type
+                assessment.due_at = assessment_data.due_at
+                assessment.release_at = assessment_data.release_at
+                assessment.estimated_hours = assessment_data.estimated_hours
+                assessment.state = "published"
+            db.execute(delete(AssessmentSection).where(AssessmentSection.assessment_id == assessment.id))
+            db.add_all(
+                AssessmentSection(assessment_id=assessment.id, section_id=section_by_code[code].id)
+                for code in requested_codes
+            )
+            assessment_count += 1
+
+    record(
+        db,
+        "academic.workload_imported",
+        category="academic",
+        actor_id=p.id,
+        institution_id=p.institution_id,
+        target_type="term",
+        target_id=term.id,
+        summary=f"Imported workload records for {term.code}",
+        meta={"courses": course_count, "sections": section_count, "enrollments": enrollment_count,
+              "assessments": assessment_count},
+    )
+    db.flush()
+    return {
+        "term_id": term.id,
+        "courses": course_count,
+        "sections": section_count,
+        "enrollments": enrollment_count,
+        "assessments": assessment_count,
+    }

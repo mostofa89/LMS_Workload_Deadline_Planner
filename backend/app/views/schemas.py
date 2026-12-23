@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class Principal(BaseModel):
@@ -365,3 +365,69 @@ class GuardianLinkOut(BaseModel):
 
 class InstitutionSettingsIn(BaseModel):
     settings: dict[str, object]
+
+
+class WorkloadTermImportIn(BaseModel):
+    code: str = Field(min_length=1, max_length=30)
+    name: str = Field(min_length=1, max_length=120)
+    start_date: date
+    end_date: date
+
+    @model_validator(mode="after")
+    def valid_range(self) -> "WorkloadTermImportIn":
+        if self.end_date < self.start_date:
+            raise ValueError("The term end date must be on or after its start date.")
+        return self
+
+
+class WorkloadSectionImportIn(BaseModel):
+    code: str = Field(min_length=1, max_length=30)
+    cohort_code: str = Field(default="", max_length=60)
+    student_emails: list[EmailStr] = Field(default_factory=list, max_length=500)
+
+
+class WorkloadAssessmentImportIn(BaseModel):
+    external_id: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=200)
+    type: Literal["assignment", "quiz", "exam", "project", "presentation", "lab"] = "assignment"
+    due_at: datetime
+    release_at: datetime | None = None
+    estimated_hours: float = Field(ge=0, le=500)
+    section_codes: list[str] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def valid_times(self) -> "WorkloadAssessmentImportIn":
+        if self.due_at.tzinfo is None or self.due_at.utcoffset() is None:
+            raise ValueError("Assessment due dates must include a timezone.")
+        if self.release_at and (
+            self.release_at.tzinfo is None or self.release_at.utcoffset() is None or self.release_at >= self.due_at
+        ):
+            raise ValueError("Release dates must include a timezone and be before the due date.")
+        return self
+
+
+class WorkloadCourseImportIn(BaseModel):
+    code: str = Field(min_length=1, max_length=30)
+    title: str = Field(min_length=1, max_length=200)
+    color: str = Field(default="#3b4fd8", pattern=r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
+    sections: list[WorkloadSectionImportIn] = Field(min_length=1, max_length=100)
+    assessments: list[WorkloadAssessmentImportIn] = Field(default_factory=list, max_length=1000)
+
+
+class WorkloadImportIn(BaseModel):
+    """One LMS sync batch for a program and term. External assessment IDs make repeats idempotent."""
+
+    term: WorkloadTermImportIn
+    department_code: str = Field(min_length=1, max_length=30)
+    department_name: str = Field(min_length=1, max_length=200)
+    program_code: str = Field(min_length=1, max_length=30)
+    program_name: str = Field(min_length=1, max_length=200)
+    courses: list[WorkloadCourseImportIn] = Field(min_length=1, max_length=200)
+
+
+class WorkloadImportOut(BaseModel):
+    term_id: uuid.UUID
+    courses: int
+    sections: int
+    enrollments: int
+    assessments: int

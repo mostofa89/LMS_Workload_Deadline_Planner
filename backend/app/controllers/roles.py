@@ -99,6 +99,8 @@ INSTITUTION_SETTING_DEFAULTS: dict[str, Any] = {
     "signup.student_open": True,
     "signup.parent_open": True,
     "signup.student_email_domains": [],
+    "workload.spread_days": 7,
+    "workload.daily_thresholds": {"light_max": 0.5, "moderate_max": 0.8, "heavy_max": 1.0},
 }
 
 
