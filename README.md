@@ -389,6 +389,130 @@ New boards start with **To Do**, **In Progress**, **Review** and **Done**. Send 
 
 Dated cards appear on the team's calendar. Open cards appear on each member's heatmap on the local due date. Only the assignee receives the estimated hours. Completed cards stay on the calendar with `done: true` and leave the heatmap. Set `due_at` or `assignee_id` to `null` to clear that field. Editing a checklist or labels replaces the supplied list.
 
+## Personal workload and student early warning (Feature 22)
+
+Apply `alembic upgrade head` and use the bearer-authenticated routes under `/api/v1/workload/early-warning`. Start with the [workload import](#weekly-workload-heatmap-feature-12) to create the term, active enrollments and published assessments. Risk scores are computed when requested. No scheduled job is needed.
+
+| Method and path | Purpose | Access |
+| --- | --- | --- |
+| `PUT /assignments` | Assign or revoke an advisor using `advisor_id`, `student_id` and the boolean `active`. | Admin or superadmin with `roles.write` |
+| `POST /import` | Save up to 1,000 complete LMS observations for a term. | Admin or superadmin with `courses.write` |
+| `GET /me` | Read one personal workload summary per assigned role. | Every signed-in user |
+| `PUT /me/{role_key}` | Update your own weekly workload and return the new score. | Holders of the specified role |
+| `GET /shares`, `PUT /shares` | View, create or renew temporary staff access to your academic summary. | Student |
+| `DELETE /shares/{grant_id}` | Revoke a temporary share using its grant ID. | Student who created it |
+| `GET /students` | List students by descending score with reasons and suggested actions. Filter by `level=High`, `Medium`, `Low` or `Unscored`. Use `offset` and `limit` (default 50, maximum 200). | See privacy rules below |
+| `GET /students/{student_id}` | Retrieve one student's score and supporting reasons. | Same visibility as the list |
+
+### Personal workload for every role
+
+Use `GET /me` to find your assigned role keys and examples of relevant duties. Each role has a separate private snapshot. For example, an instructor could report grading work to `PUT /me/instructor` and use `PUT /me/advisor` for advising duties if they also have that role.
+
+```json
+{
+  "overdue": 2,
+  "completed": 10,
+  "completed_late": 3,
+  "planned_hours": 30,
+  "available_hours": 20,
+  "blocked": 1,
+  "due_in_48h": 4
+}
+```
+
+Report completions for the last seven days, open overdue and blocked tasks as of now, and planned hours and capacity for the next seven days. Missing or week-old snapshots return an unscored result. The latest snapshot replaces the previous one. Personal scores are visible only to the account holder.
+
+All roles use the same workload scale. The separate `workload_policy.ubj` model approximates a policy of up to 30 points for overdue tasks, 20 for late completion frequency, 25 for excess hours, 15 for blocked work and 10 for imminent deadlines. It was trained on 52,416 generated examples. Rebuild it with `python backend/app/controllers/risk_model.py --workload`. This index has no validation against real outcomes.
+
+### Academic warnings
+
+Both student reads accept an optional `term_id` and `days` (1–366, default 42). Without a term filter the window covers all accessible terms. The score considers published assessments whose effective deadline falls in that window. An approved `extended_due_at` moves the deadline used for the calculation.
+
+### Sync progress from the LMS
+
+Replace the sample term ID with the ID returned by the workload import. Match the student email, course code and assessment external ID to that import. Send timestamps with timezone offsets.
+
+```json
+{
+  "term_id": "11111111-1111-4111-8111-111111111111",
+  "observations": [
+    {
+      "student_email": "student@example.edu",
+      "course_code": "CS101",
+      "external_id": "cs101-a1",
+      "observed_at": "2026-12-20T12:00:00+06:00",
+      "submission_status": "submitted",
+      "submitted_at": "2026-12-19T14:30:00+06:00",
+      "tracked_hours": 1.5,
+      "grade_percent": 74,
+      "extension_requests": 1
+    }
+  ]
+}
+```
+
+Each observation replaces the previous snapshot for that student and assessment. Send cumulative hours and request counts. Omitted measurements become unknown. An older observation returns HTTP 409. Use `submitted` with a submission timestamp, `not_submitted` for confirmed absence or `unknown` when submission data is unavailable. A pre-deadline observation alone never proves a missed deadline.
+
+### XGBoost scoring
+
+[risk_model.py](backend/app/controllers/risk_model.py) trains and loads the XGBoost models. The controller first restricts observations to the caller's scope. Only five numeric features enter the model. Both student endpoints report `scoring_method` on each result.
+
+| Method | Meaning |
+| --- | --- |
+| `xgboost_policy` | The bundled regression model approximates the scoring rules below using 6,464 generated examples. Its 0–100 index has no validation against real student outcomes. |
+| `xgboost_outcomes` | An institution-specific classifier estimates whether the student will miss a deadline in the next 14 days. Its output is multiplied by 100 and rounded. It requires all five signals and a 42-day observation window. |
+| `rules` | The selected model could not load. The API uses the deterministic rules and logs the error. |
+| `unscored` | There are no usable measurements. Both score and level are null. |
+
+The policy model runs by default, including when coverage is partial. Unavailable signals contribute no observed adverse evidence. Check `available_signals` and `last_observed_at` before interpreting a low score. Each explanation's `points` shows how much the rounded score drops when that signal alone is reset to zero. Interactions and the model baseline mean these values may not sum to the score.
+
+### Train a model
+
+Install `backend/requirements-dev.txt` locally. On macOS, XGBoost also needs the OpenMP runtime (`brew install libomp`). From the repository root, run `python backend/app/controllers/risk_model.py` to regenerate the bundled policy model.
+
+For outcome training, prepare a CSV with the following header and one row per historical 42-day snapshot. Keep identifiers out of the file.
+
+```csv
+missed_deadlines,late_frequency,low_tracking,grade_decline,extension_requests,missed_next_14d
+```
+
+Use confirmed miss counts, the late fraction from 0 to 1, two binary indicators based on the tracking and grade rules below, and the extension request count. Include only complete snapshots using data available at the cutoff. Label a confirmed missed deadline in the following 14 days as 1. Use 0 only with complete follow-up and a deadline to observe. The current LMS import overwrites earlier observations, so use historical exports to reconstruct snapshots. Keep later snapshots separate to evaluate performance and calibration before deploying.
+
+```bash
+python backend/app/controllers/risk_model.py --csv /path/to/training.csv --output /tmp/candidate.ubj
+```
+
+After review, place the candidate in `risk-models/<institution-uuid>.ubj` and restart the API. Compose mounts this directory read-only. For local Uvicorn, set `RISK_MODEL_DIR` to its absolute path. Without an eligible institution model the API uses the bundled policy model.
+
+### Interpret a warning
+
+| Signal | Points |
+| --- | --- |
+| Missed deadlines | 15 per confirmed miss, capped at 30 |
+| Late frequency | 20 times the fraction of recorded submissions that were late, rounded to the nearest integer with a minimum of 1 if any were late |
+| Low tracking | 15 if logged hours total less than 25% of estimated hours for at least two assessments with positive estimates and tracking observed at or after the deadline |
+| Declining grades | 20 if the later average falls by at least 10 percentage points in any course. Compare equal halves of distinct deadline averages, skipping the middle value when the count is odd. |
+| Repeated extensions | 15 for two or more requests |
+
+Scores map to **Low** for 0–29, **Medium** for 30–59 and **High** for 60–100. Suggested actions include a private meeting, a workload review and a support referral. The API never initiates these actions.
+
+### Privacy and access
+
+Academic summary access depends on the viewer's role, permissions and relationship to the student. For multiple roles the API combines authorized enrollments.
+
+| Role | Academic summary access |
+| --- | --- |
+| Student | Own enrolled records with `workload.self`. |
+| Parent or guardian | Active, verified and consented guardian link with `early_warning` in `permitted_fields` and `guardian.read`. |
+| Instructor, teaching assistant | Assigned section with `courses.read`. Instructors also need `users.read`. |
+| Coordinator, department head | Assigned program or department with `courses.read` and `users.read`. |
+| Advisor | Active assignment, institution advisor grant, `advising.read` and student visibility of `aggregate` or `full`. |
+| Exam controller, registrar, support, admin, superadmin | An explicit student share tied to the recipient's institution role grant. Exam controllers need `courses.read`. Others need `users.read`. |
+
+To share your academic summary across enrolled courses, send `{"viewer_email":"staff@example.edu","role":"registrar","days":30}` to `PUT /shares`. Shares last 1–90 days and default to 30. Revoking a share removes that grant's access. Other valid grants remain independent. Shares never include the private weekly workload snapshot.
+
+Responses contain summary reasons and omit raw grades, time logs and submission timestamps. Reads and administrative writes are audited. The endpoints do not send notifications.
+
 ## TODO: what still needs to be added or fixed
 
 - [x] **Assign the role at signup.** Done in [backend/app/controllers/controls.py](backend/app/controllers/controls.py).

@@ -36,6 +36,9 @@ services:
       - DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/lms_workload_planner
       - PUBLIC_APP_URL=http://localhost:8000
       - API_PUBLIC_URL=http://localhost:8080
+      - RISK_MODEL_DIR=/risk-models
+    volumes:
+      - ./risk-models:/risk-models:ro
     depends_on:
       db:
         condition: service_healthy

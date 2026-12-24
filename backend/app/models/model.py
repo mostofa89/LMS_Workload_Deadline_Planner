@@ -498,3 +498,38 @@ class CardAttachment(UUIDPk, Base):
     filename: Mapped[str] = mapped_column(String(255))
     content: Mapped[bytes] = mapped_column(deferred=True)
 
+
+
+class AssessmentProgress(Timestamps, Base):
+    """Latest LMS observation per enrolled student and assessment."""
+    __tablename__ = "assessment_progress"
+
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    assessment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("assessments.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    submission_status: Mapped[str] = mapped_column(String(20))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    extended_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tracked_hours: Mapped[float | None] = mapped_column(Float)
+    grade_percent: Mapped[float | None] = mapped_column(Float)
+    extension_requests: Mapped[int | None] = mapped_column(Integer)
+
+
+class RoleWorkload(Timestamps, Base):
+    __tablename__ = "role_workloads"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    role_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True)
+    institution_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"))
+    snapshot: Mapped[dict] = mapped_column(JSON)
+
+
+class WarningShare(Base):
+    __tablename__ = "warning_shares"
+
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    grant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user_roles.id", ondelete="CASCADE"), primary_key=True)
+    institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import date
+from typing import Literal
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, Query, Request, Response, UploadFile
@@ -853,3 +854,104 @@ def project_calendar(start: AwareDatetime | None = None, end: AwareDatetime | No
 
 
 workload_router.include_router(boards)
+
+
+# Feature 22 — early warning
+warnings_router = APIRouter(prefix="/early-warning", tags=["early warning"])
+
+
+@warnings_router.put("/assignments")
+def advisor_assignment(body: schemas.AdvisorLink, p: Principal = Depends(get_principal),
+                       db: Session = Depends(get_db)):
+    """Activate or revoke one advisor/student assignment."""
+    result = controls.set_advisor_link(db, p, body)
+    db.commit()
+    return result
+
+
+@warnings_router.post("/import")
+def progress_import(body: schemas.ProgressImport, p: Principal = Depends(get_principal),
+                    db: Session = Depends(get_db)):
+    """Sync complete LMS progress observations for a term."""
+    result = controls.import_progress(db, p, body)
+    db.commit()
+    return result
+
+
+@warnings_router.get("/students", response_model=schemas.WarningList)
+def warning_list(
+    response: Response,
+    term_id: uuid.UUID | None = None,
+    level: Literal["Low", "Medium", "High", "Unscored"] | None = None,
+    days: int = Query(42, ge=1, le=366),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+    p: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+):
+    """List accessible students by descending score. Unscored students appear last."""
+    response.headers["Cache-Control"] = "private, no-store"
+    result = controls.early_warnings(db, p, term_id=term_id, days=days, level=level, offset=offset, limit=limit)
+    db.commit()
+    return result
+
+
+@warnings_router.get("/students/{student_id}", response_model=schemas.StudentWarning)
+def student_warning(
+    student_id: uuid.UUID,
+    response: Response,
+    term_id: uuid.UUID | None = None,
+    days: int = Query(42, ge=1, le=366),
+    p: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+):
+    """Return a student's score, explanations and support options within the caller's scope."""
+    response.headers["Cache-Control"] = "private, no-store"
+    result = controls.early_warnings(db, p, student_id=student_id, term_id=term_id, days=days)
+    db.commit()
+    return result["students"][0]
+
+
+@warnings_router.get("/me", response_model=list[schemas.PersonalWarning])
+def personal_workloads(response: Response, p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    """Return the caller's private workload score for each currently assigned role."""
+    response.headers["Cache-Control"] = "private, no-store"
+    return controls.personal_warnings(db, p)
+
+
+@warnings_router.put("/me/{role_key}", response_model=schemas.PersonalWarning)
+def update_personal_workload(role_key: str, body: schemas.WeeklyWorkload, response: Response,
+                             p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    """Replace this week's workload snapshot for one of your roles."""
+    response.headers["Cache-Control"] = "private, no-store"
+    result = controls.personal_warnings(db, p, role_key, body)
+    db.commit()
+    return result
+
+
+@warnings_router.get("/shares")
+def list_warning_shares(response: Response, p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    return controls.warning_shares(db, p)
+
+
+@warnings_router.put("/shares")
+def share_warning(body: schemas.ShareWarning, response: Response,
+                  p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    """Give a named staff member temporary access to your academic warning summary."""
+    response.headers["Cache-Control"] = "private, no-store"
+    result = controls.warning_shares(db, p, body=body)
+    db.commit()
+    return result
+
+
+@warnings_router.delete("/shares/{grant_id}")
+def revoke_warning_share(grant_id: uuid.UUID, response: Response,
+                         p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "private, no-store"
+    result = controls.warning_shares(db, p, revoke=grant_id)
+    db.commit()
+    return result
+
+
+workload_router.include_router(warnings_router)

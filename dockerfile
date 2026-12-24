@@ -22,6 +22,9 @@ RUN python -m pip install --upgrade pip \
     && python -m pip install -r requirements.txt \
     && python -m pip check
 
+COPY backend/requirements-ml.txt ./requirements-ml.txt
+RUN python -m pip install -r requirements-ml.txt
+
 # Copy the application package.
 COPY backend/app/ ./app/
 

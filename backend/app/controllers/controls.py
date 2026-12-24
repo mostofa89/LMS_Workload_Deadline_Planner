@@ -9,11 +9,11 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pyotp
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.controllers import sso, throttle
+from app.controllers import risk_model, sso, throttle
 from app.controllers.audit import record
 from app.controllers.exceptions import (
     AppError,
@@ -58,7 +58,11 @@ from app.controllers.security import (
 )
 from app.database import as_utc, utcnow
 from app.models import (
+    AdvisorAssignment,
     Assessment,
+    AssessmentProgress,
+    RoleWorkload,
+    WarningShare,
     AssessmentSection,
     BoardActivity,
     BoardMember,
@@ -2718,3 +2722,396 @@ def project_calendar(db, p, start, end):
              "course_code": course.code, "assignee_id": card.assignee_id, "done": done,
              "due_at": as_utc(card.due_at), "estimated_hours": card.estimated_hours}
             for card, board, course, done in _scheduled_cards(db, p, start, end)]
+
+
+# FEATURE 22: AT-RISK STUDENT EARLY WARNING
+
+def _warning_admin(p, capability):
+    if not (p.institution_id and capability in p.capabilities and {"admin", "superadmin"} & set(p.roles)):
+        raise PermissionDenied()
+
+
+def _role_users(institution_id, key):
+    return (select(UserRole.user_id).join(Role, Role.id == UserRole.role_id)
+            .where(Role.key == key, or_(Role.institution_id.is_(None), Role.institution_id == institution_id)))
+
+
+def set_advisor_link(db: Session, p: Any, body: Any) -> dict:
+    _warning_admin(p, "roles.write")
+    link = db.scalar(select(AdvisorAssignment).where(
+        AdvisorAssignment.advisor_id == body.advisor_id, AdvisorAssignment.student_id == body.student_id
+    ))
+    for uid, key in ((body.student_id, "student"), (body.advisor_id, "advisor")):
+        stmt = select(User.id).where(User.id == uid, User.institution_id == p.institution_id)
+        if body.active:
+            stmt = stmt.where(User.status == "active", User.id.in_(_role_users(p.institution_id, key)))
+        if not db.scalar(stmt) or body.student_id == body.advisor_id:
+            raise ValidationFailed("Invalid advisor or student.")
+    if link is None:
+        if not body.active:
+            raise NotFound("Advisor assignment not found.")
+        link = AdvisorAssignment(advisor_id=body.advisor_id, student_id=body.student_id)
+        db.add(link)
+    link.active = body.active
+    db.flush()
+    record(db, "advising.assignment_updated", category="access", actor_id=p.id,
+           institution_id=p.institution_id, target_type="advisor_assignment", target_id=link.id,
+           meta={"active": body.active})
+    return {"id": link.id, "active": link.active}
+
+
+def _warning_roster(institution_id, term_id):
+    stmt = (
+        select(User.id, User.full_name, Enrollment.section_id)
+        .select_from(User).join(Enrollment, Enrollment.student_id == User.id)
+        .join(Section, Section.id == Enrollment.section_id).join(Course, Course.id == Section.course_id)
+        .outerjoin(Program, Program.id == Course.program_id)
+        .where(User.institution_id == institution_id, Course.institution_id == institution_id,
+               User.status == "active", Enrollment.status == "active",
+               User.id.in_(_role_users(institution_id, "student")))
+    )
+    if term_id:
+        stmt = stmt.where(Course.term_id == term_id)
+    return stmt
+
+
+def _roster_assessments(stmt):
+    return (stmt.join(AssessmentSection, AssessmentSection.section_id == Section.id)
+            .join(Assessment, Assessment.id == AssessmentSection.assessment_id)
+            .where(Assessment.course_id == Course.id, Assessment.state == "published"))
+
+
+def import_progress(db: Session, p: Any, body: Any) -> dict:
+    """Replace complete observations atomically. Older snapshots cannot roll back corrections."""
+    _warning_admin(p, "courses.write")
+    incoming = {}
+    now = utcnow()
+    for item in body.observations:
+        key = (normalize_email(str(item.student_email)), item.course_code.upper(), item.external_id)
+        if key in incoming or item.observed_at > now:
+            raise ValidationFailed("Duplicate observation or future observation time.")
+        incoming[key] = item
+    emails, courses, external_ids = map(set, zip(*incoming))
+    stmt = _roster_assessments(_warning_roster(p.institution_id, body.term_id)).with_only_columns(
+        User.id, User.email, Course.code, Assessment.id, Assessment.external_id, Assessment.due_at
+    ).where(User.email.in_(emails), Course.code.in_(courses), Assessment.external_id.in_(external_ids))
+    matches = {(email, code, ext): (sid, aid, due) for sid, email, code, aid, ext, due in db.execute(stmt)}
+    if incoming.keys() - matches.keys():
+        raise ValidationFailed("Check term, student enrollment and published assessment identifiers.")
+    existing = {(row.student_id, row.assessment_id): row for row in db.scalars(
+        select(AssessmentProgress).where(
+            AssessmentProgress.student_id.in_({v[0] for v in matches.values()}),
+            AssessmentProgress.assessment_id.in_({v[1] for v in matches.values()})
+        ).with_for_update()
+    )}
+    for key, item in incoming.items():
+        sid, aid, due = matches[key]
+        if item.extended_due_at and item.extended_due_at < as_utc(due):
+            raise ValidationFailed("An extended deadline cannot precede the original deadline.")
+        row = existing.get((sid, aid))
+        if row is None:
+            row = AssessmentProgress(student_id=sid, assessment_id=aid)
+            db.add(row)
+        elif as_utc(row.observed_at) > item.observed_at:
+            raise Conflict("A newer observation already exists.", code="STALE_PROGRESS")
+        for field in ("observed_at", "submitted_at", "extended_due_at"):
+            value = getattr(item, field)
+            setattr(row, field, value.astimezone(timezone.utc) if value else None)
+        row.submission_status = item.submission_status
+        row.grade_percent = item.grade_percent
+        row.tracked_hours = item.tracked_hours
+        row.extension_requests = item.extension_requests
+    record(db, "advising.progress_imported", category="academic", actor_id=p.id,
+           institution_id=p.institution_id, target_type="term", target_id=body.term_id,
+           meta={"count": len(incoming)})
+    db.flush()
+    return {"term_id": body.term_id, "observations": len(incoming)}
+
+
+def _authorized_roster(db: Session, p: Any, term_id):
+    """Match each role to its own grant. An advisor's institution scope never widens teaching access."""
+    if not p.institution_id:
+        raise PermissionDenied()
+    grants = db.execute(
+        select(Role.key, UserRole.scope_type, UserRole.scope_id, UserRole.granted_capabilities, UserRole.id,
+               PermissionOverride.overrides)
+        .select_from(UserRole).join(Role, Role.id == UserRole.role_id)
+        .outerjoin(PermissionOverride, and_(PermissionOverride.role_key == Role.key,
+                                           PermissionOverride.institution_id == p.institution_id))
+        .where(UserRole.user_id == p.id, Role.is_system.is_(True), Role.institution_id.is_(None))
+    )
+    access = []
+    teaching = {"instructor": ("section", Section.id), "teaching_assistant": ("section", Section.id),
+                "coordinator": ("program", Course.program_id),
+                "department_head": ("department", Program.department_id)}
+    for role, scope, scope_id, granted, grant_id, overrides in grants:
+        required = {"advisor": {"advising.read"}, "parent": {"guardian.read"},
+                    "student": {"workload.self"}, "teaching_assistant": {"courses.read"},
+                    "exam_controller": {"courses.read"}, "support": {"users.read"},
+                    "registrar": {"users.read"}, "admin": {"users.read"},
+                    "superadmin": {"users.read"}}.get(role, {"courses.read", "users.read"})
+        if not required.issubset(p.capabilities) or (granted is not None and not required.issubset(granted)):
+            continue
+        if any((overrides or {}).get(cap) is False for cap in required):
+            continue
+        if role == "student":
+            access.append(User.id == p.id)
+        elif role == "parent":
+            links = db.scalars(select(GuardianLink).where(
+                GuardianLink.guardian_id == p.id, GuardianLink.status == "active",
+                GuardianLink.student_consented_at.is_not(None), GuardianLink.verified_at.is_not(None),
+                GuardianLink.revoked_at.is_(None)))
+            access.append(User.id.in_([link.student_id for link in links
+                                       if "early_warning" in link.permitted_fields]))
+        elif role in {"exam_controller", "support", "registrar", "admin", "superadmin"} and scope == "institution":
+            access.append(User.id.in_(select(WarningShare.student_id).where(
+                WarningShare.institution_id == p.institution_id, WarningShare.grant_id == grant_id,
+                WarningShare.expires_at > utcnow())))
+        elif role == "advisor" and scope == "institution":
+            assigned = select(AdvisorAssignment.student_id).where(
+                AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))
+            hidden = select(UserPreferences.user_id).where(
+                UserPreferences.advisor_visibility.not_in(("aggregate", "full")))
+            access.append(and_(User.id.in_(assigned), User.id.not_in(hidden)))
+        elif role in teaching and scope_id and scope == teaching[role][0]:
+            access.append(teaching[role][1] == scope_id)
+    if not access:
+        raise PermissionDenied()
+    return _warning_roster(p.institution_id, term_id).where(or_(*access))
+
+
+def _student_warning(student_id, name, observations, since, now, institution_id):
+    """Score distinct assessments by effective deadline, including approved extensions."""
+    missed = submitted = late = requests = 0
+    tracked = estimated = 0.0
+    tracking_samples = 0
+    grades = defaultdict(list)
+    available = set()
+    latest = None
+    explanations = {}
+
+    for assessment, progress in observations:
+        due = as_utc(assessment.due_at)
+        if progress.extended_due_at:
+            due = max(due, as_utc(progress.extended_due_at))
+        observed = as_utc(progress.observed_at)
+        if not since <= due <= now:
+            continue
+        latest = max(latest, observed) if latest else observed
+        if progress.submission_status == "submitted":
+            available.update(("missed_deadlines", "late_frequency"))
+            submitted += 1
+            late += int(as_utc(progress.submitted_at) > due)
+        elif progress.submission_status == "not_submitted" and observed > due:
+            available.add("missed_deadlines")
+            missed += 1
+        if progress.tracked_hours is not None and assessment.estimated_hours > 0 and observed >= due:
+            tracking_samples += 1
+            tracked += progress.tracked_hours
+            estimated += assessment.estimated_hours
+        if progress.grade_percent is not None:
+            grades[assessment.course_id].append((due, progress.grade_percent))
+        if progress.extension_requests is not None:
+            available.add("extension_requests")
+            requests += progress.extension_requests
+
+    if missed:
+        explanations["missed_deadlines"] = "Missed one deadline." if missed == 1 else f"Missed {missed} deadlines."
+    if late:
+        explanations["late_frequency"] = f"{late} of {submitted} submissions arrived after the deadline."
+    low_tracking = tracking_samples >= 2 and tracked < estimated * 0.25
+    if tracking_samples >= 2:
+        available.add("low_tracking")
+        if low_tracking:
+            explanations["low_tracking"] = "Logged less than 25% of estimated hours across tracked assessments."
+    declines = 0
+    for samples in grades.values():
+        # Compare averages for distinct due times so tied deadlines never imply a trend.
+        by_due = defaultdict(list)
+        for due, grade in samples:
+            by_due[due].append(grade)
+        if len(by_due) < 2:
+            continue
+        available.add("grade_decline")
+        scores = [sum(values) / len(values) for _, values in sorted(by_due.items())]
+        size = len(scores) // 2
+        if sum(scores[:size]) / size - sum(scores[-size:]) / size >= 10:
+            declines += 1
+    if declines:
+        explanations["grade_decline"] = "Average grades fell by at least 10 percentage points within a course."
+    if requests >= 2:
+        explanations["extension_requests"] = f"Recorded {requests} extension requests."
+
+    score, method, reasons = None, "unscored", []
+    if available:
+        values = (missed, late / submitted if submitted else 0, int(low_tracking), int(bool(declines)), requests)
+        score, method, impacts = risk_model.predict(
+            values, institution_id, (now - since).days, complete=available.issuperset(risk_model.SIGNALS)
+        )
+        if method == "xgboost_outcomes" and requests == 1 and impacts[-1] > 0:
+            explanations["extension_requests"] = "Recorded one extension request."
+        reasons = [{"signal": key, "points": impact, "explanation": explanations[key]}
+                   for key, impact in zip(risk_model.SIGNALS, impacts) if key in explanations]
+        if method == "xgboost_outcomes" and not reasons and score:
+            reasons.append({"signal": "baseline", "points": score,
+                            "explanation": "The model estimated baseline risk without an elevated signal."})
+    level = _warning_level(score)
+    actions = []
+    if level in ("Medium", "High"):
+        actions.append("Arrange a private check-in to discuss barriers and agree on next steps.")
+    if missed or late or requests >= 2:
+        actions.append("Review upcoming deadlines together and consider reducing or redistributing workload.")
+    if declines or level == "High":
+        actions.append("Offer a referral to tutoring or student support with the student's agreement.")
+    if low_tracking:
+        actions.append("Check whether the student studies offline before interpreting low recorded activity.")
+    if score is None:
+        actions.append("Check LMS data coverage before assessing risk.")
+    return {"student_id": student_id, "name": name, "score": score, "level": level, "scoring_method": method,
+            "reasons": reasons, "available_signals": sorted(available),
+            "last_observed_at": latest, "suggested_actions": actions}
+
+
+def early_warnings(db: Session, p: Any, *, term_id=None, student_id=None, days=42,
+                   level=None, offset=0, limit=50):
+    now = utcnow()
+    since = now - timedelta(days=days)
+    roster = _authorized_roster(db, p, term_id)
+    if student_id:
+        roster = roster.where(User.id == student_id)
+    students = dict(db.execute(roster.with_only_columns(User.id, User.full_name).distinct()).all())
+    if student_id and not students:
+        raise NotFound("Student not found.")
+    rows = _roster_assessments(roster).join(AssessmentProgress, and_(
+        AssessmentProgress.student_id == User.id, AssessmentProgress.assessment_id == Assessment.id
+    )).with_only_columns(Assessment, AssessmentProgress).where(
+        Assessment.due_at <= now, or_(Assessment.due_at >= since, AssessmentProgress.extended_due_at >= since)
+    )
+    observations = defaultdict(list)
+    for assessment, progress in db.execute(rows).unique():
+        observations[progress.student_id].append((assessment, progress))
+    warnings = [_student_warning(sid, name, observations[sid], since, now, p.institution_id)
+                for sid, name in students.items()]
+    if level:
+        warnings = [item for item in warnings if (item["level"] or "Unscored") == level]
+    warnings.sort(key=lambda item: (item["score"] is None, -(item["score"] or 0),
+                                    item["name"].casefold(), str(item["student_id"])))
+    record(db, "advising.warnings_viewed", category="access", actor_id=p.id, institution_id=p.institution_id,
+           target_type="student" if student_id else "term", target_id=student_id or term_id)
+    return {"as_of": now, "since": since, "total": len(warnings), "students": warnings[offset:offset + limit]}
+
+
+# Personal workload uses the same scale for every role, with separate inputs per duty.
+_WORK_TYPES = {
+    "student": "coursework and project tasks",
+    "parent": "guardian follow-ups and school commitments",
+    "instructor": "teaching preparation and grading",
+    "teaching_assistant": "lab preparation and marking",
+    "coordinator": "program reviews and scheduling",
+    "department_head": "department decisions and approvals",
+    "advisor": "advising meetings and follow-ups",
+    "exam_controller": "exam scheduling and results processing",
+    "registrar": "registration and records requests",
+    "support": "support tickets",
+    "admin": "administrative requests",
+    "superadmin": "system changes and incident response",
+}
+
+
+def _warning_level(score):
+    if score is None:
+        return None
+    return "High" if score >= 60 else "Medium" if score >= 30 else "Low"
+
+
+def _personal_result(role, row, now):
+    work = _WORK_TYPES.get(role, "assigned tasks")
+    result = {"role": role, "work_type": work, "snapshot": None, "updated_at": None, "score": None,
+              "level": None, "scoring_method": "unscored", "reasons": [], "suggested_actions": []}
+    if row is not None:
+        result.update(snapshot=row.snapshot, updated_at=as_utc(row.updated_at))
+    if row is None or as_utc(row.updated_at) <= now - timedelta(days=7):
+        result["suggested_actions"] = [f"Update your weekly workload for {work}."]
+        return result
+    data = row.snapshot
+    planned, capacity = data["planned_hours"], data["available_hours"]
+    excess = max(0, planned / capacity - 1) if capacity else int(planned > 0)
+    late = data["completed_late"] / max(1, data["completed"])
+    values = (data["overdue"], late, excess, data["blocked"], data["due_in_48h"])
+    score, method, impacts = risk_model.predict_workload(values)
+    messages = (
+        ("Some tasks are overdue.", f"Reprioritize overdue work for {work}."),
+        ("Some completed tasks were late.", "Reserve time before the next deadline."),
+        ("Planned hours exceed available time.", "Reduce planned hours or request help."),
+        ("Tasks are waiting on dependencies.", "Follow up on blocked work."),
+        ("Deadlines are due within 48 hours.", "Schedule the most urgent tasks first."),
+    )
+    for signal, value, impact, (explanation, action) in zip(risk_model.WORKLOAD_SIGNALS, values, impacts, messages):
+        if value:
+            result["reasons"].append({"signal": signal, "points": impact, "explanation": explanation})
+            result["suggested_actions"].append(action)
+    result.update(score=score, level=_warning_level(score), scoring_method=method)
+    return result
+
+
+def personal_warnings(db, p, role_key=None, body=None):
+    now = utcnow()
+    roles = select(Role).join(UserRole, UserRole.role_id == Role.id).where(
+        UserRole.user_id == p.id, or_(Role.institution_id.is_(None), Role.institution_id == p.institution_id))
+    if role_key is not None:
+        roles = roles.where(Role.key == role_key)
+    assigned = db.scalars(roles.order_by(Role.key)).unique().all()
+    if role_key is not None and len(assigned) != 1:
+        raise PermissionDenied()
+    snapshots = {r.role_id: r for r in db.scalars(select(RoleWorkload).where(
+        RoleWorkload.user_id == p.id, RoleWorkload.institution_id == p.institution_id))}
+    if body is not None:
+        role = assigned[0]
+        row = db.get(RoleWorkload, (p.id, role.id))
+        if row is None:
+            row = RoleWorkload(user_id=p.id, role_id=role.id)
+            db.add(row)
+        row.institution_id, row.snapshot, row.updated_at = p.institution_id, body.model_dump(), now
+        db.flush()
+        return _personal_result(role.key, row, now)
+    return [_personal_result(role.key, snapshots.get(role.id), now) for role in assigned]
+
+
+def warning_shares(db, p, *, body=None, revoke=None):
+    """Only the student can grant, inspect or withdraw their optional staff shares."""
+    if not p.institution_id or "student" not in p.roles or "workload.self" not in p.capabilities:
+        raise PermissionDenied()
+    now = utcnow()
+    owned = select(WarningShare).where(WarningShare.student_id == p.id,
+                                       WarningShare.institution_id == p.institution_id)
+    if body:
+        grant = db.scalar(select(UserRole).join(Role, Role.id == UserRole.role_id)
+                          .join(User, User.id == UserRole.user_id).where(
+                              User.email == normalize_email(str(body.viewer_email)),
+                              User.institution_id == p.institution_id, User.status == "active", User.id != p.id,
+                              Role.key == body.role, Role.is_system.is_(True), Role.institution_id.is_(None),
+                              UserRole.scope_type == "institution").order_by(UserRole.id))
+        if grant is None:
+            raise ValidationFailed("No eligible recipient found.")
+        row = db.get(WarningShare, (p.id, grant.id))
+        if row is None:
+            row = WarningShare(student_id=p.id, grant_id=grant.id)
+            db.add(row)
+        row.institution_id = p.institution_id
+        row.expires_at = now + timedelta(days=body.days)
+        record(db, "advising.share_granted", category="access", actor_id=p.id,
+               institution_id=p.institution_id, target_type="user_role", target_id=grant.id)
+    elif revoke:
+        row = db.scalar(owned.where(WarningShare.grant_id == revoke))
+        if row is None:
+            raise NotFound("Share not found.")
+        db.delete(row)
+        record(db, "advising.share_revoked", category="access", actor_id=p.id,
+               institution_id=p.institution_id, target_type="user_role", target_id=revoke)
+    db.flush()
+    rows = db.execute(owned.join(UserRole, UserRole.id == WarningShare.grant_id)
+                      .join(Role, Role.id == UserRole.role_id).join(User, User.id == UserRole.user_id)
+                      .where(WarningShare.expires_at > now, User.institution_id == p.institution_id)
+                      .add_columns(User.email, Role.key))
+    return [{"grant_id": share.grant_id, "viewer_email": email, "role": role,
+             "expires_at": as_utc(share.expires_at)} for share, email, role in rows]

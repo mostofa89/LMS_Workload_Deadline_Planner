@@ -488,3 +488,101 @@ class CardUpdate(CardCreate):
 
 class CardComment(BoardInput):
     text: str = Field(min_length=1, max_length=4000)
+
+
+# Feature 22
+class ProgressObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    student_email: EmailStr
+    course_code: str = Field(min_length=1, max_length=30)
+    external_id: str = Field(min_length=1, max_length=100)
+    observed_at: AwareDatetime
+    submission_status: Literal["unknown", "submitted", "not_submitted"] = "unknown"
+    submitted_at: AwareDatetime | None = None
+    extended_due_at: AwareDatetime | None = None
+    tracked_hours: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    grade_percent: float | None = Field(default=None, ge=0, le=100)
+    extension_requests: int | None = Field(default=None, ge=0, le=1000)
+
+    @model_validator(mode="after")
+    def valid_submission(self) -> "ProgressObservation":
+        if (self.submission_status == "submitted") != (self.submitted_at is not None):
+            raise ValueError("Provide submitted_at exactly when the status is submitted.")
+        if self.submitted_at and self.submitted_at > self.observed_at:
+            raise ValueError("Submission must precede or match the observation time.")
+        return self
+
+
+class ProgressImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    term_id: uuid.UUID
+    observations: list[ProgressObservation] = Field(min_length=1, max_length=1000)
+
+
+class AdvisorLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    advisor_id: uuid.UUID
+    student_id: uuid.UUID
+    active: bool
+
+
+class RiskReason(BaseModel):
+    signal: str
+    points: int
+    explanation: str
+
+
+class StudentWarning(BaseModel):
+    student_id: uuid.UUID
+    scoring_method: Literal["xgboost_policy", "xgboost_outcomes", "rules", "unscored"]
+    name: str
+    score: int | None
+    level: Literal["Low", "Medium", "High"] | None
+    reasons: list[RiskReason]
+    suggested_actions: list[str]
+    available_signals: list[str]
+    last_observed_at: datetime | None
+
+
+class WarningList(BaseModel):
+    as_of: datetime
+    since: datetime
+    total: int
+    students: list[StudentWarning]
+
+
+class WeeklyWorkload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    overdue: int = Field(ge=0, le=100000)
+    completed: int = Field(ge=0, le=100000)
+    completed_late: int = Field(ge=0, le=100000)
+    planned_hours: float = Field(ge=0, le=10000)
+    available_hours: float = Field(ge=0, le=168)
+    blocked: int = Field(ge=0, le=100000)
+    due_in_48h: int = Field(ge=0, le=100000)
+
+    @model_validator(mode="after")
+    def valid_counts(self) -> "WeeklyWorkload":
+        if self.completed_late > self.completed:
+            raise ValueError("Late completions cannot exceed all completed tasks.")
+        return self
+
+
+class PersonalWarning(BaseModel):
+    role: str
+    work_type: str
+    updated_at: datetime | None
+    snapshot: WeeklyWorkload | None
+    score: int | None
+    level: Literal["Low", "Medium", "High"] | None
+    scoring_method: Literal["xgboost_policy", "rules", "unscored"]
+    reasons: list[RiskReason]
+    suggested_actions: list[str]
+
+
+class ShareWarning(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    viewer_email: EmailStr
+    role: Literal["exam_controller", "registrar", "support", "admin", "superadmin"]
+    days: int = Field(default=30, ge=1, le=90)

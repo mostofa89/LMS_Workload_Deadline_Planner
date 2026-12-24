@@ -3,6 +3,9 @@
 from app.database import Base, Timestamps, UUIDPk
 from app.models.model import (
     Assessment,
+    AssessmentProgress,
+    RoleWorkload,
+    WarningShare,
     AssessmentSection,
     BoardActivity,
     BoardMember,
@@ -41,6 +44,9 @@ from app.models.model import (
 
 __all__ = [
     "Assessment",
+    "AssessmentProgress",
+    "RoleWorkload",
+    "WarningShare",
     "AssessmentSection",
     "BoardActivity",
     "BoardMember",
