@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import AwareDatetime, StringConstraints, BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class Principal(BaseModel):
@@ -432,3 +432,59 @@ class WorkloadImportOut(BaseModel):
     enrollments: int
     assessments: int
     deadline_checks: list[dict[str, object]] = Field(default_factory=list)
+
+
+# Feature 19
+class BoardInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class BoardCreate(BoardInput):
+    section_id: uuid.UUID
+    title: str = Field(min_length=1, max_length=160)
+    member_emails: list[EmailStr] = Field(default_factory=list, max_length=99)
+
+
+class BoardColumn(BoardInput):
+    id: uuid.UUID | None = None
+    name: str = Field(min_length=1, max_length=60)
+    done: bool = False
+
+
+class BoardLayout(BoardInput):
+    columns: list[BoardColumn] = Field(min_length=1, max_length=30)
+
+
+class ChecklistItem(BoardInput):
+    text: str = Field(min_length=1, max_length=300)
+    done: bool = False
+
+
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+
+
+class CardCreate(BoardInput):
+    title: str = Field(min_length=1, max_length=200)
+    column_id: uuid.UUID | None = None
+    assignee_id: uuid.UUID | None = None
+    due_at: AwareDatetime | None = None
+    estimated_hours: float = Field(default=0, ge=0, le=500)
+    labels: list[Label] = Field(default_factory=list, max_length=30)
+    checklist: list[ChecklistItem] = Field(default_factory=list, max_length=100)
+
+
+class CardUpdate(CardCreate):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def check_patch(self) -> "CardUpdate":
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one card field.")
+        for key in ("title", "column_id"):
+            if key in self.model_fields_set and getattr(self, key) is None:
+                raise ValueError(f"{key} cannot be cleared.")
+        return self
+
+
+class CardComment(BoardInput):
+    text: str = Field(min_length=1, max_length=4000)

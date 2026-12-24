@@ -18,7 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.database import Base, Timestamps, UUIDPk
+from app.database import Base, Timestamps, UUIDPk, utcnow
 
 
 class Institution(UUIDPk, Timestamps, Base):
@@ -449,4 +449,52 @@ class DeadlineScan(UUIDPk, Timestamps, Base):
     term_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("terms.id", ondelete="CASCADE"), index=True)
     scan_date: Mapped[date] = mapped_column(Date)
     results: Mapped[list[dict]] = mapped_column(JSON, default=list)
+
+
+# Feature 19 — section project teams
+class ProjectBoard(UUIDPk, Timestamps, Base):
+    __tablename__ = "project_boards"
+
+    section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(160))
+    columns: Mapped[list[dict]] = mapped_column(JSON)
+
+
+class BoardMember(Base):
+    __tablename__ = "board_members"
+
+    board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project_boards.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class ProjectCard(UUIDPk, Timestamps, Base):
+    __tablename__ = "project_cards"
+
+    board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project_boards.id", ondelete="CASCADE"), index=True)
+    column_id: Mapped[str] = mapped_column(String(36))
+    title: Mapped[str] = mapped_column(String(200))
+    assignee_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    estimated_hours: Mapped[float] = mapped_column(Float)
+    labels: Mapped[list[str]] = mapped_column(JSON)
+    checklist: Mapped[list[dict]] = mapped_column(JSON)
+
+
+class BoardActivity(UUIDPk, Base):
+    __tablename__ = "board_activity"
+
+    board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project_boards.id", ondelete="CASCADE"), index=True)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    card_id: Mapped[uuid.UUID | None] = mapped_column()
+    action: Mapped[str] = mapped_column(String(40))
+    details: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CardAttachment(UUIDPk, Base):
+    __tablename__ = "card_attachments"
+
+    card_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project_cards.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    content: Mapped[bytes] = mapped_column(deferred=True)
 

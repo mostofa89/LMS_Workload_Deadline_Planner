@@ -16,10 +16,11 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import date
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, Form, Query, Request, Response
+from fastapi import APIRouter, Depends, Form, Query, Request, Response, UploadFile
 from fastapi.responses import RedirectResponse
+from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -741,3 +742,114 @@ def admin_update_institution_settings_view(
 ) -> schemas.MessageOut:
     controls.update_institution_settings(db, p, body.settings)
     return schemas.MessageOut(message="Institution settings updated.")
+
+
+# Feature 19 — project boards
+boards = APIRouter(prefix="/boards", tags=["project boards"])
+CARD_PATH = "/{board_id}/cards/{card_id}"
+FILE_PATH = CARD_PATH + "/attachments/{attachment_id}"
+
+
+@boards.get("/sections")
+def board_sections(p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    return controls.board_sections(db, p)
+
+
+@boards.get("")
+def list_boards(p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    return controls.list_boards(db, p)
+
+
+@boards.post("", status_code=201)
+def create_board(body: schemas.BoardCreate, p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    result = controls.create_board(db, p, body)
+    db.commit()
+    return result
+
+
+@boards.get("/{board_id}")
+def board_detail(board_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    return controls.board_detail(db, p, board_id)
+
+
+@boards.put("/{board_id}/columns")
+def board_columns(board_id: uuid.UUID, body: schemas.BoardLayout,
+                  p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    result = controls.update_columns(db, p, board_id, body)
+    db.commit()
+    return result
+
+
+@boards.get("/{board_id}/activity")
+def board_activity(board_id: uuid.UUID, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
+                   p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    return controls.board_activity(db, p, board_id, offset, limit)
+
+
+@boards.post("/{board_id}/cards", status_code=201)
+def create_card(board_id: uuid.UUID, body: schemas.CardCreate,
+                p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    result = controls.save_card(db, p, board_id, body)
+    db.commit()
+    return result
+
+
+@boards.patch(CARD_PATH)
+def edit_card(board_id: uuid.UUID, card_id: uuid.UUID, body: schemas.CardUpdate,
+              p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    result = controls.save_card(db, p, board_id, body, card_id)
+    db.commit()
+    return result
+
+
+@boards.delete(CARD_PATH, status_code=204)
+def delete_card(board_id: uuid.UUID, card_id: uuid.UUID,
+                p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    controls.delete_card(db, p, board_id, card_id)
+    db.commit()
+    return Response(status_code=204)
+
+
+@boards.post(CARD_PATH + "/comments", status_code=201)
+def comment_card(board_id: uuid.UUID, card_id: uuid.UUID, body: schemas.CardComment,
+                 p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    result = controls.comment_card(db, p, board_id, card_id, body)
+    db.commit()
+    return result
+
+
+@boards.post(CARD_PATH + "/attachments", status_code=201)
+def attach_file(board_id: uuid.UUID, card_id: uuid.UUID, file: UploadFile,
+                p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    result = controls.attach_file(db, p, board_id, card_id, file)
+    db.commit()
+    return result
+
+
+@boards.get(FILE_PATH, response_class=Response)
+def download_file(board_id: uuid.UUID, card_id: uuid.UUID, attachment_id: uuid.UUID,
+                  p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    file = controls.card_file(db, p, board_id, card_id, attachment_id)
+    return Response(file.content, media_type="application/octet-stream", headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(file.filename, safe=""),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@boards.delete(FILE_PATH, status_code=204)
+def remove_file(board_id: uuid.UUID, card_id: uuid.UUID, attachment_id: uuid.UUID,
+                p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    controls.card_file(db, p, board_id, card_id, attachment_id, remove=True)
+    db.commit()
+    return Response(status_code=204)
+
+
+@workload_router.get("/calendar")
+def project_calendar(start: AwareDatetime | None = None, end: AwareDatetime | None = None,
+                     p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    """Team card deadlines in the interval [start, end)."""
+    return controls.project_calendar(db, p, start, end)
+
+
+workload_router.include_router(boards)

@@ -60,6 +60,11 @@ from app.database import as_utc, utcnow
 from app.models import (
     Assessment,
     AssessmentSection,
+    BoardActivity,
+    BoardMember,
+    CardAttachment,
+    ProjectBoard,
+    ProjectCard,
     AuthSession,
     Course,
     DeadlineScan,
@@ -1900,6 +1905,24 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
                     hours_by_day[day][sid] += daily_each
                 task_days[day][assessment_id] = task
 
+    # Cards contribute once on their deadline. Other team members see the milestone
+    # without inheriting the assignee's estimated hours.
+    card_start = datetime.combine(first, time.min, tzinfo=tz).astimezone(timezone.utc)
+    for card, board, course, done in _scheduled_cards(db, p, card_start, local_end):
+        if board.section_id not in sections or done:
+            continue
+        due = as_utc(card.due_at)
+        day = due.astimezone(tz).date()
+        assigned = card.assignee_id in section_students[board.section_id]
+        hours = card.estimated_hours if assigned else 0.0
+        if assigned:
+            hours_by_day[day][card.assignee_id] += hours
+        task_days[day][card.id] = {
+            "id": str(card.id), "type": "project_card", "board_id": str(board.id),
+            "title": card.title, "course_code": course.code, "course_title": course.title,
+            "hours": hours, "hours_per_student": hours, "due_at": due.isoformat(),
+        }
+
     result = []
     for day in days:
         tasks = sorted(task_days[day].values(), key=lambda task: (task["course_code"], task["title"]))
@@ -2408,3 +2431,290 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
         "assessments": assessment_count,
         "deadline_checks": deadline_checks,
     }
+
+
+# FEATURE 19: GROUP PROJECT TASK BOARD
+
+def _team_sections(p: Any):
+    return select(Enrollment.section_id).where(
+        Enrollment.student_id == p.id, Enrollment.status == "active"
+    )
+
+
+def _monitor_sections(db: Session, p: Any) -> set[uuid.UUID]:
+    """Only teaching grants can authorize monitoring, even for users with other roles."""
+    staff = {"instructor", "teaching_assistant"} & set(p.roles)
+    if not staff or "courses.read" not in p.capabilities:
+        return set()
+    grants = db.execute(
+        select(UserRole.scope_type, UserRole.scope_id, UserRole.granted_capabilities)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(UserRole.user_id == p.id, Role.key.in_(staff))
+    )
+    scopes = defaultdict(set)
+    for kind, key, caps in grants:
+        if caps is None or "courses.read" in caps:
+            scopes[kind].add(key)
+    stmt = (select(Section.id).join(Course, Course.id == Section.course_id)
+            .outerjoin(Program, Program.id == Course.program_id)
+            .where(Course.institution_id == p.institution_id))
+    if not scopes["institution"]:
+        stmt = stmt.where(
+            Section.id.in_(scopes["section"]) | Course.program_id.in_(scopes["program"])
+            | Program.department_id.in_(scopes["department"])
+        )
+    return set(db.scalars(stmt))
+
+
+def _boards(db: Session, p: Any, edit: bool = False):
+    if not p.institution_id:
+        raise PermissionDenied()
+    stmt = (select(ProjectBoard).join(Section, Section.id == ProjectBoard.section_id)
+            .join(Course, Course.id == Section.course_id).where(Course.institution_id == p.institution_id))
+    if edit and "student" not in p.roles:
+        raise PermissionDenied()
+    scope = ProjectBoard.section_id.in_(_monitor_sections(db, p) if not edit else set())
+    if "student" in p.roles:
+        membership = select(BoardMember.board_id).where(BoardMember.user_id == p.id)
+        scope = scope | (ProjectBoard.id.in_(membership) & ProjectBoard.section_id.in_(_team_sections(p)))
+    return stmt.where(scope)
+
+
+def _board(db, p, board_id, edit=False):
+    stmt = _boards(db, p, edit).where(ProjectBoard.id == board_id)
+    board = db.scalar(stmt.with_for_update(of=ProjectBoard) if edit else stmt)
+    if board is None:
+        raise NotFound("Board not found.")
+    return board
+
+
+def _members(db, board):
+    return db.execute(
+        select(User.id, User.full_name).join(BoardMember, BoardMember.user_id == User.id)
+        .join(Enrollment, Enrollment.student_id == User.id)
+        .where(BoardMember.board_id == board.id, Enrollment.section_id == board.section_id,
+               Enrollment.status == "active", User.status == "active").order_by(User.full_name)
+    ).all()
+
+
+def _board_summary(board):
+    return {"id": board.id, "section_id": board.section_id, "title": board.title, "columns": board.columns}
+
+
+def _activity(db, p, board, action, card=None, **details):
+    if card:
+        details["card_title"] = card.title
+    event = BoardActivity(board_id=board.id, actor_id=p.id, action=action, details=details,
+                          card_id=card.id if card else None)
+    db.add(event)
+    board.updated_at = utcnow()
+    db.flush()
+    return event
+
+
+def board_sections(db, p):
+    if "student" not in p.roles or not p.institution_id:
+        raise PermissionDenied()
+    rows = db.execute(
+        select(Section.id, Section.code, Course.code, Term.code).select_from(Section)
+        .join(Course, Course.id == Section.course_id).join(Term, Term.id == Course.term_id)
+        .where(Section.id.in_(_team_sections(p)), Course.institution_id == p.institution_id)
+    )
+    return [{"id": sid, "section": section, "course": course, "term": term}
+            for sid, section, course, term in rows]
+
+
+def create_board(db, p, body):
+    if body.section_id not in {section["id"] for section in board_sections(db, p)}:
+        raise PermissionDenied()
+    emails = {normalize_email(str(email)) for email in body.member_emails} | {normalize_email(p.email)}
+    ids = set(db.scalars(
+        select(User.id).join(Enrollment, Enrollment.student_id == User.id)
+        .join(UserRole, UserRole.user_id == User.id).join(Role, Role.id == UserRole.role_id)
+        .where(User.institution_id == p.institution_id, User.status == "active", User.email.in_(emails),
+               Enrollment.section_id == body.section_id, Enrollment.status == "active", Role.key == "student")
+    ))
+    if len(ids) != len(emails) or p.id not in ids:
+        raise ValidationFailed("All members must be active students enrolled in this section.")
+    columns = [{"id": str(uuid.uuid4()), "name": name, "done": name == "Done"}
+               for name in ("To Do", "In Progress", "Review", "Done")]
+    board = ProjectBoard(section_id=body.section_id, title=body.title, columns=columns)
+    db.add(board)
+    db.flush()
+    db.add_all(BoardMember(board_id=board.id, user_id=uid) for uid in ids)
+    _activity(db, p, board, "board_created", members=sorted(map(str, ids)))
+    return board_detail(db, p, board.id)
+
+
+def list_boards(db, p):
+    return [_board_summary(b) for b in db.scalars(_boards(db, p).order_by(ProjectBoard.updated_at.desc()))]
+
+
+def update_columns(db, p, board_id, body):
+    board = _board(db, p, board_id, edit=True)
+    existing = {c["id"] for c in board.columns}
+    columns = []
+    for col in body.columns:
+        if col.id and str(col.id) not in existing:
+            raise ValidationFailed("Unknown column ID.")
+        columns.append({"id": str(col.id or uuid.uuid4()), "name": col.name, "done": col.done})
+    keys = {c["id"] for c in columns}
+    if len(keys) != len(columns) or len({c["name"].casefold() for c in columns}) != len(columns):
+        raise ValidationFailed("Column names and IDs must be unique.")
+    if db.scalar(select(ProjectCard.id).where(ProjectCard.board_id == board.id,
+                                               ProjectCard.column_id.not_in(keys)).limit(1)):
+        raise Conflict("Move all cards out of a column before removing it.")
+    board.columns = columns
+    _activity(db, p, board, "columns_updated", columns=columns)
+    return _board_summary(board)
+
+
+def _card_data(card):
+    return {"id": card.id, "board_id": card.board_id, "title": card.title, "column_id": card.column_id,
+            "assignee_id": card.assignee_id, "due_at": as_utc(card.due_at),
+            "estimated_hours": card.estimated_hours, "labels": card.labels, "checklist": card.checklist}
+
+
+def board_detail(db, p, board_id):
+    board = _board(db, p, board_id)
+    cards = {c.id: dict(_card_data(c), comments=[], attachments=[]) for c in db.scalars(
+        select(ProjectCard).where(ProjectCard.board_id == board.id).order_by(ProjectCard.created_at)
+    )}
+    for event in db.scalars(select(BoardActivity).where(
+        BoardActivity.board_id == board.id, BoardActivity.action == "comment_added"
+    ).order_by(BoardActivity.created_at)):
+        if event.card_id in cards:
+            cards[event.card_id]["comments"].append(
+                {"id": event.id, "actor_id": event.actor_id, "text": event.details["text"],
+                 "created_at": as_utc(event.created_at)}
+            )
+    for file in db.scalars(select(CardAttachment).join(ProjectCard).where(ProjectCard.board_id == board.id)):
+        cards[file.card_id]["attachments"].append({"id": file.id, "filename": file.filename})
+    return {**_board_summary(board), "members": [{"id": uid, "name": name} for uid, name in _members(db, board)],
+            "cards": list(cards.values())}
+
+
+def board_activity(db, p, board_id, offset, limit):
+    board = _board(db, p, board_id)
+    rows = db.execute(
+        select(BoardActivity, User.full_name).outerjoin(User, User.id == BoardActivity.actor_id)
+        .where(BoardActivity.board_id == board.id)
+        .order_by(BoardActivity.created_at.desc(), BoardActivity.id.desc()).offset(offset).limit(limit)
+    )
+    return [{"id": event.id, "actor_id": event.actor_id, "actor": name, "action": event.action,
+             "card_id": event.card_id, "details": event.details, "created_at": as_utc(event.created_at)}
+            for event, name in rows]
+
+
+def _card(db, board, card_id):
+    card = db.scalar(select(ProjectCard).where(ProjectCard.board_id == board.id, ProjectCard.id == card_id))
+    if card is None:
+        raise NotFound("Card not found.")
+    return card
+
+
+def save_card(db, p, board_id, body, card_id=None):
+    board = _board(db, p, board_id, edit=True)
+    if body.assignee_id and body.assignee_id not in {uid for uid, _ in _members(db, board)}:
+        raise ValidationFailed("Choose an active team member.")
+    if body.column_id and str(body.column_id) not in {c["id"] for c in board.columns}:
+        raise ValidationFailed("Unknown column.")
+    values = body.model_dump(exclude_unset=card_id is not None)
+    if "checklist" in values:
+        values["checklist"] = [item.model_dump() for item in body.checklist]
+    if "column_id" in values:
+        values["column_id"] = str(body.column_id or board.columns[0]["id"])
+    if body.due_at:
+        values["due_at"] = body.due_at.astimezone(timezone.utc)
+    if card_id is None:
+        card = ProjectCard(board_id=board.id, **values)
+        db.add(card)
+        db.flush()
+        _activity(db, p, board, "card_created", card, column_id=card.column_id)
+    else:
+        card = _card(db, board, card_id)
+        changes = {}
+        encoded = body.model_dump(mode="json")
+        for key, value in values.items():
+            previous = getattr(card, key)
+            if key == "due_at":
+                previous = as_utc(previous)
+            if previous != value:
+                if isinstance(previous, (uuid.UUID, datetime)):
+                    previous = str(previous)
+                changes[key] = {"from": previous, "to": encoded[key]}
+                setattr(card, key, value)
+        if changes:
+            action = "card_moved" if "column_id" in changes else "card_updated"
+            _activity(db, p, board, action, card, changes=changes)
+    return _card_data(card)
+
+
+def delete_card(db, p, board_id, card_id):
+    board = _board(db, p, board_id, edit=True)
+    card = _card(db, board, card_id)
+    _activity(db, p, board, "card_deleted", card)
+    db.execute(delete(CardAttachment).where(CardAttachment.card_id == card.id))
+    db.delete(card)
+
+
+def comment_card(db, p, board_id, card_id, body):
+    board = _board(db, p, board_id, edit=True)
+    card = _card(db, board, card_id)
+    event = _activity(db, p, board, "comment_added", card, text=body.text)
+    return {"id": event.id, "actor_id": p.id, "text": body.text, "created_at": event.created_at}
+
+
+def attach_file(db, p, board_id, card_id, upload):
+    board = _board(db, p, board_id, edit=True)
+    card = _card(db, board, card_id)
+    name = (upload.filename or "").strip()
+    if not name or len(name) > 255 or not name.isprintable() or "/" in name or "\\" in name:
+        raise ValidationFailed("Invalid filename.")
+    limit = 5 * 1024 * 1024
+    data = upload.file.read(limit + 1)
+    if not data or len(data) > limit:
+        raise ValidationFailed("Upload a nonempty file of at most 5 MiB.")
+    file = CardAttachment(card_id=card.id, filename=name, content=data)
+    db.add(file)
+    db.flush()
+    _activity(db, p, board, "file_attached", card, filename=name, attachment_id=str(file.id))
+    return {"id": file.id, "filename": name}
+
+
+def card_file(db, p, board_id, card_id, attachment_id, remove=False):
+    board = _board(db, p, board_id, edit=remove)
+    card = _card(db, board, card_id)
+    file = db.scalar(select(CardAttachment).where(
+        CardAttachment.id == attachment_id, CardAttachment.card_id == card.id
+    ))
+    if file is None:
+        raise NotFound("Attachment not found.")
+    if remove:
+        _activity(db, p, board, "file_removed", card, filename=file.filename, attachment_id=str(file.id))
+        db.delete(file)
+    return file
+
+
+def _scheduled_cards(db, p, start, end):
+    visible = _boards(db, p).with_only_columns(ProjectBoard.id)
+    stmt = (select(ProjectCard, ProjectBoard, Course).select_from(ProjectCard)
+            .join(ProjectBoard, ProjectBoard.id == ProjectCard.board_id)
+            .join(Section, Section.id == ProjectBoard.section_id).join(Course, Course.id == Section.course_id)
+            .where(ProjectCard.board_id.in_(visible), ProjectCard.due_at.is_not(None)))
+    if start:
+        stmt = stmt.where(ProjectCard.due_at >= start)
+    if end:
+        stmt = stmt.where(ProjectCard.due_at < end)
+    for card, board, course in db.execute(stmt.order_by(ProjectCard.due_at, ProjectCard.id)):
+        done = any(c["done"] and c["id"] == card.column_id for c in board.columns)
+        yield card, board, course, done
+
+
+def project_calendar(db, p, start, end):
+    if start and end and start >= end:
+        raise ValidationFailed("Choose an end date after the start date.")
+    return [{"id": card.id, "title": card.title, "board_id": board.id, "board": board.title,
+             "course_code": course.code, "assignee_id": card.assignee_id, "done": done,
+             "due_at": as_utc(card.due_at), "estimated_hours": card.estimated_hours}
+            for card, board, course, done in _scheduled_cards(db, p, start, end)]

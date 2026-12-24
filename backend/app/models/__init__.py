@@ -4,6 +4,11 @@ from app.database import Base, Timestamps, UUIDPk
 from app.models.model import (
     Assessment,
     AssessmentSection,
+    BoardActivity,
+    BoardMember,
+    CardAttachment,
+    ProjectBoard,
+    ProjectCard,
     AdvisorAssignment,
     AuthSession,
     Course,
@@ -37,6 +42,11 @@ from app.models.model import (
 __all__ = [
     "Assessment",
     "AssessmentSection",
+    "BoardActivity",
+    "BoardMember",
+    "CardAttachment",
+    "ProjectBoard",
+    "ProjectCard",
     "Base",
     "Timestamps",
     "UUIDPk",

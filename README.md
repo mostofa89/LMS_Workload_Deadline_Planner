@@ -341,6 +341,54 @@ The detector spreads estimated effort evenly across seven days by default, inclu
 
 The worker scans on startup and checks hourly for a new UTC date. Manual and scheduled scans update the same `deadline_scans` record for each term and UTC date. To inspect recent runs, use `docker compose logs --tail 20 deadline-worker`.
 
+## Group project task boards (Feature 19)
+
+Use the authenticated routes below with the prefix `/api/v1/workload`. Apply `alembic upgrade head` before starting the updated API. Students create a team within one section. Active student members can edit the board. Instructors and teaching assistants can monitor boards within their teaching grants, including comments, files and activity.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/boards/sections` | Find the signed-in student's section IDs. |
+| POST | `/boards` | Create a board. The creator joins automatically. Supply other enrolled students' emails in `member_emails`. |
+| GET | `/boards` | List accessible boards. |
+| GET | `/boards/{board_id}` | Read members, ordered columns, cards, comments and attachment metadata. |
+| PUT | `/boards/{board_id}/columns` | Replace the ordered layout. Preserve existing IDs when renaming or reordering. Omit the ID for a new column. Only empty columns can be removed. |
+| POST | `/boards/{board_id}/cards` | Create a card in the first column or specify `column_id`. |
+| PATCH, DELETE | `/boards/{board_id}/cards/{card_id}` | Change supplied fields, move a card by changing `column_id`, or delete it. |
+| POST | `/boards/{board_id}/cards/{card_id}/comments` | Add a comment with `{"text":"Ready for review"}`. |
+| POST | `/boards/{board_id}/cards/{card_id}/attachments` | Upload a multipart `file` of up to 5 MiB. |
+| GET, DELETE | `/boards/{board_id}/cards/{card_id}/attachments/{attachment_id}` | Download or remove a file. |
+| GET | `/boards/{board_id}/activity?offset=0&limit=50` | Read the newest actions first, including actor, timestamp and change details. |
+| GET | `/calendar` | List dated project cards. Optional timezone-aware `start` (inclusive) and `end` (exclusive) filter deadlines. |
+
+### Create a board and add a card
+
+Send this body to `POST /boards` using a section ID from `GET /boards/sections` and your teammates' account emails.
+
+```json
+{
+  "section_id": "11111111-1111-4111-8111-111111111111",
+  "title": "Research project",
+  "member_emails": ["teammate@example.edu"]
+}
+```
+
+Use the returned board ID in `POST /boards/{board_id}/cards` and a member ID from the board response as the assignee.
+
+```json
+{
+  "title": "Draft the methods section",
+  "assignee_id": "22222222-2222-4222-8222-222222222222",
+  "due_at": "2027-02-10T16:00:00+06:00",
+  "estimated_hours": 3,
+  "labels": ["Writing"],
+  "checklist": [{"text": "Describe the sample", "done": false}]
+}
+```
+
+New boards start with **To Do**, **In Progress**, **Review** and **Done**. Send a `columns` array of objects containing `id`, `name` and `done` to customize the layout. Set `done` to `true` for completed stages.
+
+Dated cards appear on the team's calendar. Open cards appear on each member's heatmap on the local due date. Only the assignee receives the estimated hours. Completed cards stay on the calendar with `done: true` and leave the heatmap. Set `due_at` or `assignee_id` to `null` to clear that field. Editing a checklist or labels replaces the supplied list.
+
 ## TODO: what still needs to be added or fixed
 
 - [x] **Assign the role at signup.** Done in [backend/app/controllers/controls.py](backend/app/controllers/controls.py).
