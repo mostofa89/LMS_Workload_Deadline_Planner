@@ -9,8 +9,9 @@ The application code is organized into three layers under `backend/app/`. `main.
 | Path | What it holds |
 | --- | --- |
 | `models/model.py` | Every SQLAlchemy model |
-| `controllers/controls.py` | **All business logic**, one section per feature: sign-up (F31) and authentication (F1: sign-in, sessions, two-step verification, email verification, passwords, Google/Apple sign-in, account recovery) |
-| `views/routes.py` | HTTP routes for authentication and workload heatmaps |
+| `controllers/controls.py` | Sign-up, authentication, workload imports, heatmaps, deadline checks and date suggestions |
+| `views/routes.py` | Authentication, administration and workload HTTP routes |
+| `worker.py` | Schedules daily deadline scans for all institutions |
 | `views/schemas.py` | Request and response bodies |
 | `views/helpers.py` | View helpers: the signed-in caller (`get_principal`), client IP, session and CSRF cookies |
 | `controllers/sso.py` | Helper: Google / Apple sign-in protocol (consent URL, code exchange, ID-token checks) |
@@ -43,7 +44,9 @@ alembic upgrade head
 cd backend && uvicorn app.main:app --reload --port 3030
 ```
 
-Run the whole stack in Docker instead with `docker compose up --build`. The API listens on `http://localhost:3030`; authentication routes are under `/api/v1/auth/...` and workload routes under `/api/v1/workload/...`.
+The local Uvicorn command serves [Swagger UI on port 3030](http://localhost:3030/docs). To run the nightly worker locally, open another terminal in the repository root, activate the same virtual environment and run `python -m app.worker` from `backend/`.
+
+**Docker alternative** — After steps 1–4, run `docker compose up -d --build` from the repository root. Compose starts the API and deadline worker alongside PostgreSQL and Redis. Open [Swagger UI on port 8080](http://localhost:8080/docs) or check [API health](http://localhost:8080/api/health).
 
 ### Environment variables
 
@@ -75,6 +78,7 @@ Students and staff sign up with a **registration key**. Each key belongs to one 
 | `coordinator` | `CORD` | `staff` |
 | `department_head` | `DHOD` | `staff` |
 | `advisor` | `ADV` | `staff` |
+| `exam_controller` | `EXAM` | `staff` |
 | `registrar` | `REG` | `staff` |
 | `admin` | `ADM` | `staff` |
 | `superadmin` | `SADM` | `staff` |
@@ -279,14 +283,63 @@ Example import body:
 
 ## Deadline clashes and overload detection (Feature 13)
 
-| Route / process | Purpose |
-| --- | --- |
-| `GET /api/v1/workload/clashes?term_id=<uuid>` | Return deadline clashes and daily/weekly overloads for the caller's visible student groups. Omitting `term_id` checks active and upcoming terms. |
-| `POST /api/v1/workload/import` | Rechecks the term after imported deadlines are created or changed and returns findings in `deadline_checks`. |
-| `POST /api/v1/workload/clashes/scan` | Admin/superadmin full institution scan; saves an idempotent result for the current UTC date. |
-| Docker `deadline-worker` | Runs the same full institution scan once per UTC day and stores each term result in `deadline_scans`. |
+Use `GET /workload/clashes` to see current alerts. Students see their own workload. Instructors and coordinators see the sections or programs covered by their grants. Exam Controllers have read access across their institution by default.
 
-Major deadline clashes use shared active enrollments and default to exams, projects and presentations on the same institution calendar day or within 24 hours. Workload is estimated hours spread across the configured `workload.spread_days`; daily overload compares that load with each student's daily availability and `workload.daily_thresholds.heavy_max`, while weekly overload compares with their weekly availability. Admins can use `PATCH /api/v1/auth/admin/institution/settings` with a `settings` object to set `timezone` (default UTC), `workload.daily_threshold_hours`, `clash.window_hours`, `clash.major_types`, `clash.suggestion_days`, and `workload.weekly_threshold_hours` (default 20). The lower of the institution cap and personal availability applies. Findings include affected student counts and lower-load date suggestions when a better date exists inside the term and suggestion window. The Exam Controller role (`exam_controller`) has read access and defaults to institution scope. Students retrieve their personal alerts through the API. The `/clashes` response is scoped to the student's own sections or the staff member's authorized sections/program/department.
+### Endpoints
+
+All paths below are relative to `/api/v1`. Send an `Authorization: Bearer <access_token>` header with each request.
+
+| Method | Path | Access | Result |
+| --- | --- | --- | --- |
+| GET | `/workload/clashes` | Students and staff with workload access | Computes alerts for active and upcoming terms. Pass `?term_id=<uuid>` to select one term. |
+| POST | `/workload/import` | Admin or superadmin with `courses.write` | Creates or updates deadlines and returns the full term’s findings in `deadline_checks`. See the [import example](#weekly-workload-heatmap-feature-12). |
+| POST | `/workload/clashes/scan` | Admin or superadmin | Scans and saves results for all active and upcoming terms in the institution. No request body is needed. |
+| PATCH | `/auth/admin/institution/settings` | Users with `institution.manage` | Updates the supplied rules for the institution. |
+
+### Retrieve and interpret alerts
+
+Set `ACCESS_TOKEN` to your access token. For local Uvicorn, change the port to `3030`.
+
+```bash
+API_BASE=http://localhost:8080/api/v1
+curl -H "Authorization: Bearer $ACCESS_TOKEN" "$API_BASE/workload/clashes"
+```
+
+Each entry in `terms` contains an `id`, a term `code` and an `alerts` array. Use the `term_id` from an import response to request a single term. A term with no findings returns `"alerts": []`. If no term matches, the API returns HTTP 404 with `TERM_NOT_FOUND`.
+
+| Alert type | Trigger | Fields to inspect |
+| --- | --- | --- |
+| `deadline_clash` | Two major deadlines share at least one actively enrolled student and fall on the same local day or within the configured window (24 hours by default). | `titles`, `course_codes`, `due_at`, `within_hours` |
+| `daily_overload` | A student’s estimated effort exceeds their daily limit. | `date`, `hours`, `threshold_hours` |
+| `weekly_overload` | A student’s estimated effort exceeds their limit for a week starting Monday. | `week_start`, `hours`, `threshold_hours` |
+
+Each alert includes `affected_students` and `assessment_ids`. For group overloads, `hours` and `threshold_hours` are totals across the affected students. The `suggestions` object maps each assessment ID to a proposed due timestamp or `null` when no better date was found. Suggestions never change a deadline automatically.
+
+### Configure the rules
+
+Send this example body to `PATCH /api/v1/auth/admin/institution/settings`. You can omit any keys you want to leave unchanged.
+
+```json
+{
+  "settings": {
+    "timezone": "Asia/Dhaka",
+    "clash.window_hours": 24,
+    "clash.major_types": ["exam", "project", "presentation"],
+    "clash.suggestion_days": 7,
+    "workload.spread_days": 7,
+    "workload.daily_threshold_hours": 6,
+    "workload.weekly_threshold_hours": 30
+  }
+}
+```
+
+The institution time zone defaults to UTC. By default, the detector treats exams, projects and presentations as major deadlines and searches up to seven days on either side of a deadline for a better date within the term.
+
+The detector spreads estimated effort evenly across seven days by default, including the due date. It compares each student’s daily effort against their daily availability multiplied by `workload.daily_thresholds.heavy_max` (default 1.0). The optional daily cap can lower that limit. Weekly effort uses the lower of personal weekly availability and the institution cap (default 20 hours). For example, a student with four available hours per day still has a four-hour limit under the six-hour cap above.
+
+### Nightly scans
+
+The worker scans on startup and checks hourly for a new UTC date. Manual and scheduled scans update the same `deadline_scans` record for each term and UTC date. To inspect recent runs, use `docker compose logs --tail 20 deadline-worker`.
 
 ## TODO: what still needs to be added or fixed
 
