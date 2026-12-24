@@ -1277,6 +1277,435 @@ def test_student_estimates_and_suppressed_summary(client, world, db):  # type: i
     assert client.get(f"{API}/assessments/{a.id}/my-estimate", headers=world.h(world.instructor)).status_code == 403
 
 
+def test_estimate_summary_excludes_dropped_students(client, world, db):
+    assessment = make_assessment(
+        db,
+        world.s1,
+        effort=6,
+    )
+
+    # Ten students submit their estimates
+    for student in world.students[:10]:
+        response = client.put(
+            f"{API}/assessments/{assessment.id}/my-estimate",
+            headers=hdr(world, student),
+            json={"hours": 5},
+        )
+
+        assert response.status_code == 200
+
+    headers = hdr(world, world.instructor)
+
+    endpoint = f"{API}/assessments/{assessment.id}/estimates/summary"
+
+    # Check the initial summary
+    response = client.get(endpoint, headers=headers)
+
+    assert response.status_code == 200
+
+    summary = response.json()
+
+    assert summary["students"] == 10
+    assert summary["suppressed"] is False
+    assert summary["median_hours"] == 5.0
+
+    # Drop one student from the course
+    response = client.delete(
+        f"{API}/sections/{world.s1.id}/enrollments/{world.student.id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 204
+
+    # Check the updated summary
+    response = client.get(endpoint, headers=headers)
+
+    assert response.status_code == 200
+
+    summary = response.json()
+
+    assert summary["students"] == 9
+    assert summary["suppressed"] is True
+    assert summary["median_hours"] is None
+    assert summary["mean_hours"] is None
+
+
+
+
+
+def test_estimate_input_validation(client, world, db):
+    assessment = make_assessment(
+        db,
+        world.s1,
+        effort=6,
+    )
+
+    headers = hdr(world, world.student)
+    endpoint = f"{API}/assessments/{assessment.id}/my-estimate"
+
+    # Create a valid fractional estimate
+    response = client.put(
+        endpoint,
+        headers=headers,
+        json={"hours": 2.5},
+    )
+
+    assert response.status_code == 200
+
+    # Test invalid inputs
+    invalid_inputs = [
+        {"hours": 0},
+        {"hours": -1},
+        {"hours": 501},
+        {"hours": "invalid"},
+        {"hours": 5, "note": "x" * 301},
+    ]
+
+    for body in invalid_inputs:
+        response = client.put(
+            endpoint,
+            headers=headers,
+            json=body,
+        )
+
+        assert response.status_code == 422
+
+    # Verify invalid requests did not change the estimate
+    response = client.get(endpoint, headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["current"]["hours"] == 2.5
+    assert len(response.json()["history"]) == 1
+
+    # Verify the maximum allowed value
+    response = client.put(
+        endpoint,
+        headers=headers,
+        json={"hours": 500},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["current"]["hours"] == 500
+
+
+
+
+def test_estimate_revision_history(client, world, db):
+    assessment = make_assessment(
+        db,
+        world.s1,
+        effort=6,
+    )
+
+    headers = hdr(world, world.student)
+    endpoint = f"{API}/assessments/{assessment.id}/my-estimate"
+
+    # First estimate
+    response = client.put(
+        endpoint,
+        headers=headers,
+        json={"hours": 5.5, "note": "Initial estimate"},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["history"]) == 1
+
+    # Identical estimate with surrounding whitespace
+    response = client.put(
+        endpoint,
+        headers=headers,
+        json={"hours": 5.5, "note": " Initial estimate "},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["history"]) == 1
+
+    # Revise the note without changing the hours
+    response = client.put(
+        endpoint,
+        headers=headers,
+        json={"hours": 5.5, "note": "Updated reasoning"},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["history"]) == 2
+
+    # Revise the estimated hours
+    response = client.put(
+        endpoint,
+        headers=headers,
+        json={"hours": 7.5, "note": "Revised estimate"},
+    )
+
+    assert response.status_code == 200
+
+    result = response.json()
+
+    assert result["current"]["hours"] == 7.5
+    assert len(result["history"]) == 3
+    assert result["instructor_hours"] == 6
+
+    assert [row["hours"] for row in result["history"]] == [
+        7.5, 5.5, 5.5
+    ]
+
+
+def test_estimate_access_permissions(client, world, db):
+    assessment = make_assessment(
+        db,
+        world.s1,
+        effort=6,
+    )
+
+    endpoint = f"{API}/assessments/{assessment.id}/my-estimate"
+    summary_endpoint = f"{API}/assessments/{assessment.id}/estimates/summary"
+
+    student_headers = hdr(world, world.student)
+
+    # Enrolled student can submit and retrieve an estimate
+    response = client.put(
+        endpoint,
+        headers=student_headers,
+        json={"hours": 8},
+    )
+
+    assert response.status_code == 200
+
+    assert client.get(
+        endpoint, headers=student_headers
+    ).status_code == 200
+
+    # Students cannot view the class summary
+    assert client.get(
+        summary_endpoint, headers=student_headers
+    ).status_code == 403
+
+    # Assigned instructor can view the summary
+    instructor_headers = hdr(world, world.instructor)
+
+    assert client.get(
+        summary_endpoint, headers=instructor_headers
+    ).status_code == 200
+
+    # Instructor and TA cannot submit personal student estimates
+    for user in [world.instructor, world.ta]:
+        headers = hdr(world, user)
+
+        assert client.get(
+            endpoint, headers=headers
+        ).status_code == 403
+
+        assert client.put(
+            endpoint,
+            headers=headers,
+            json={"hours": 10},
+        ).status_code == 403
+
+    # Users outside the course cannot access estimates
+    for user in [
+        world.other_student,
+        world.instructor2,
+        world.foreign,
+    ]:
+        headers = hdr(world, user)
+
+        assert client.get(
+            endpoint, headers=headers
+        ).status_code == 404
+
+        assert client.put(
+            endpoint,
+            headers=headers,
+            json={"hours": 10},
+        ).status_code == 404
+
+        assert client.get(
+            summary_endpoint, headers=headers
+        ).status_code == 404
+
+
+
+
+def test_estimate_is_read_only_in_archived_term(client, world, db):
+    assessment = make_assessment(
+        db,
+        world.s1,
+        effort=6,
+    )
+
+    headers = hdr(world, world.student)
+    endpoint = f"{API}/assessments/{assessment.id}/my-estimate"
+
+    # Submit an estimate before the term is archived
+    response = client.put(
+        endpoint,
+        headers=headers,
+        json={"hours": 8},
+    )
+
+    assert response.status_code == 200
+
+    # Archive the term
+    response = client.post(
+        f"{API}/terms/{world.term.id}/archive",
+        headers=hdr(world, world.registrar),
+    )
+
+    assert response.status_code == 200
+
+    # Existing estimates remain readable
+    response = client.get(endpoint, headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["current"]["hours"] == 8
+
+    # Attempt to revise an archived estimate
+    response = client.put(
+        endpoint,
+        headers=headers,
+        json={"hours": 12},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "TERM_ARCHIVED"
+
+    # Verify the original estimate remains unchanged
+    response = client.get(endpoint, headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["current"]["hours"] == 8
+    assert len(response.json()["history"]) == 1
+
+
+
+def test_estimate_student_data_isolation(client, world, db):
+    assessment = make_assessment(
+        db,
+        world.s1,
+        effort=6,
+    )
+
+    endpoint = f"{API}/assessments/{assessment.id}/my-estimate"
+
+    first_headers = hdr(world, world.student)
+    second_headers = hdr(world, world.students[1])
+
+    # First student submits an estimate
+    response = client.put(
+        endpoint,
+        headers=first_headers,
+        json={"hours": 5, "note": "First student private note"},
+    )
+
+    assert response.status_code == 200
+
+    # Second student submits a different estimate
+    response = client.put(
+        endpoint,
+        headers=second_headers,
+        json={"hours": 9, "note": "Second student private note"},
+    )
+
+    assert response.status_code == 200
+
+    # First student sees only their own estimate
+    response = client.get(endpoint, headers=first_headers)
+
+    assert response.status_code == 200
+    assert response.json()["current"]["hours"] == 5
+    assert len(response.json()["history"]) == 1
+    assert "Second student private note" not in response.text
+
+    # Second student sees only their own estimate
+    response = client.get(endpoint, headers=second_headers)
+
+    assert response.status_code == 200
+    assert response.json()["current"]["hours"] == 9
+    assert len(response.json()["history"]) == 1
+    assert "First student private note" not in response.text
+
+    # A student who has not submitted an estimate
+    response = client.get(
+        endpoint,
+        headers=world.h(world.students[2]),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["current"] is None
+    assert response.json()["history"] == []
+
+
+def test_estimate_summary_uses_latest_revisions(client, world, db):
+    assessment = make_assessment(
+        db,
+        world.s1,
+        effort=6,
+    )
+
+    endpoint = f"{API}/assessments/{assessment.id}/my-estimate"
+
+    # Ten students submit estimates from 1 to 10 hours
+    for index, student in enumerate(world.students[:10]):
+        response = client.put(
+            endpoint,
+            headers=hdr(world, student),
+            json={
+                "hours": index + 1,
+                "note": "Private estimate note",
+            },
+        )
+
+        assert response.status_code == 200
+
+    # First student revises their estimate from 1 to 20 hours
+    response = client.put(
+        endpoint,
+        headers=hdr(world, world.student),
+        json={
+            "hours": 20,
+            "note": "Private revised note",
+        },
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["history"]) == 2
+
+    # Instructor retrieves aggregate statistics
+    response = client.get(
+        f"{API}/assessments/{assessment.id}/estimates/summary",
+        headers=world.h(world.instructor),
+    )
+
+    assert response.status_code == 200
+
+    summary = response.json()
+
+    # Count each student only once
+    assert summary["students"] == 10
+    assert summary["suppressed"] is False
+
+    # Verify aggregate calculations
+    assert summary["mean_hours"] == 7.4
+    assert summary["median_hours"] == 6.5
+
+    # Instructor estimate remains unchanged
+    assert summary["instructor_hours"] == 6
+
+    # Verify that individual private information is not exposed
+    assert "Private estimate note" not in response.text
+    assert "Private revised note" not in response.text
+
+    assert set(summary) == {
+        "assessment_id",
+        "instructor_hours",
+        "students",
+        "suppressed",
+        "min_cohort",
+        "median_hours",
+        "mean_hours",
+    }
+
+
 # ============================================================
 # FEATURE 11: PERSONAL WORKLOAD DASHBOARD
 # ============================================================

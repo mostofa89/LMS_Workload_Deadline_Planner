@@ -3827,6 +3827,14 @@ def set_my_estimate(db: Session, p: Principal, assessment_id: uuid.UUID, hours: 
     a = _enrolled_assessment(db, p, assessment_id)
     if a.state != "published" or a.canceled_at is not None:
         raise Conflict("You can estimate published assessments only.", code="NOT_PUBLISHED")
+    
+    section = db.get(Section, a.section_id)
+
+    if section is None:
+        raise NotFound()
+
+    ensure_writable(db, section)
+    
     latest = db.scalar(
         select(StudentEstimate)
         .where(StudentEstimate.student_id == p.id, StudentEstimate.assessment_id == a.id)
@@ -3847,16 +3855,27 @@ def estimate_summary(db: Session, p: Principal, assessment_id: uuid.UUID) -> dic
     """Staff view of students' current estimates: aggregates only, suppressed for small groups."""
     a = h.assessment_or_404(db, p, assessment_id)
     require_section(db, p, "assessment.read", a.section_id)
+    active_student_ids = select(Enrollment.student_id).where(
+        Enrollment.section_id == a.section_id,
+        Enrollment.status == "active",
+    )
+
     latest = (
         select(
             StudentEstimate.hours,
             func.row_number()
-            .over(partition_by=StudentEstimate.student_id, order_by=StudentEstimate.created_at.desc())
+            .over(
+                partition_by=StudentEstimate.student_id,
+                order_by=StudentEstimate.created_at.desc(),
+            )
             .label("rn"),
         )
-        .where(StudentEstimate.assessment_id == a.id)
+        .where(
+            StudentEstimate.assessment_id == a.id,
+            StudentEstimate.student_id.in_(active_student_ids),
+        )
         .subquery()
-    )
+    ) 
     hours = [float(x) for x in db.scalars(select(latest.c.hours).where(latest.c.rn == 1))]
     min_n = int(get_setting(db, a.institution_id, "analytics.min_cohort_size"))
     out: dict[str, Any] = {
