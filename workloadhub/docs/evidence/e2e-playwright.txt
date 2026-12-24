@@ -1,0 +1,18 @@
+
+Running 14 tests using 1 worker
+
+[1/14] e2e/roles.spec.ts:20:7 › student: signs in, sees its own navigation and loads its screens
+[2/14] e2e/roles.spec.ts:20:7 › instructor: signs in, sees its own navigation and loads its screens
+[3/14] e2e/roles.spec.ts:20:7 › teaching_assistant: signs in, sees its own navigation and loads its screens
+[4/14] e2e/roles.spec.ts:20:7 › coordinator: signs in, sees its own navigation and loads its screens
+[5/14] e2e/roles.spec.ts:20:7 › department_head: signs in, sees its own navigation and loads its screens
+[6/14] e2e/roles.spec.ts:20:7 › advisor: signs in, sees its own navigation and loads its screens
+[7/14] e2e/roles.spec.ts:20:7 › parent: signs in, sees its own navigation and loads its screens
+[8/14] e2e/roles.spec.ts:20:7 › registrar: signs in, sees its own navigation and loads its screens
+[9/14] e2e/roles.spec.ts:20:7 › admin: signs in, sees its own navigation and loads its screens
+[10/14] e2e/roles.spec.ts:20:7 › support: signs in, sees its own navigation and loads its screens
+[11/14] e2e/roles.spec.ts:45:5 › login page has no serious accessibility violations
+[12/14] e2e/roles.spec.ts:51:5 › the API refuses data without a session, whatever headers the browser sends
+[13/14] e2e/roles.spec.ts:56:5 › student settings, notifications and security tabs load live data
+[14/14] e2e/roles.spec.ts:72:5 › student sends a direct message from the Messages page
+  14 passed (1.3m)
