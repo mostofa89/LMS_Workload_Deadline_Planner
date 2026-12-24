@@ -495,6 +495,218 @@ def test_guardian_sees_shared_deadlines_only(client, world, db):  # type: ignore
     assert titles == ["Student: Shared"]
 
 
+def test_guardian_milestone_visibility(client, world, db):
+    project = make_assessment(
+        db,
+        world.s1,
+        kind="project",
+        title="Software Engineering Project",
+        due=utcnow() + timedelta(days=30),
+    )
+
+    response = client.post(
+        f"{API}/assessments/{project.id}/milestones",
+        headers=hdr(world, world.instructor),
+        json={
+            "title": "Project Proposal",
+            "due_at": (utcnow() + timedelta(days=5)).isoformat(),
+        },
+    )
+
+    assert response.status_code == 201
+
+    headers = world.h(world.guardian)
+
+    def milestone_titles():
+        response = client.get(
+            f"{API}/app/calendar-events",
+            headers=headers,
+        )
+
+        assert response.status_code == 200
+
+        return [
+            event["title"]
+            for event in response.json()
+            if event["title"].endswith("Project Proposal")
+        ]
+
+    # Case 1: No guardian link
+    assert milestone_titles() == []
+
+    # Case 2: Guardian linked without student consent
+    link = world.link(
+        consent=False,
+        fields=["deadlines"],
+    )
+
+    assert milestone_titles() == []
+
+    # Case 3: Consent given, but deadlines not shared
+    link.student_consented_at = utcnow()
+    link.permitted_fields = ["workload_level"]
+    db.flush()
+
+    assert milestone_titles() == []
+
+    # Case 4: Consent given and deadlines shared
+    link.permitted_fields = ["deadlines"]
+    db.flush()
+
+    assert milestone_titles() == ["Student: Project Proposal"]
+
+
+
+
+def test_calendar_includes_project_milestones(client, world, db):
+
+
+    project = make_assessment(
+        db,
+        world.s1,
+        kind="project",
+        title="Software Engineering Project",
+        due=utcnow() + timedelta(days=30)
+    )
+
+    response = client.post(
+        f"{API}/assessments/{project.id}/milestones",
+        headers=hdr(world, world.instructor),
+        json={
+            "title": "Project Proposal",
+            "due_at": (utcnow() + timedelta(days=5)).isoformat()
+        }
+    )
+
+    assert response.status_code == 201
+
+    events = client.get(
+        f"{API}/app/calendar-events",
+        headers=world.h(world.student)
+    ).json()
+
+    assert any(
+        event["title"] == "Project Proposal"
+        for event in events
+    )
+
+
+
+
+
+def test_calendar_milestone_visibility(client, world, db):
+    project = make_assessment(
+        db,
+        world.s1,
+        kind="project",
+        title="Private Course Project",
+        due=utcnow() + timedelta(days=30),
+    )
+
+    response = client.post(
+        f"{API}/assessments/{project.id}/milestones",
+        headers=hdr(world, world.instructor),
+        json={
+            "title": "Project Design",
+            "due_at": (utcnow() + timedelta(days=5)).isoformat(),
+        },
+    )
+
+    assert response.status_code == 201
+
+    for user in [world.student, world.instructor]:
+        response = client.get(
+            f"{API}/app/calendar-events",
+            headers=world.h(user),
+        )
+
+        assert response.status_code == 200
+        assert any(
+            event["title"] == "Project Design"
+            for event in response.json()
+        )
+
+    for user in [
+        world.other_student,
+        world.instructor2,
+        world.foreign,
+    ]:
+        response = client.get(
+            f"{API}/app/calendar-events",
+            headers=world.h(user),
+        )
+
+        assert response.status_code == 200
+        assert not any(
+            event["title"] == "Project Design"
+            for event in response.json()
+        )
+
+
+
+def test_calendar_ics_includes_milestones(client, world, db):
+    project = make_assessment(
+        db,
+        world.s1,
+        kind="project",
+        title="Software Engineering Project",
+        due=utcnow() + timedelta(days=30),
+    )
+
+    due_at = utcnow() + timedelta(days=5)
+
+    response = client.post(
+        f"{API}/assessments/{project.id}/milestones",
+        headers=hdr(world, world.instructor),
+        json={
+            "title": "ICS Project Proposal",
+            "due_at": due_at.isoformat(),
+        },
+    )
+
+    assert response.status_code == 201
+
+    # Enrolled student exports calendar
+    response = client.get(
+        f"{API}/calendar/export.ics",
+        headers=world.h(world.student),
+    )
+
+    assert response.status_code == 200
+    assert "BEGIN:VCALENDAR" in response.text
+    assert "ICS Project Proposal" in response.text
+    assert response.headers["content-type"].startswith("text/calendar")
+
+    milestone_event = next(
+        event
+        for event in response.text.split("BEGIN:VEVENT")
+        if "ICS Project Proposal" in event
+    )
+
+    assert f"DTSTART:{due_at.strftime('%Y%m%dT%H%M%SZ')}" in milestone_event
+
+    # Unauthorized users cannot export the milestone
+    for user in [world.other_student, world.instructor2, world.foreign, world.guardian]:
+        response = client.get(
+            f"{API}/calendar/export.ics",
+            headers=world.h(user),
+        )
+
+        assert response.status_code == 200
+        assert "ICS Project Proposal" not in response.text
+
+    # Guardian receives permission to view deadlines
+    world.link(fields=["deadlines"])
+
+    response = client.get(
+        f"{API}/calendar/export.ics",
+        headers=world.h(world.guardian),
+    )
+
+    assert response.status_code == 200
+    assert "Student: ICS Project Proposal" in response.text
+
+
 # ============================================================
 # FEATURE 07: DEADLINE EXTENSION WORKFLOW
 # ============================================================

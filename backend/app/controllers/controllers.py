@@ -2773,8 +2773,45 @@ def calendar_events(db: Session, p: Principal) -> list[dict[str, Any]]:
         if x["state"] == "published"
     ]
     events += _exam_events(db, p, now) + _study_block_events(db, p, now) + _guardian_events(db, p, now)
+    events += _milestone_events(db, p, now)
     return sorted(events, key=lambda e: e["start"] or "")
+def _milestone_events(
+    db: Session,
+    p: Principal,
+    now: datetime
+) -> list[dict[str, Any]]:
 
+    stmt = (
+        select(Milestone, Assessment, Section)
+        .join(Assessment, Assessment.id == Milestone.assessment_id)
+        .join(Section, Section.id == Assessment.section_id)
+        .where(
+            Assessment.institution_id == p.institution_id,
+            Assessment.kind == "project",
+            Assessment.state == "published",
+            Assessment.canceled_at.is_(None),
+            Assessment.section_id.in_(
+                readable_section_ids_stmt(p, "assessment.read")
+            )
+        )
+        .options(selectinload(Section.course))
+    )
+
+    return [
+        {
+            "id": f"m-{m.id}",
+            "title": m.title,
+            "type": "project_milestone",
+            "courseId": str(sec.id),
+            "courseCode": sec.course.code,
+            "courseColor": sec.course.color,
+            "start": iso(m.due_at),
+            "allDay": False,
+            "status": event_status(m.due_at, False, now),
+            "description": m.deliverable or f"Milestone for {a.title}",
+        }
+        for m, a, sec in db.execute(stmt)
+    ]
 
 def _exam_events(db: Session, p: Principal, now: datetime) -> list[dict[str, Any]]:
     stmt = (
@@ -2831,6 +2868,50 @@ def _study_block_events(db: Session, p: Principal, now: datetime) -> list[dict[s
     ]
 
 
+def _guardian_milestone_events(
+    db: Session,
+    p: Principal,
+    student: User,
+    now: datetime,
+) -> list[dict[str, Any]]:
+
+    if student.institution_id != p.institution_id:
+        return []
+
+    stmt = (
+        select(Milestone, Section)
+        .join(Assessment, Assessment.id == Milestone.assessment_id)
+        .join(Section, Section.id == Assessment.section_id)
+        .where(
+            Assessment.institution_id == p.institution_id,
+            Assessment.kind == "project",
+            Assessment.state == "published",
+            Assessment.canceled_at.is_(None),
+            Assessment.section_id.in_(
+                enrolled_section_ids_stmt(student.id)
+            ),
+            Milestone.due_at >= now - timedelta(days=30),
+            Milestone.due_at < now + timedelta(days=120),
+        )
+        .options(selectinload(Section.course))
+    )
+
+    return [
+        {
+            "id": f"g-{student.id.hex[:8]}-m-{m.id}",
+            "title": f"{student.full_name.split(' ')[0]}: {m.title}",
+            "type": "project_milestone",
+            "courseId": str(sec.course_id),
+            "courseCode": sec.course.code,
+            "courseColor": sec.course.color,
+            "start": iso(m.due_at),
+            "allDay": False,
+            "status": "upcoming" if m.due_at > now else "submitted",
+            "description": f"Deadline for {student.full_name}",
+        }
+        for m, sec in db.execute(stmt)
+    ]
+
 def _guardian_events(db: Session, p: Principal, now: datetime) -> list[dict[str, Any]]:
     if not p.has("guardian.read_linked"):
         return []
@@ -2844,6 +2925,8 @@ def _guardian_events(db: Session, p: Principal, now: datetime) -> list[dict[str,
         fields = guardian_fields(db, p, student.id)
         if not fields or "deadlines" not in fields:
             continue
+        out.extend(_guardian_milestone_events(db, p, student, now))
+        
         items = student_work_items(db, [student], now - timedelta(days=30), now + timedelta(days=120))[student.id]
         colors = dict(
             db.execute(
