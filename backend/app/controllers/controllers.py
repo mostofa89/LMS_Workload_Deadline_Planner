@@ -3737,13 +3737,25 @@ def save_milestone(
     if milestone_id and milestone is None:
         raise NotFound()
     a = h.assessment_or_404(db, p, milestone.assessment_id if milestone else assessment_id)  # type: ignore[arg-type]
+    
     require_section(db, p, "assessment.update", a.section_id)
+    section = db.get(Section, a.section_id)
+    if section is None :
+        raise NotFound()
+    ensure_writable(db, section)
+    
     if a.kind != "project":
         raise ValidationFailed("Milestones are available for projects.")
     if fields["due_at"] > a.due_at:
         raise ValidationFailed("A milestone must be due on or before the project's due date.")
+
+    
     depends_on = fields.pop("depends_on")
+    if len(depends_on) != len(set(depends_on)):
+        raise ValidationFailed("Duplicate milestone dependencies are not allowed.")
     siblings = [m.id for m in a.milestones]
+
+    
     if not set(depends_on) <= set(siblings) or (milestone and milestone.id in depends_on):
         raise ValidationFailed("Dependencies must be other milestones of the same project.")
     if milestone is None:
