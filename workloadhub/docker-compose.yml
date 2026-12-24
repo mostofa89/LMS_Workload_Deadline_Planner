@@ -1,0 +1,87 @@
+# Local and single-host production-like environment.
+# Copy .env.example to .env and replace every placeholder first.
+#
+#   db             PostgreSQL 16 (also the job ledger: no broker, no Redis)
+#   migrate        one-shot: alembic upgrade head, then sync the built-in roles
+#   api            FastAPI (REST) behind the web container
+#   worker         python -m app.worker: emails, reminders, scheduled publishing, reports, model training
+#   web            Next.js (standalone) web UI; proxies /api/* to the api service
+#   proxy          Caddy: the only published port; security headers
+name: workloadhub
+
+x-backend: &backend
+  build: ./backend
+  image: workloadhub-backend:local
+  env_file: .env
+  environment:
+    LMS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    LMS_MODEL_DIR: /var/lib/lms/models
+  volumes:
+    - lms_files:/var/lib/lms
+  depends_on:
+    migrate: { condition: service_completed_successfully }
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:16.6-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes: [pg_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed roles"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    <<: *backend
+    expose: ["8000"]
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    healthcheck: { disable: true }
+
+  web:
+    build:
+      context: ./frontend
+      args: { BACKEND_ORIGIN: "http://api:8000" }
+    image: workloadhub-web:local
+    expose: ["3000"]
+    depends_on: [api]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+  proxy:
+    image: caddy:2.8.4-alpine
+    ports: ["${WEB_PORT:-8080}:8080"]
+    volumes:
+      - ./ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [web, api]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    restart: unless-stopped
+
+volumes:
+  pg_data:
+  lms_files:
+  caddy_data:

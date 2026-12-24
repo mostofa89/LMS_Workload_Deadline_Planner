@@ -1,0 +1,60 @@
+ML offline evaluation - SYNTHETIC data only (synthetic data section of app/ml.py); not evidence of real-world accuracy.
+Protocol: 80/20 split, GridSearchCV on train split, single held-out evaluation; seed fixed.
+
+== risk: selected logistic_regression  (train 2400 / test 600, 26.8s)
+   best params: {"C": 0.1}
+   held-out metrics: {"per_class": {"low": {"precision": 0.9302, "recall": 0.7778, "f1": 0.8472, "support": 360}, "medium": {"precision": 0.5025, "recall": 0.6667, "f1": 0.5731, "support": 150}, "high": {"precision": 0.71, "recall": 0.7889, "f1": 0.7474, "support": 90}}, "macro_f1": 0.7225, "roc_auc_ovr_macro": 0.9112, "pr_auc_macro": 0.7942, "pr_auc_high": 0.8796}
+   activation gate: PASS 
+
+== effort: selected random_forest_regressor  (train 2400 / test 600, 37.3s)
+   best params: {"max_depth": null, "min_samples_leaf": 5, "n_estimators": 200}
+   held-out metrics: {"mae": 1.9258, "rmse": 3.2489, "r2": 0.9037, "baseline_instructor_estimate": {"mae": 2.9327, "rmse": 5.489, "r2": 0.7253}}
+   activation gate: PASS 
+
+== forecast: selected gradient_boosting_regressor+logistic_regression  (train 2400 / test 600, 22.6s)
+   best params: {"regressor": {"learning_rate": 0.05, "max_depth": 3, "n_estimators": 300}, "classifier": {"C": 10.0}}
+   held-out metrics: {"weekly_hours": {"mae": 2.2022, "rmse": 3.1872, "r2": 0.9071}, "baseline_scheduled_hours": {"mae": 3.8114, "rmse": 5.7357, "r2": 0.6993}, "overload": {"precision": 0.8675, "recall": 0.8727, "f1": 0.8701, "roc_auc": 0.975, "brier": 0.0553, "positive_rate": 0.275}}
+   activation gate: PASS 
+
+== estimation: selected huber_calibration  (train 2400 / test 600, 0.3s)
+   best params: {"epsilon": 1.2}
+   held-out metrics: {"mae": 1.9287, "rmse": 3.6366, "r2": 0.8573, "baseline_instructor_estimate": {"mae": 2.6859, "rmse": 5.2957, "r2": 0.6975}, "median_actual_over_estimate_by_kind": {"assignment": 1.03, "exam": 0.987, "lab": 1.365, "presentation": 1.222, "project": 1.552, "quiz": 0.976}}
+   activation gate: PASS 
+
+== triage: selected tfidf+logistic_regression  (train 2400 / test 600, 3.8s)
+   best params: {"category": {"C": 10.0}, "priority": {"C": 1.0}}
+   held-out metrics: {"category": {"macro_f1": 0.9568, "accuracy": 0.9583}, "priority": {"macro_f1": 0.9281, "accuracy": 0.9383}}
+   activation gate: PASS 
+
+
+# Model 5 (added with the per-role ML insights) - same protocol, 2026-11-04
+== triage: selected tfidf+logistic_regression (train 2400 / test 600, 3.6s)
+   held-out metrics: {"category": {"macro_f1": 0.9568, "accuracy": 0.9583}, "priority": {"macro_f1": 0.9281, "accuracy": 0.9383}}
+   activation gate: PASS
+
+# Models 6-10: one dedicated model per role - same protocol (full grids, 3000 rows each), 2026-11-05
+== grading (role: teaching_assistant): selected gradient_boosting_regressor (train 2400 / test 600, 44.9s)
+   best params: {"learning_rate": 0.05, "max_depth": 3, "n_estimators": 300}
+   held-out metrics: {"mae": 3.3496, "rmse": 4.6514, "r2": 0.8272, "baseline": {"name": "median minutes for the assessment type", "mae": 5.5605, "rmse": 7.3817, "r2": 0.5649}}
+   activation gate: PASS
+
+== extension_demand (role: course_coordinator): selected hist_gradient_boosting_poisson (train 2400 / test 600, 55.7s)
+   best params: {"learning_rate": 0.1, "max_depth": 3}
+   held-out metrics: {"mae": 2.0867, "rmse": 5.3281, "r2": 0.5997, "baseline": {"name": "median rate for the assessment type", "mae": 2.8791, "rmse": 8.2018, "r2": 0.0513}}
+   activation gate: PASS
+
+== week_pressure (role: guardian): selected logistic_regression (train 2400 / test 600, 4.0s)
+   best params: {"C": 1.0}
+   held-out metrics: {"roc_auc": 0.9023, "pr_auc": 0.8722, "precision": 0.8361, "recall": 0.7391, "f1": 0.7846, "brier": 0.1308, "positive_rate": 0.46, "baseline": {"name": "rule: scheduled hours > 20", "roc_auc": 0.7972, "pr_auc": 0.7262, "precision": 0.8292, "recall": 0.721, "f1": 0.7713, "brier": 0.1967, "positive_rate": 0.46}}
+   activation gate: PASS
+
+== exam_slot (role: registrar): selected logistic_regression (train 2400 / test 600, 4.8s)
+   best params: {"C": 10.0}
+   held-out metrics: {"roc_auc": 0.8141, "pr_auc": 0.8077, "precision": 0.7449, "recall": 0.6487, "f1": 0.6935, "brier": 0.1738, "positive_rate": 0.465, "baseline": {"name": "rule: weighted overlap score", "roc_auc": 0.796, "pr_auc": 0.7928, "precision": 0.8385, "recall": 0.3907, "f1": 0.533, "brier": 0.2006, "positive_rate": 0.465}}
+   activation gate: PASS
+
+== login_anomaly (role: system_admin): selected isolation_forest (train 2400 / test 600, 2.8s)
+   best params: {"contamination": 0.06, "n_estimators": 300}
+   held-out metrics: {"roc_auc": 0.9907, "pr_auc": 0.826, "precision_at_k": 0.7083, "flagged_precision": 0.55, "flagged_recall": 0.9167, "flagged_f1": 0.6875, "anomaly_rate": 0.04, "alert_rate": 0.0667, "baseline": {"name": "rule: fixed thresholds", "roc_auc": 0.8333, "pr_auc": 0.317, "precision": 0.3714, "recall": 0.5417, "f1": 0.4407, "brier": 0.0322, "positive_rate": 0.04}}
+   activation gate: PASS
+

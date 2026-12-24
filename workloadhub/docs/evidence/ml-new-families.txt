@@ -1,0 +1,6 @@
+Held-out (20 %) metrics, seed 7, full grid. Data: synthetic.
+- deadline_miss: hist_gradient_boosting (2400/600 rows) | roc_auc=0.885, pr_auc=0.578, brier=0.088 | baseline roc_auc=0.774, pr_auc=0.419, precision=0.529, recall=0.614, f1=0.568, brier=0.114, positive_rate=0.147 | gate PASS
+- clash_day: logistic_regression (2400/600 rows) | roc_auc=0.864, pr_auc=0.763, brier=0.118 | baseline roc_auc=0.837, pr_auc=0.677, precision=0.836, recall=0.561, f1=0.671, brier=0.121, positive_rate=0.273 | gate PASS
+- course_performance: linear_regression (2400/600 rows) | r2=0.807, mae=2.816 | baseline mae=7.950, rmse=9.504, r2=-0.416 | gate PASS
+- ticket_load: linear_regression (578/145 rows) | r2=0.291, mae=3.028 | baseline mae=4.690, rmse=6.045, r2=-0.727 | gate PASS
+- resolution_time: random_forest_regressor (2400/600 rows) | r2=0.739, mae=7.367 | baseline mae=10.839, rmse=16.797, r2=0.436 | gate PASS
