@@ -963,6 +963,300 @@ def test_milestones_with_dependencies(client, world, db):  # type: ignore[no-unt
     assert len(client.get(f"{API}/assessments/{project.id}/milestones", headers=world.h(world.student)).json()) == 2
 
 
+def test_milestone_rejects_duplicate_dependencies(client, world, db):
+    project = make_assessment(
+        db,
+        world.s1,
+        kind="project",
+        due=utcnow() + timedelta(days=30),
+    )
+
+    headers = hdr(world, world.instructor)
+    endpoint = f"{API}/assessments/{project.id}/milestones"
+
+    # Create the first milestone
+    response = client.post(
+        endpoint,
+        headers=headers,
+        json={
+            "title": "Proposal",
+            "due_at": (utcnow() + timedelta(days=5)).isoformat(),
+        },
+    )
+
+    assert response.status_code == 201
+
+    proposal_id = response.json()[0]["id"]
+
+    # Attempt to create a duplicate dependency
+    response = client.post(
+        endpoint,
+        headers=headers,
+        json={
+            "title": "Design",
+            "due_at": (utcnow() + timedelta(days=10)).isoformat(),
+            "depends_on": [proposal_id, proposal_id],
+        },
+    )
+
+    assert response.status_code == 422
+
+    # Verify that no invalid milestone was created
+    response = client.get(endpoint, headers=headers)
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+
+def test_milestone_rejects_invalid_dependencies(client, world, db):
+    project = make_assessment(
+        db,
+        world.s1,
+        kind="project",
+        due=utcnow() + timedelta(days=30),
+    )
+
+    other_project = make_assessment(
+        db,
+        world.s1,
+        kind="project",
+        due=utcnow() + timedelta(days=30),
+    )
+
+    headers = hdr(world, world.instructor)
+    endpoint = f"{API}/assessments/{project.id}/milestones"
+
+    body = {
+        "title": "Proposal",
+        "due_at": (utcnow() + timedelta(days=5)).isoformat(),
+    }
+
+    # Create a milestone in the first project
+    response = client.post(endpoint, headers=headers, json=body)
+    assert response.status_code == 201
+    milestone_id = response.json()[0]["id"]
+
+    # Create a milestone in another project
+    response = client.post(
+        f"{API}/assessments/{other_project.id}/milestones",
+        headers=headers,
+        json=body,
+    )
+
+    assert response.status_code == 201
+    other_id = response.json()[0]["id"]
+
+    # Reject unknown and cross-project dependencies
+    for dependency in [str(uuid.uuid4()), other_id]:
+        response = client.post(
+            endpoint,
+            headers=headers,
+            json={
+                **body,
+                "title": "Invalid Milestone",
+                "depends_on": [dependency],
+            },
+        )
+
+        assert response.status_code == 422
+
+    # Reject dependency on itself
+    response = client.put(
+        f"{API}/milestones/{milestone_id}",
+        headers=headers,
+        json={
+            **body,
+            "depends_on": [milestone_id],
+        },
+    )
+
+    assert response.status_code == 422
+
+    # Verify original milestone remains unchanged
+    response = client.get(endpoint, headers=headers)
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["depends_on"] == []
+
+
+
+def test_milestone_deadline_on_edit(client, world, db):
+    project_due = utcnow() + timedelta(days=30)
+
+    project = make_assessment(
+        db,
+        world.s1,
+        kind="project",
+        due=project_due,
+    )
+
+    headers = hdr(world, world.instructor)
+    endpoint = f"{API}/assessments/{project.id}/milestones"
+
+    # Accept a milestone due exactly on the project deadline
+    response = client.post(
+        endpoint,
+        headers=headers,
+        json={
+            "title": "Final Phase",
+            "due_at": project_due.isoformat(),
+        },
+    )
+
+    assert response.status_code == 201
+
+    milestone = response.json()[0]
+    milestone_id = milestone["id"]
+
+    # Attempt to move the milestone beyond the project deadline
+    response = client.put(
+        f"{API}/milestones/{milestone_id}",
+        headers=headers,
+        json={
+            "title": "Invalid Update",
+            "due_at": (project_due + timedelta(days=1)).isoformat(),
+        },
+    )
+
+    assert response.status_code == 422
+
+    # Verify the original milestone was not modified
+    response = client.get(endpoint, headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()[0]["title"] == "Final Phase"
+    assert response.json()[0]["due_at"] == milestone["due_at"]
+
+
+
+def test_milestone_access_permissions(client, world, db):
+    project = make_assessment(
+        db,
+        world.s1,
+        kind="project",
+        due=utcnow() + timedelta(days=30),
+    )
+
+    endpoint = f"{API}/assessments/{project.id}/milestones"
+
+    body = {
+        "title": "Proposal",
+        "due_at": (utcnow() + timedelta(days=5)).isoformat(),
+    }
+
+    # Assigned instructor creates a milestone
+    response = client.post(
+        endpoint,
+        headers=hdr(world, world.instructor),
+        json=body,
+    )
+
+    assert response.status_code == 201
+
+    milestone_id = response.json()[0]["id"]
+    edit_endpoint = f"{API}/milestones/{milestone_id}"
+
+    # Authorized users can read milestones
+    for user in [world.student, world.instructor, world.ta]:
+        response = client.get(
+            endpoint,
+            headers=world.h(user),
+        )
+
+        assert response.status_code == 200
+
+    # Students and read-only TAs cannot create or edit
+    for user in [world.student, world.ta]:
+        headers = hdr(world, user)
+
+        assert client.post(
+            endpoint, headers=headers, json=body
+        ).status_code == 403
+
+        assert client.put(
+            edit_endpoint, headers=headers, json=body
+        ).status_code == 403
+
+    # Users outside the course scope cannot access milestones
+    for user in [
+        world.other_student,
+        world.instructor2,
+        world.foreign,
+    ]:
+        headers = hdr(world, user)
+
+        assert client.get(
+            endpoint, headers=headers
+        ).status_code == 404
+
+        assert client.post(
+            endpoint, headers=headers, json=body
+        ).status_code == 404
+
+        assert client.put(
+            edit_endpoint, headers=headers, json=body
+        ).status_code == 404
+
+def test_milestones_are_read_only_in_archived_term(client, world, db):
+    project = make_assessment(
+        db,
+        world.s1,
+        kind="project",
+        due=utcnow() + timedelta(days=30),
+    )
+
+    headers = hdr(world, world.instructor)
+    endpoint = f"{API}/assessments/{project.id}/milestones"
+
+    body = {
+        "title": "Proposal",
+        "due_at": (utcnow() + timedelta(days=5)).isoformat(),
+    }
+
+    # Create a milestone before archiving
+    response = client.post(
+        endpoint,
+        headers=headers,
+        json=body,
+    )
+
+    assert response.status_code == 201
+    milestone_id = response.json()[0]["id"]
+
+    # Archive the academic term
+    response = client.post(
+        f"{API}/terms/{world.term.id}/archive",
+        headers=hdr(world, world.registrar),
+    )
+
+    assert response.status_code == 200
+
+    # Existing milestones remain readable
+    assert client.get(
+        endpoint, headers=headers
+    ).status_code == 200
+
+    # Creating new milestones is prohibited
+    response = client.post(
+        endpoint,
+        headers=headers,
+        json={**body, "title": "New Milestone"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "TERM_ARCHIVED"
+
+    # Editing existing milestones is prohibited
+    response = client.put(
+        f"{API}/milestones/{milestone_id}",
+        headers=headers,
+        json={**body, "title": "Modified Proposal"},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "TERM_ARCHIVED"
+
+
 # ============================================================
 # FEATURE 10: TASK EFFORT ESTIMATION
 # ============================================================
