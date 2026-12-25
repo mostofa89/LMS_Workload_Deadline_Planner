@@ -1,0 +1,20 @@
+# Load test evidence (2026-11-03, PREVIOUS build at schema revision 0002; not re-run for this build)
+Machine: 2 vCPU container shared by PostgreSQL 16, Redis, the API and the load generator.
+Data: ops/load_seed.py (2,000 students, 60 sections, 600 assessments). Think time 0.5-1.5 s.
+Pool: LMS_DB_POOL_SIZE=5, LMS_DB_MAX_OVERFLOW=5 per process.
+
+## Run A: uvicorn --workers 2
+virtual users=50 duration=60s requests=1312 throughput=21.9 req/s
+endpoint                                    n   err      p50      p95      p99     mean  (ms)
+/api/v1/assessments                       336     0     1489     3263     4424     1609
+/api/v1/calendar                          317     0     1046     2520     3344     1183
+/api/v1/workload/dashboard                331     0      848     2075     2551      948
+/api/v1/workload/heatmap                  328     0      833     2006     2680      938
+
+## Run B: uvicorn --workers 4 (oversubscribed on 2 vCPU)
+virtual users=50 duration=60s requests=1186 throughput=19.8 req/s
+endpoint                                    n   err      p50      p95      p99     mean  (ms)
+/api/v1/assessments                       320     0     2210     3456     4262     1721
+/api/v1/calendar                          261     0     1725     2814     3400     1371
+/api/v1/workload/dashboard                288     0     1568     2560     3585     1221
+/api/v1/workload/heatmap                  317     0     1615     2484     3852     1252
