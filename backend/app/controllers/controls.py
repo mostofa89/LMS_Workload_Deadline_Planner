@@ -1537,9 +1537,7 @@ def update_permission_override(
 
 
 def revoke_role(db: Session, actor: Any, user_id: uuid.UUID, grant_id: uuid.UUID) -> None:
-    target = db.get(User, user_id)
-    if target is None or target.institution_id != actor.institution_id:
-        raise NotFound("We couldn't find that user.")
+    target = user_in_institution(db, actor, user_id)
     grant = db.get(UserRole, grant_id)
     if grant is None or grant.user_id != target.id:
         raise NotFound("We couldn't find that role assignment.")
