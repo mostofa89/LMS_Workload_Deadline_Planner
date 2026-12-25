@@ -1467,6 +1467,20 @@ def list_permission_overrides(db: Session, institution_id: uuid.UUID | None) -> 
     return {row.role_key: dict(row.overrides or {}) for row in rows}
 
 
+def _reset_override(db: Session, actor: Any, role_key: str, existing: PermissionOverride) -> None:
+    db.delete(existing)
+    record(
+        db,
+        "access.permission_override_reset",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Permission overrides reset for role '{role_key}'",
+    )
+    db.commit()
+
+
 def update_permission_override(
     db: Session,
     actor: Any,
@@ -1493,17 +1507,7 @@ def update_permission_override(
     )
     if reset:
         if existing is not None:
-            db.delete(existing)
-            record(
-                db,
-                "access.permission_override_reset",
-                category="access",
-                actor_id=actor.id,
-                institution_id=actor.institution_id,
-                ip=getattr(actor, "ip", None),
-                summary=f"Permission overrides reset for role '{role_key}'",
-            )
-            db.commit()
+            _reset_override(db, actor, role_key, existing)
         return None
 
     check_caps_known(set(overrides.keys()))
