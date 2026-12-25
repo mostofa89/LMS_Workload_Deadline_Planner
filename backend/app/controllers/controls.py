@@ -1947,6 +1947,45 @@ def _active_students(
     return students, section_students
 
 
+def _spread_effort(
+    rows: Any, section_students: dict[uuid.UUID, set[uuid.UUID]], days: list[date], spread: int, tz: Any
+) -> tuple[dict[date, dict[uuid.UUID, float]], dict[date, dict[uuid.UUID, dict]]]:
+    """Hours per day and student, and the tasks of each day."""
+    first, last = days[0], days[-1]
+    hours_by_day: dict[date, dict[uuid.UUID, float]] = defaultdict(lambda: defaultdict(float))
+    task_days: dict[date, dict[uuid.UUID, dict]] = defaultdict(dict)
+    task_students: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    task_rows: dict[uuid.UUID, tuple[Assessment, Course]] = {}
+    for assessment, course, section_id in rows:
+        task_rows[assessment.id] = (assessment, course)
+        task_students[assessment.id].update(section_students.get(section_id, set()))
+
+    for assessment_id, (assessment, course) in task_rows.items():
+        members = task_students[assessment_id]
+        member_count = max(1, len(members))
+        due = as_utc(assessment.due_at)
+        assert due is not None
+        due_day = due.astimezone(tz).date()
+        effort_each = max(0.0, float(assessment.estimated_hours or 0.0))
+        daily_each = effort_each / spread
+        task = {
+            "id": str(assessment.id),
+            "title": assessment.title,
+            "course_code": course.code,
+            "course_title": course.title,
+            "hours": round(daily_each * member_count, 2),
+            "hours_per_student": round(daily_each, 2),
+            "due_at": due.isoformat(),
+        }
+        for offset in range(spread):
+            day = due_day - timedelta(days=offset)
+            if first <= day <= last:
+                for sid in members:
+                    hours_by_day[day][sid] += daily_each
+                task_days[day][assessment_id] = task
+    return hours_by_day, task_days
+
+
 def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self_only: bool) -> list[dict]:
     if not days:
         return []
@@ -1980,37 +2019,7 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
         .order_by(Assessment.due_at)
     ).all()
 
-    hours_by_day: dict[date, dict[uuid.UUID, float]] = defaultdict(lambda: defaultdict(float))
-    task_days: dict[date, dict[uuid.UUID, dict]] = defaultdict(dict)
-    task_students: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
-    task_rows: dict[uuid.UUID, tuple[Assessment, Course]] = {}
-    for assessment, course, section_id in rows:
-        task_rows[assessment.id] = (assessment, course)
-        task_students[assessment.id].update(section_students.get(section_id, set()))
-
-    for assessment_id, (assessment, course) in task_rows.items():
-        members = task_students[assessment_id]
-        member_count = max(1, len(members))
-        due = as_utc(assessment.due_at)
-        assert due is not None
-        due_day = due.astimezone(tz).date()
-        effort_each = max(0.0, float(assessment.estimated_hours or 0.0))
-        daily_each = effort_each / spread
-        task = {
-            "id": str(assessment.id),
-            "title": assessment.title,
-            "course_code": course.code,
-            "course_title": course.title,
-            "hours": round(daily_each * member_count, 2),
-            "hours_per_student": round(daily_each, 2),
-            "due_at": due.isoformat(),
-        }
-        for offset in range(spread):
-            day = due_day - timedelta(days=offset)
-            if first <= day <= last:
-                for sid in members:
-                    hours_by_day[day][sid] += daily_each
-                task_days[day][assessment_id] = task
+    hours_by_day, task_days = _spread_effort(rows, section_students, days, spread, tz)
 
     # Cards contribute once on their deadline. Other team members see the milestone
     # without inheriting the assignee's estimated hours.
