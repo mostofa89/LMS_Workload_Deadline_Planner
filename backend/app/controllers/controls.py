@@ -256,10 +256,7 @@ def signup(
     invite: GuardianInvite | None = None
 
     if profile.account_type in ("student", "staff"):
-        key_row = _redeem_registration_key(
-            db, profile.account_type, profile.registration_key, profile.role_key, profile.institution_id,
-            email, guess_keys, now
-        )
+        key_row = _redeem_registration_key(db, profile, email, guess_keys, now)
         inst_id = key_row.institution_id
     elif profile.account_type == "parent":
         invite, inst_id = _redeem_guardian_invite(db, profile.guardian_code, guess_keys, now)
@@ -316,23 +313,16 @@ def signup(
 
 
 def _redeem_registration_key(
-    db: Session,
-    account_type: str,
-    registration_key: str | None,
-    role_key: str | None,
-    institution_id: uuid.UUID | None,
-    email: str,
-    guess_keys: throttle.ThrottleKeys,
-    now: datetime,
+    db: Session, profile: SignupProfile, email: str, guess_keys: throttle.ThrottleKeys, now: datetime
 ) -> RegistrationKey:
     """The student or staff key, locked and checked against the form and the institution's sign-up
     settings. A key that doesn't work counts as a guess."""
-    if not registration_key:
+    if not profile.registration_key:
         raise ValidationFailed("Enter the registration key from your institution.",
                                code="REGISTRATION_KEY_REQUIRED")
     key_row = db.scalar(
         select(RegistrationKey)
-        .where(RegistrationKey.key_hash == registration_key_digest(registration_key))
+        .where(RegistrationKey.key_hash == registration_key_digest(profile.registration_key))
         .with_for_update()
     )
     if (
@@ -344,17 +334,17 @@ def _redeem_registration_key(
         throttle.register_failure(db, guess_keys, now)
         db.commit()
         raise signup_rejected()
-    if account_type == "student":
+    if profile.account_type == "student":
         if key_row.role_key != "student":
             raise ValidationFailed("That key is for a staff role. Choose the staff account type.",
                                    code="ROLE_KEY_MISMATCH")
     else:
-        if key_row.role_key == "student" or (role_key is not None and role_key != key_row.role_key):
+        if key_row.role_key == "student" or (profile.role_key is not None and profile.role_key != key_row.role_key):
             raise ValidationFailed("That signup key is for a different role.", code="ROLE_KEY_MISMATCH")
     inst_id = key_row.institution_id
-    if institution_id is not None and institution_id != inst_id:
+    if profile.institution_id is not None and profile.institution_id != inst_id:
         raise PermissionDenied("This key isn't valid for the selected institution.", code="INSTITUTION_MISMATCH")
-    if account_type == "student":
+    if profile.account_type == "student":
         if not institution_setting(db, inst_id, "signup.student_open"):
             raise PermissionDenied("Student sign-up is closed for this institution.",
                                    code="STUDENT_SIGNUP_CLOSED")
