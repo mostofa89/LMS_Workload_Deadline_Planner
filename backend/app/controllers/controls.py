@@ -2902,17 +2902,25 @@ def attach_file(db, p, board_id, card_id, upload):
     return {"id": file.id, "filename": name}
 
 
-def card_file(db, p, board_id, card_id, attachment_id, remove=False):
-    board, card = _board_and_card(db, p, board_id, card_id, edit=remove)
+def _attachment(db, card, attachment_id):
     file = db.scalar(select(CardAttachment).where(
         CardAttachment.id == attachment_id, CardAttachment.card_id == card.id
     ))
     if file is None:
         raise NotFound("Attachment not found.")
-    if remove:
-        _activity(db, p, board, "file_removed", card, filename=file.filename, attachment_id=str(file.id))
-        db.delete(file)
     return file
+
+
+def card_file(db, p, board_id, card_id, attachment_id):
+    _, card = _board_and_card(db, p, board_id, card_id)
+    return _attachment(db, card, attachment_id)
+
+
+def remove_card_file(db, p, board_id, card_id, attachment_id):
+    board, card = _board_and_card(db, p, board_id, card_id, edit=True)
+    file = _attachment(db, card, attachment_id)
+    _activity(db, p, board, "file_removed", card, filename=file.filename, attachment_id=str(file.id))
+    db.delete(file)
 
 
 def _scheduled_cards(db, p, start, end):

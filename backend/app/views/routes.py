@@ -834,7 +834,7 @@ def download_file(board_id: uuid.UUID, card_id: uuid.UUID, attachment_id: uuid.U
 @boards.delete(FILE_PATH, status_code=204)
 def remove_file(board_id: uuid.UUID, card_id: uuid.UUID, attachment_id: uuid.UUID,
                 p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
-    controls.card_file(db, p, board_id, card_id, attachment_id, remove=True)
+    controls.remove_card_file(db, p, board_id, card_id, attachment_id)
     db.commit()
     return Response(status_code=204)
 
