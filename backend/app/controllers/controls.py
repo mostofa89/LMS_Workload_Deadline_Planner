@@ -3184,6 +3184,24 @@ def _count_signals(observations: list, since: datetime, now: datetime) -> Warnin
     return signals
 
 
+def _grade_declines(grades: dict[uuid.UUID, list[tuple[datetime, float]]]) -> int | None:
+    """In how many courses grades fell, or None if no course has two deadlines to compare."""
+    compared = declines = 0
+    for samples in grades.values():
+        # Compare averages for distinct due times so tied deadlines never imply a trend.
+        by_due = defaultdict(list)
+        for due, grade in samples:
+            by_due[due].append(grade)
+        if len(by_due) < 2:
+            continue
+        compared += 1
+        scores = [sum(values) / len(values) for _, values in sorted(by_due.items())]
+        size = len(scores) // 2
+        if sum(scores[:size]) / size - sum(scores[-size:]) / size >= 10:
+            declines += 1
+    return declines if compared else None
+
+
 def _student_warning(student_id, name, observations, since, now, institution_id):
     """Score distinct assessments by effective deadline, including approved extensions."""
     signals = _count_signals(observations, since, now)
@@ -3199,19 +3217,9 @@ def _student_warning(student_id, name, observations, since, now, institution_id)
         signals.available.add("low_tracking")
         if low_tracking:
             explanations["low_tracking"] = "Logged less than 25% of estimated hours across tracked assessments."
-    declines = 0
-    for samples in signals.grades.values():
-        # Compare averages for distinct due times so tied deadlines never imply a trend.
-        by_due = defaultdict(list)
-        for due, grade in samples:
-            by_due[due].append(grade)
-        if len(by_due) < 2:
-            continue
+    declines = _grade_declines(signals.grades)
+    if declines is not None:
         signals.available.add("grade_decline")
-        scores = [sum(values) / len(values) for _, values in sorted(by_due.items())]
-        size = len(scores) // 2
-        if sum(scores[:size]) / size - sum(scores[-size:]) / size >= 10:
-            declines += 1
     if declines:
         explanations["grade_decline"] = "Average grades fell by at least 10 percentage points within a course."
     if signals.requests >= 2:
