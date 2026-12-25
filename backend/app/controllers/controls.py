@@ -2342,6 +2342,25 @@ def _date_score(task: dict, candidate_at: datetime, load: TermLoad) -> float:
     return clashes * 100_000 + peak_ratio * 100 + weekly_peak_ratio
 
 
+def _suggest_date(task: dict, load: TermLoad) -> str | None:
+    """The best date within the allowed days, or None if none is better than the current one."""
+    alternatives = []
+    original = task["due_at"]
+    baseline = _date_score(task, original, load)
+    for offset in range(-load.rules.suggestion_days, load.rules.suggestion_days + 1):
+        if offset == 0:
+            continue
+        candidate = (original.astimezone(load.rules.tz) + timedelta(days=offset)).astimezone(timezone.utc)
+        if candidate <= utcnow() or (task["release_at"] and candidate <= task["release_at"]):
+            continue
+        candidate_day = candidate.astimezone(load.rules.tz).date()
+        if not load.term.start_date <= candidate_day <= load.term.end_date:
+            continue
+        alternatives.append((_date_score(task, candidate, load), abs(offset), candidate))
+    alternatives.sort(key=lambda item: (item[0], item[1], item[2]))
+    return alternatives[0][2].isoformat() if alternatives and alternatives[0][0] < baseline else None
+
+
 def _deadline_analysis(
     db: Session,
     institution_id: uuid.UUID,
@@ -2389,21 +2408,7 @@ def _deadline_analysis(
     for task in tasks:
         if task["id"] not in affected_ids:
             continue
-        alternatives = []
-        original = task["due_at"]
-        baseline = _date_score(task, original, load)
-        for offset in range(-rules.suggestion_days, rules.suggestion_days + 1):
-            if offset == 0:
-                continue
-            candidate = (original.astimezone(rules.tz) + timedelta(days=offset)).astimezone(timezone.utc)
-            if candidate <= utcnow() or (task["release_at"] and candidate <= task["release_at"]):
-                continue
-            candidate_day = candidate.astimezone(rules.tz).date()
-            if not term.start_date <= candidate_day <= term.end_date:
-                continue
-            alternatives.append((_date_score(task, candidate, load), abs(offset), candidate))
-        alternatives.sort(key=lambda item: (item[0], item[1], item[2]))
-        suggestion = alternatives[0][2].isoformat() if alternatives and alternatives[0][0] < baseline else None
+        suggestion = _suggest_date(task, load)
         for alert in alerts:
             if task["id"] in alert.get("assessment_ids", []):
                 alert.setdefault("suggestions", {})[task["id"]] = suggestion
