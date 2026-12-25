@@ -25,6 +25,7 @@ from app.controllers.exceptions import (
     ValidationFailed,
     invalid_code,
     invalid_credentials,
+    session_ended,
     signup_rejected,
 )
 from app.controllers.formatting import KEY_ALPHABET, human_code, normalize_code, normalize_email
@@ -503,7 +504,7 @@ def refresh(db: Session, raw: str, ip: str | None) -> TokenPair:
     rt = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == _refresh_digest(raw)).with_for_update())
     sess = db.get(AuthSession, rt.session_id) if rt is not None and rt.session_id else None
     if rt is None or sess is None:  # unknown, or issued before sessions existed: sign in again
-        raise NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+        raise session_ended()
     user = db.get(User, sess.user_id)
     if rt.used_at is not None:
         # Someone holds an old copy of this token: end the whole session for both of them.
@@ -520,11 +521,11 @@ def refresh(db: Session, raw: str, ip: str | None) -> TokenPair:
             summary="Refresh token reused; session revoked",
         )
         db.commit()
-        raise NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+        raise session_ended()
     if rt.revoked_at is not None or _expired(rt.expires_at, now) or not session_is_active(sess, now):
-        raise NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+        raise session_ended()
     if user is None or user.status != "active":
-        raise NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+        raise session_ended()
     new_raw, new_rt = _new_refresh(db, sess, now)
     rt.used_at = now
     rt.replaced_by_id = new_rt.id

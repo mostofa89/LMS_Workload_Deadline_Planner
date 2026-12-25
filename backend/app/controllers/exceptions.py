@@ -78,6 +78,10 @@ def invalid_credentials() -> AppError:
     )
 
 
+def session_ended() -> NotAuthenticated:
+    return NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+
+
 def invalid_code() -> AppError:
     return AppError(
         "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
