@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.controllers.controls import OAUTH_STATE_MINUTES, TokenPair, session_is_active
-from app.controllers.exceptions import AppError, NotAuthenticated, PermissionDenied
+from app.controllers.exceptions import AppError, NotAuthenticated, PermissionDenied, session_ended
 from app.controllers.roles import user_capabilities, user_role_keys
 from app.controllers.security import decode_jwt_token
 from app.database import get_db, utcnow
@@ -52,10 +52,10 @@ def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
         raise NotAuthenticated() from exc
     sess = db.get(AuthSession, session_id)
     if not session_is_active(sess, utcnow()) or sess.user_id != user_id:  # type: ignore[union-attr]
-        raise NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+        raise session_ended()
     user = db.get(User, user_id)
     if user is None or user.status != "active":
-        raise NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
+        raise session_ended()
     return Principal(
         id=user.id,
         email=user.email,
