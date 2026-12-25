@@ -2226,8 +2226,7 @@ def _deadline_analysis(
 
     weekly: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
     for (student_id, day), hours in daily_load.items():
-        monday = day - timedelta(days=day.weekday())
-        weekly[(student_id, monday)] += hours
+        weekly[(student_id, _monday(day))] += hours
     over_week: dict[date, list[tuple[uuid.UUID, float, float]]] = defaultdict(list)
     for (student_id, monday), hours in weekly.items():
         prefs = prefs_by_student.get(student_id)
@@ -2273,7 +2272,7 @@ def _deadline_analysis(
                     previous_day = original_day - timedelta(days=offset)
                     if not term.start_date <= previous_day <= term.end_date:
                         continue
-                    weekly_delta[previous_day - timedelta(days=previous_day.weekday())] -= daily_hours
+                    weekly_delta[_monday(previous_day)] -= daily_hours
                 for offset in range(spread):
                     day = candidate_day - timedelta(days=offset)
                     if not term.start_date <= day <= term.end_date:
@@ -2285,7 +2284,7 @@ def _deadline_analysis(
                     projected += daily_hours
                     if capacity > 0:
                         peak_ratio = max(peak_ratio, projected / capacity)
-                    weekly_delta[day - timedelta(days=day.weekday())] += daily_hours
+                    weekly_delta[_monday(day)] += daily_hours
                 if weekly_capacity > 0:
                     weekly_peak_ratio = max(
                         weekly_peak_ratio,
