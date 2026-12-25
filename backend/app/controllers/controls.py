@@ -2374,9 +2374,7 @@ def workload_deadline_checks(db: Session, p: Any, term_id: uuid.UUID | None = No
 
 def scan_institution_deadlines(db: Session, institution_id: uuid.UUID) -> dict:
     today = utcnow().date()
-    terms = list(db.scalars(select(Term).where(
-        Term.institution_id == institution_id, Term.status == "active", Term.end_date >= today
-    ).order_by(Term.start_date)))
+    terms = list(db.scalars(_open_terms(institution_id, today)))
     scanned_at = utcnow()
     results = []
     for term in terms:
