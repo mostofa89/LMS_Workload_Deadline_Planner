@@ -1033,9 +1033,7 @@ def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | N
     if t is None or user is None or t.used_at is not None or _expired(t.expires_at, now):
         raise AppError("This reset link is invalid or has expired. Request a new one.",
                        code="RESET_LINK_INVALID", status_code=400)
-    problems = password_problems(new_password, user.email)
-    if problems:
-        raise ValidationFailed(" ".join(problems), code="WEAK_PASSWORD")
+    _require_strong_password(new_password, user.email)
     # Every outstanding reset link for this user stops working.
     db.execute(update(PasswordResetToken)
                .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
