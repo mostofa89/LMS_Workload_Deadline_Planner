@@ -1481,6 +1481,39 @@ def _reset_override(db: Session, actor: Any, role_key: str, existing: Permission
     db.commit()
 
 
+def _save_override(
+    db: Session,
+    actor: Any,
+    role_key: str,
+    overrides: dict[str, bool],
+    existing: PermissionOverride | None,
+) -> PermissionOverride:
+    if existing is None:
+        existing = PermissionOverride(
+            institution_id=actor.institution_id,
+            role_key=role_key,
+            overrides=dict(overrides),
+            updated_by=actor.id,
+        )
+        db.add(existing)
+    else:
+        existing.overrides = dict(overrides)
+        existing.updated_by = actor.id
+
+    record(
+        db,
+        "access.permission_override_updated",
+        category="access",
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
+        ip=getattr(actor, "ip", None),
+        summary=f"Permission overrides updated for role '{role_key}'",
+        meta={"overrides": dict(overrides)},
+    )
+    db.commit()
+    return existing
+
+
 def update_permission_override(
     db: Session,
     actor: Any,
@@ -1513,31 +1546,7 @@ def update_permission_override(
     check_caps_known(set(overrides.keys()))
     enabled_caps = {cap for cap, allowed in overrides.items() if allowed}
     ensure_no_escalation(actor, enabled_caps)
-
-    if existing is None:
-        existing = PermissionOverride(
-            institution_id=actor.institution_id,
-            role_key=role_key,
-            overrides=dict(overrides),
-            updated_by=actor.id,
-        )
-        db.add(existing)
-    else:
-        existing.overrides = dict(overrides)
-        existing.updated_by = actor.id
-
-    record(
-        db,
-        "access.permission_override_updated",
-        category="access",
-        actor_id=actor.id,
-        institution_id=actor.institution_id,
-        ip=getattr(actor, "ip", None),
-        summary=f"Permission overrides updated for role '{role_key}'",
-        meta={"overrides": dict(overrides)},
-    )
-    db.commit()
-    return existing
+    return _save_override(db, actor, role_key, overrides, existing)
 
 
 def revoke_role(db: Session, actor: Any, user_id: uuid.UUID, grant_id: uuid.UUID) -> None:
