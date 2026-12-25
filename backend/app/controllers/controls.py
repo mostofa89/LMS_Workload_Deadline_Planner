@@ -2887,8 +2887,7 @@ def comment_card(db, p, board_id, card_id, body):
 
 
 def attach_file(db, p, board_id, card_id, upload):
-    board = _board(db, p, board_id, edit=True)
-    card = _card(db, board, card_id)
+    board, card = _board_and_card(db, p, board_id, card_id, edit=True)
     name = (upload.filename or "").strip()
     if not name or len(name) > 255 or not name.isprintable() or "/" in name or "\\" in name:
         raise ValidationFailed("Invalid filename.")
