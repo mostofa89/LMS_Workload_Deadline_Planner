@@ -1443,11 +1443,7 @@ def update_role_capabilities(db: Session, actor: Any, role_id: uuid.UUID, caps: 
     if role.is_system:
         raise PermissionDenied("System role capabilities cannot be modified directly.", code="SYSTEM_ROLE_READONLY")
     check_caps_known(caps)
-    if role.default_scope == "self" and (set(caps) & STAFF_ONLY):
-        raise ValidationFailed(
-            "Staff-only capabilities can't be granted to self-scoped roles.",
-            code="ROLE_SCOPE_INVALID",
-        )
+    _check_role_scope(role.default_scope, caps)
     ensure_no_escalation(actor, set(caps))
     role.capabilities = [RoleCapability(capability=c) for c in sorted(set(caps))]
     record(
