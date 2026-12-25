@@ -2120,9 +2120,9 @@ def _deadline_analysis(
     settings = institution.settings if institution and institution.settings else {}
     major_types = {str(value).casefold() for value in settings.get("clash.major_types", ["exam", "project", "presentation"])}
     window = max(1, min(int(settings.get("clash.window_hours", 24)), 168))
-    spread = max(1, min(int(settings.get("workload.spread_days", 7)), 30))
+    spread = _spread_days(settings)
     suggestion_days = max(1, min(int(settings.get("clash.suggestion_days", 7)), 30))
-    daily_heavy = float(settings.get("workload.daily_thresholds", {}).get("heavy_max", 1.0)) or 1.0
+    daily_heavy = _heavy_limit(settings)
     weekly_default = float(settings.get("workload.weekly_threshold_hours", 20.0))
 
     def limits_for(prefs):
