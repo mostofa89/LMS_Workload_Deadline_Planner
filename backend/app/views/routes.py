@@ -29,7 +29,7 @@ from app.controllers import controls, sso
 from app.controllers.exceptions import NotAuthenticated, PermissionDenied
 from app.controllers.roles import CAPABILITY_CATALOG, SYSTEM_ROLE_CAPABILITIES, user_role_keys
 from app.database import get_db
-from app.models import User
+from app.models import Role, User
 from app.views import schemas
 from app.views.helpers import (
     OAUTH_COOKIE,
@@ -689,13 +689,7 @@ def admin_list_roles_view(
     ]
 
 
-@identity_router.post("/admin/roles", response_model=schemas.RoleOut, status_code=201)
-def admin_create_role_view(
-    body: schemas.RoleIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
-) -> schemas.RoleOut:
-    role = controls.create_custom_role(
-        db, p, body.key, body.name, body.default_scope, body.capabilities, body.description or ""
-    )
+def _role_out(role: Role) -> schemas.RoleOut:
     return schemas.RoleOut(
         id=role.id,
         key=role.key,
@@ -705,6 +699,16 @@ def admin_create_role_view(
         default_scope=role.default_scope,
         capabilities=sorted(c.capability for c in role.capabilities),
     )
+
+
+@identity_router.post("/admin/roles", response_model=schemas.RoleOut, status_code=201)
+def admin_create_role_view(
+    body: schemas.RoleIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
+) -> schemas.RoleOut:
+    role = controls.create_custom_role(
+        db, p, body.key, body.name, body.default_scope, body.capabilities, body.description or ""
+    )
+    return _role_out(role)
 
 
 @identity_router.put("/admin/roles/{role_id}/capabilities", response_model=schemas.RoleOut)
