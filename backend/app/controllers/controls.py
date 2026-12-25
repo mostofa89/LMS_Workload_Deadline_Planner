@@ -2881,8 +2881,7 @@ def delete_card(db, p, board_id, card_id):
 
 
 def comment_card(db, p, board_id, card_id, body):
-    board = _board(db, p, board_id, edit=True)
-    card = _card(db, board, card_id)
+    board, card = _board_and_card(db, p, board_id, card_id, edit=True)
     event = _activity(db, p, board, "comment_added", card, text=body.text)
     return {"id": event.id, "actor_id": p.id, "text": body.text, "created_at": event.created_at}
 
