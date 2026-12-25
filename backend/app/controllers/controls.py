@@ -868,7 +868,7 @@ def remove_own_factor(db: Session, user: User, password: str, code: str, ip: str
                                "it if you lost your device.", code="MFA_REQUIRED_FOR_ROLE")
     if user.password_hash is not None and not verify_password(password, user.password_hash):
         raise invalid_credentials()  # accounts that only use Google/Apple have no password to check
-    f = next((f for f in confirmed_factors(db, user.id) if f.kind == "totp"), None)
+    f = _totp_factor(db, user.id)
     if f is None:
         raise ValidationFailed("There's no authenticator app to remove.", code="MFA_NOT_ENROLLED")
     now = utcnow()
