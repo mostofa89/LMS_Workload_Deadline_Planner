@@ -236,29 +236,3 @@ def grant_role(
         meta={"role": role.key, "scope_type": scope_type, "scope_id": str(scope_id) if scope_id else None},
     )
     return grant
-
-
-def revoke_role(db: Session, actor: Any, user_id: uuid.UUID, grant_id: uuid.UUID) -> None:
-    target = db.get(User, user_id)
-    if target is None or target.institution_id != actor.institution_id:
-        raise NotFound("We couldn't find that user.")
-    grant = db.get(UserRole, grant_id)
-    if grant is None or grant.user_id != target.id:
-        raise NotFound("We couldn't find that role assignment.")
-    if grant.role.key == "superadmin" and "superadmin" not in getattr(actor, "roles", []):
-        raise PermissionDenied("Only a super administrator can revoke a superadmin role.", code="ESCALATION_DENIED")
-    role_key = grant.role.key
-    db.delete(grant)
-    record(
-        db,
-        "access.role_revoked",
-        category="access",
-        actor_id=actor.id,
-        institution_id=actor.institution_id,
-        target_type="user",
-        target_id=target.id,
-        ip=getattr(actor, "ip", None),
-        summary=f"Revoked role '{role_key}' from user",
-        meta={"role": role_key, "grant_id": str(grant_id)},
-    )
-    db.commit()
