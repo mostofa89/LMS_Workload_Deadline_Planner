@@ -2350,17 +2350,21 @@ def _deadline_analysis(
     return alerts
 
 
+def _open_terms(institution_id: uuid.UUID, today: date):
+    return select(Term).where(
+        Term.institution_id == institution_id, Term.status == "active", Term.end_date >= today
+    ).order_by(Term.start_date)
+
+
 def workload_deadline_checks(db: Session, p: Any, term_id: uuid.UUID | None = None) -> dict:
     if p.institution_id is None:
         raise PermissionDenied()
     sections, self_only = _visible_sections(db, p)
-    terms = select(Term).where(Term.institution_id == p.institution_id)
     if term_id:
-        terms = terms.where(Term.id == term_id)
+        terms = select(Term).where(Term.institution_id == p.institution_id, Term.id == term_id)
     else:
-        today = utcnow().date()
-        terms = terms.where(Term.status == "active", Term.end_date >= today)
-    selected = list(db.scalars(terms.order_by(Term.start_date)))
+        terms = _open_terms(p.institution_id, utcnow().date())
+    selected = list(db.scalars(terms))
     if not selected:
         raise NotFound("No active or upcoming term is available.", code="TERM_NOT_FOUND")
     return {"terms": [{"id": str(term.id), "code": term.code, "alerts": _deadline_analysis(
