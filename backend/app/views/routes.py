@@ -716,15 +716,7 @@ def admin_update_role_caps_view(
     role_id: uuid.UUID, body: schemas.RoleCapsIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
 ) -> schemas.RoleOut:
     role = controls.update_role_capabilities(db, p, role_id, body.capabilities)
-    return schemas.RoleOut(
-        id=role.id,
-        key=role.key,
-        name=role.name,
-        description=role.description,
-        is_system=role.is_system,
-        default_scope=role.default_scope,
-        capabilities=sorted(c.capability for c in role.capabilities),
-    )
+    return _role_out(role)
 
 
 @identity_router.get("/admin/capabilities", response_model=list[schemas.CapabilityOut])
