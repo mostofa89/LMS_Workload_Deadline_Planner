@@ -1837,6 +1837,10 @@ def _zone(user: User):
         return timezone.utc
 
 
+def _monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
 def _visible_sections(db: Session, p: Any) -> tuple[set[uuid.UUID], bool]:
     """Return readable section IDs and whether the caller is a student looking at self."""
     if p.institution_id is None:
@@ -2043,7 +2047,7 @@ def heatmap_cells(db: Session, p: Any, weeks: int = 4, start: date | None = None
         raise ValidationFailed("The heatmap start date must be a Monday.", code="BAD_WEEK_START")
     if start is not None and abs((start - today).days) > 5 * 366:
         raise ValidationFailed("Choose a start date within five years of today.", code="BAD_WEEK_START")
-    week_start = start or (today - timedelta(days=today.weekday()))
+    week_start = start or _monday(today)
     days = [week_start + timedelta(days=i) for i in range(weeks * 7)]
     cells = _cells(db, p, days, sections, self_only)
     return {"week_start": week_start.isoformat(), "weeks": weeks, "students": cells[0]["students"] if cells else 0, "days": cells}
