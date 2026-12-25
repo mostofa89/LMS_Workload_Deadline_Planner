@@ -201,22 +201,23 @@ def test_sessions_list_and_revoke_other_device(client, db, institution):
 # ---------------------------------------------------------------- two-step verification
 
 
-def _enroll_totp(client, access: str) -> tuple[pyotp.TOTP, list[str]]:
+def _enroll_totp(client, access: str) -> tuple[pyotp.TOTP, list[str], str]:
+    """Returns the authenticator, the recovery codes and the code used to set it up."""
     secret = client.post(f"{API}/mfa/totp/start", headers=_bearer(access)).json()["secret"]
     totp = pyotp.TOTP(secret)
-    r = client.post(f"{API}/mfa/totp/confirm", headers=_bearer(access), json={"code": totp.now()})
+    code = totp.now()
+    r = client.post(f"{API}/mfa/totp/confirm", headers=_bearer(access), json={"code": code})
     assert r.status_code == 200, r.text
-    return totp, r.json()["recovery_codes"]
+    return totp, r.json()["recovery_codes"], code
 
 
 def test_totp_sign_in_with_replay_protection_and_recovery_codes(client, db, institution):
     _signup(client, db, institution)
-    totp, recovery = _enroll_totp(client, _login(client).json()["access_token"])
+    totp, recovery, used = _enroll_totp(client, _login(client).json()["access_token"])
     assert len(recovery) == 10
 
     r = _login(client).json()
     assert r["status"] == "mfa_required" and r["methods"] == ["totp", "email", "recovery_code"]
-    used = totp.now()
     bad = client.post(f"{API}/mfa/verify", json={"mfa_token": r["mfa_token"], "method": "totp", "code": used})
     assert bad.json()["code"] == "INVALID_CODE"  # the code used at enrollment can't be replayed
 
