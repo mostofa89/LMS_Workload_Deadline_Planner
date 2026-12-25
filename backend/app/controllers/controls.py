@@ -1841,6 +1841,14 @@ def _monday(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
+def _institution_sections(institution_id: uuid.UUID):
+    return (
+        select(Section.id)
+        .join(Course, Course.id == Section.course_id)
+        .where(Course.institution_id == institution_id)
+    )
+
+
 def _visible_sections(db: Session, p: Any) -> tuple[set[uuid.UUID], bool]:
     """Return readable section IDs and whether the caller is a student looking at self."""
     if p.institution_id is None:
@@ -1876,27 +1884,13 @@ def _visible_sections(db: Session, p: Any) -> tuple[set[uuid.UUID], bool]:
         )
     if program_ids:
         section_ids.update(
-            db.scalars(
-                select(Section.id)
-                .join(Course, Course.id == Section.course_id)
-                .where(Course.program_id.in_(program_ids), Course.institution_id == p.institution_id)
-            )
+            db.scalars(_institution_sections(p.institution_id).where(Course.program_id.in_(program_ids)))
         )
     if institution_wide:
-        section_ids.update(
-            db.scalars(
-                select(Section.id)
-                .join(Course, Course.id == Section.course_id)
-                .where(Course.institution_id == p.institution_id)
-            )
-        )
+        section_ids.update(db.scalars(_institution_sections(p.institution_id)))
     if section_ids:
         section_ids = set(
-            db.scalars(
-                select(Section.id)
-                .join(Course, Course.id == Section.course_id)
-                .where(Section.id.in_(section_ids), Course.institution_id == p.institution_id)
-            )
+            db.scalars(_institution_sections(p.institution_id).where(Section.id.in_(section_ids)))
         )
     if not section_ids:
         raise PermissionDenied()
