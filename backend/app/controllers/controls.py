@@ -254,26 +254,7 @@ def signup(
         )
         inst_id = key_row.institution_id
     elif account_type == "parent":
-        if not guardian_code:
-            raise ValidationFailed("Enter the code your student gave you.", code="GUARDIAN_CODE_REQUIRED")
-        invite = db.scalar(
-            select(GuardianInvite).where(GuardianInvite.code_hash == guardian_code_digest(guardian_code))
-            .with_for_update()
-        )
-        student = db.get(User, invite.student_id) if invite else None
-        if (
-            invite is None
-            or student is None
-            or invite.used_at is not None
-            or invite.revoked_at is not None
-            or _expired(invite.expires_at, now)
-        ):
-            throttle.register_failure(db, guess_keys, now)
-            db.commit()
-            raise signup_rejected()
-        inst_id = student.institution_id
-        if not institution_setting(db, inst_id, "signup.parent_open"):
-            raise PermissionDenied("Parent sign-up is closed for this institution.", code="PARENT_SIGNUP_CLOSED")
+        invite, inst_id = _redeem_guardian_invite(db, guardian_code, guess_keys, now)
     else:
         raise ValidationFailed("Choose a valid account type.", code="INVALID_ACCOUNT_TYPE")
 
@@ -385,6 +366,34 @@ def _redeem_registration_key(
                 code="EMAIL_DOMAIN_NOT_ALLOWED",
             )
     return key_row
+
+
+def _redeem_guardian_invite(
+    db: Session, guardian_code: str | None, guess_keys: throttle.ThrottleKeys, now: datetime
+) -> tuple[GuardianInvite, uuid.UUID | None]:
+    """The student's invite, locked and checked, and the student's institution. A code that doesn't
+    work counts as a guess."""
+    if not guardian_code:
+        raise ValidationFailed("Enter the code your student gave you.", code="GUARDIAN_CODE_REQUIRED")
+    invite = db.scalar(
+        select(GuardianInvite).where(GuardianInvite.code_hash == guardian_code_digest(guardian_code))
+        .with_for_update()
+    )
+    student = db.get(User, invite.student_id) if invite else None
+    if (
+        invite is None
+        or student is None
+        or invite.used_at is not None
+        or invite.revoked_at is not None
+        or _expired(invite.expires_at, now)
+    ):
+        throttle.register_failure(db, guess_keys, now)
+        db.commit()
+        raise signup_rejected()
+    inst_id = student.institution_id
+    if not institution_setting(db, inst_id, "signup.parent_open"):
+        raise PermissionDenied("Parent sign-up is closed for this institution.", code="PARENT_SIGNUP_CLOSED")
+    return invite, inst_id
 
 
 def _grant_signup_role(
