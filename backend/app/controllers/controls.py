@@ -2084,15 +2084,13 @@ def heatmap_cells(db: Session, p: Any, weeks: int = 4, start: date | None = None
     return {"week_start": week_start.isoformat(), "weeks": weeks, "students": cells[0]["students"] if cells else 0, "days": cells}
 
 
-def term_heatmap(db: Session, p: Any) -> dict:
-    sections, self_only = _visible_sections(db, p)
-    if p.institution_id is None:
-        raise PermissionDenied()
+def _current_term(db: Session, institution_id: uuid.UUID) -> Term:
+    """The active term today falls in, or else the next one to start."""
     today = utcnow().date()
     terms = list(
         db.scalars(
             select(Term)
-            .where(Term.institution_id == p.institution_id, Term.status == "active")
+            .where(Term.institution_id == institution_id, Term.status == "active")
             .order_by(Term.start_date)
         )
     )
@@ -2100,6 +2098,14 @@ def term_heatmap(db: Session, p: Any) -> dict:
     term = current or next((term for term in terms if term.start_date > today), None)
     if term is None:
         raise NotFound("No active or upcoming term is available.", code="TERM_NOT_FOUND")
+    return term
+
+
+def term_heatmap(db: Session, p: Any) -> dict:
+    sections, self_only = _visible_sections(db, p)
+    if p.institution_id is None:
+        raise PermissionDenied()
+    term = _current_term(db, p.institution_id)
     first = _monday(term.start_date)
     week_count = ((term.end_date - first).days // 7) + 1
     all_days = [first + timedelta(days=i) for i in range((term.end_date - first).days + 1)]
