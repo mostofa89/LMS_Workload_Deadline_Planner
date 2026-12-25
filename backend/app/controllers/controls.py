@@ -2389,6 +2389,19 @@ def scan_institution_deadlines(db: Session, institution_id: uuid.UUID) -> dict:
     return {"institution_id": str(institution_id), "scanned_at": scanned_at.isoformat(), "terms": results}
 
 
+def _upsert_term(db: Session, p: Any, data: Any) -> Term:
+    term_code = data.code.strip().upper()
+    term = db.scalar(select(Term).where(Term.institution_id == p.institution_id, Term.code == term_code))
+    if term is None:
+        term = Term(institution_id=p.institution_id, code=term_code, name=data.name,
+                    start_date=data.start_date, end_date=data.end_date)
+        db.add(term)
+        db.flush()
+    else:
+        term.name, term.start_date, term.end_date = data.name, data.start_date, data.end_date
+    return term
+
+
 def import_workload(db: Session, p: Any, batch: Any) -> dict:
     """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
     if (
@@ -2397,22 +2410,13 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
         or not (set(p.roles) & {"admin", "superadmin"})
     ):
         raise PermissionDenied()
-    term_code = batch.term.code.strip().upper()
     department_code = batch.department_code.strip().upper()
     program_code = batch.program_code.strip().upper()
     course_codes = [course.code.strip().upper() for course in batch.courses]
     if len(course_codes) != len(set(course_codes)):
         raise ValidationFailed("Course codes must be unique within an import batch.", code="DUPLICATE_COURSE")
 
-    term = db.scalar(select(Term).where(Term.institution_id == p.institution_id, Term.code == term_code))
-    if term is None:
-        term = Term(institution_id=p.institution_id, code=term_code, name=batch.term.name,
-                    start_date=batch.term.start_date, end_date=batch.term.end_date)
-        db.add(term)
-        db.flush()
-    else:
-        term.name, term.start_date, term.end_date = batch.term.name, batch.term.start_date, batch.term.end_date
-
+    term = _upsert_term(db, p, batch.term)
     department = db.scalar(
         select(Department).where(Department.institution_id == p.institution_id, Department.code == department_code)
     )
