@@ -1911,6 +1911,17 @@ def _heavy_limit(settings: dict) -> float:
     return float(settings.get("workload.daily_thresholds", {}).get("heavy_max", 1.0)) or 1.0
 
 
+def _load_level(ratio: float, settings: dict) -> str:
+    thresholds = settings.get("workload.daily_thresholds", {})
+    if ratio > _heavy_limit(settings):
+        return "overloaded"
+    if ratio >= float(thresholds.get("moderate_max", 0.8)):
+        return "heavy"
+    if ratio >= float(thresholds.get("light_max", 0.5)):
+        return "moderate"
+    return "light"
+
+
 def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self_only: bool) -> list[dict]:
     if not days:
         return []
@@ -1922,10 +1933,7 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
     institution = db.get(Institution, p.institution_id) if p.institution_id else None
     settings = institution.settings if institution and institution.settings else {}
     spread = _spread_days(settings)
-    thresholds = settings.get("workload.daily_thresholds", {})
     heavy_max = _heavy_limit(settings)
-    moderate_max = float(thresholds.get("moderate_max", 0.8))
-    light_max = float(thresholds.get("light_max", 0.5))
 
     enrol_rows = list(
         db.execute(
@@ -2022,7 +2030,6 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
             for _, prefs in students.values()
         ) or (4.0 if self_only else 0.0)
         ratio = total / available if available else 0.0
-        level = "overloaded" if ratio > heavy_max else "heavy" if ratio >= moderate_max else "moderate" if ratio >= light_max else "light"
         mean = total / max(1, len(students))
         result.append(
             {
@@ -2037,7 +2044,7 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
                 "students": len(students),
                 "ratio": round(ratio, 3),
                 "intensity": round(min(ratio / heavy_max, 1.5), 3),
-                "level": level,
+                "level": _load_level(ratio, settings),
             }
         )
     return result
