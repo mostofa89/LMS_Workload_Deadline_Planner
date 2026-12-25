@@ -1,0 +1,145 @@
+/* ---------- Shared controls ---------- */
+.lms { min-height: 100vh; }
+.lms h1 { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+.lms h2 { font-size: 18px; font-weight: 600; }
+.lms :is(input:not([type="checkbox"]), select) {
+  width: 100%; min-width: 0; height: 44px; padding: 0 14px; background: #fff;
+  border: 1px solid #e5e7eb; border-radius: 12px; box-shadow: 0 1px 2px #0000000d;
+}
+.lms :is(input, select, button, a):focus-visible { outline: 3px solid #1a56db66; outline-offset: 2px; }
+.lms input[type="checkbox"] { width: 18px; height: 18px; accent-color: #030712; }
+.lms input[readonly] { background: #f3f4f6; color: #6b7280; }
+.lms button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  height: 44px; padding: 0 18px; border: 1px solid #030712; border-radius: 12px;
+  background: #030712; color: #fff; font-weight: 500; cursor: pointer;
+}
+.lms button:hover:not(:disabled) { background: #1f2937; }
+.lms button:disabled { opacity: 0.5; cursor: not-allowed; }
+.lms button.secondary { background: #fff; color: #0a0f1c; border-color: #e5e7eb; }
+.lms button.secondary:hover:not(:disabled) { background: #f9fafb; }
+.lms button.danger { background: #fff; color: #b91c1c; border-color: #fecaca; }
+.lms button.danger:hover:not(:disabled) { background: #fef2f2; }
+.lms button.text { height: auto; padding: 0; border: 0; background: none; color: #0a0f1c; justify-self: end; font-size: 14px; }
+.lms button.text:hover:not(:disabled) { background: none; text-decoration: underline; }
+.lms a { font-weight: 500; }
+.lms a:hover { text-decoration: underline; }
+.lms [role="alert"] { color: #b91c1c; font-size: 14px; }
+.lms p:empty { display: none; }
+.lms code { display: block; padding: 8px 12px; background: #f3f4f6; border-radius: 8px; font-family: ui-monospace, monospace; word-break: break-all; }
+.lms svg { width: 18px; height: 18px; flex: none; }
+
+/* ---------- Sign-in screens ---------- */
+.auth-shell { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr); }
+.auth-main { display: grid; place-items: center; padding: 40px 24px; }
+.auth-main > * { width: 100%; max-width: 400px; }
+.auth-main :is(form, section) { display: grid; gap: 14px; }
+.auth-main .subtitle { color: #6b7280; margin-top: -8px; }
+.auth-main .links { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 20px; font-size: 14px; }
+.auth-main .sso { display: grid; gap: 10px; }
+.divider { display: flex; align-items: center; gap: 14px; color: #6b7280; font-size: 14px; }
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: #e5e7eb; }
+
+.brand {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 32px;
+  overflow: hidden; padding: 40px 0; color: #fff;
+  background: #0b0a1f url("/keyhole.webp") center / cover no-repeat;
+}
+.brand > .logo, .brand .legal, .hero { margin-left: clamp(24px, 4vw, 56px); margin-right: 24px; }
+.logo { display: inline-flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 600; }
+.lms a.logo:hover { text-decoration: none; }
+.logo-mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #fff; color: #030712; }
+.logo .logo-mark svg { width: 24px; height: 24px; }
+.logo-x { color: #ffb347; }
+.hero { max-width: 340px; }
+.hero h2 { font-size: 30px; line-height: 1.2; }
+.hero p { margin-top: 14px; color: #ffffffa6; line-height: 1.6; }
+.reel { margin-top: 36px; overflow: hidden; }
+.reel-track { display: flex; width: max-content; animation: reel 30s linear infinite; }
+.reel:hover .reel-track { animation-play-state: paused; }
+.feature {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 40px;
+  width: 260px; min-height: 190px; margin-right: 16px; padding: 22px;
+  border: 1px solid #ffffff1a; border-radius: 16px; background: #05071466; backdrop-filter: blur(14px);
+}
+.feature blockquote { font-size: 14px; line-height: 1.55; color: #ffffffe6; }
+.feature figcaption { font-size: 13px; font-weight: 600; }
+.feature small { display: block; color: #ffffff80; font-weight: 400; }
+.legal { font-size: 13px; color: #ffffff80; }
+/* four copies of the cards; move exactly one copy, then repeat */
+@keyframes reel { to { transform: translateX(-25%); } }
+
+/* ---------- Signed-in pages ---------- */
+.app-shell { display: grid; grid-template-columns: 250px minmax(0, 1fr); align-content: start; background: #f7f8fa; }
+.sidebar {
+  position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 6px;
+  padding: 24px 16px; background: #0b0a1f; color: #fff;
+}
+.sidebar .logo { margin-bottom: 20px; }
+.sidebar nav { display: grid; gap: 4px; }
+.sidebar nav a { padding: 10px 12px; border-radius: 10px; color: #ffffffb3; }
+.sidebar nav a:hover { background: #ffffff0f; color: #fff; text-decoration: none; }
+.sidebar nav a[aria-current="page"] { background: #ffffff1f; color: #fff; }
+.sidebar .who { margin-top: auto; font-size: 14px; }
+.sidebar .who small { display: block; margin-bottom: 10px; color: #ffffff80; }
+.sidebar .who button { width: 100%; border-color: #ffffff33; background: transparent; }
+
+.content { width: 100%; max-width: 1100px; padding: 40px clamp(16px, 4vw, 48px); display: grid; gap: 16px; align-content: start; }
+.content :is(form, section:not(.table-wrap), article) { background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; }
+.content :is(form, section:not(.table-wrap)) { display: grid; gap: 14px; padding: 24px; max-width: 520px; }
+.content > section:first-child { max-width: none; padding: 0; border: 0; background: none; }
+.content article { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 18px; }
+.content article strong { margin-right: auto; }
+.content article button:first-of-type { margin-left: auto; }
+.content article strong ~ button:first-of-type { margin-left: 0; }
+.table-wrap { overflow-x: auto; background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; }
+.table-wrap table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.table-wrap :is(td, th) { padding: 12px 14px; border-bottom: 1px solid #f1f2f4; text-align: left; white-space: nowrap; }
+.table-wrap td button { height: 34px; margin-right: 8px; }
+
+/* ---------- Status pages (401, 403, 404, 500 ...) ---------- */
+.status {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 32px;
+  padding: 40px clamp(24px, 6vw, 96px); color: #fff;
+  background:
+    linear-gradient(90deg, #050714d9, #05071466 55%, transparent 80%),
+    #0b0a1f url("/keyhole.webp") 100% 22% / cover no-repeat;
+}
+.status .logo { align-self: start; }
+.status > div { max-width: 460px; }
+.status-code { color: #ffb347; font-size: clamp(104px, 15vw, 184px); font-weight: 700; line-height: 0.95; letter-spacing: -0.05em; }
+.lms.status h1 { margin-top: 12px; font-size: 34px; }
+.status h1 + p { margin-top: 12px; color: #ffffffcc; font-size: 17px; line-height: 1.6; text-wrap: pretty; }
+.status-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+.status-links a {
+  display: grid; place-items: center; min-width: 140px; height: 46px; padding: 0 20px;
+  border: 1px solid #ffffff4d; border-radius: 12px; background: #05071466;
+}
+.status-links a:hover { background: #050714b3; text-decoration: none; }
+.status-links a:first-child { border-color: #fff; background: #fff; color: #030712; }
+.status-links a:first-child:hover { background: #e5e7eb; }
+.lms.status a:focus-visible { outline-color: #ffb347; }
+/* Beside the sidebar, which already has the logo. */
+.content:has(> .status) { max-width: none; padding: 0; }
+.content > .status { justify-content: center; }
+.content > .status :is(.logo, .legal) { display: none; }
+
+/* ---------- Small screens ---------- */
+@media (max-width: 820px) {
+  .auth-shell, .app-shell { grid-template-columns: minmax(0, 1fr); }
+  .brand { padding: 24px 0; gap: 0; }
+  .brand > div, .brand .legal { display: none; }
+  .sidebar { position: static; height: auto; }
+  .sidebar .who { margin-top: 12px; }
+  /* Keyhole on top, text below it on the dark part. */
+  .status {
+    background:
+      linear-gradient(0deg, #050714f2 35%, #05071499 52%, transparent 70%),
+      #0b0a1f url("/keyhole.webp") 100% 22% / auto 125% no-repeat;
+  }
+  .status > div { margin-top: auto; }
+  .content > .status { min-height: 70vh; background-size: auto, auto 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reel-track { animation: none; }
+}
