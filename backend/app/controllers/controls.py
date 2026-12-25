@@ -279,15 +279,7 @@ def signup(
         full_name=full_name[:200],
         timezone=timezone or "UTC",
     )
-    if sso_identity is None:
-        user.password_hash, user.password_changed_at = hash_password(password or ""), now
-    else:
-        user.email_verified_at = now  # verified by the provider
-    db.add(user)
-    db.flush()
-    if sso_identity is not None:
-        db.add(SsoIdentity(user_id=user.id, provider=sso_provider, subject=sso_identity.subject, email=email))
-    db.add(UserPreferences(user_id=user.id))
+    _create_account(db, user, password, sso_identity, sso_provider, now)
     _grant_signup_role(db, user, account_type, key_row, now)
     if invite is not None:
         _link_from_invite(db, user, invite, now)
@@ -394,6 +386,26 @@ def _redeem_guardian_invite(
     if not institution_setting(db, inst_id, "signup.parent_open"):
         raise PermissionDenied("Parent sign-up is closed for this institution.", code="PARENT_SIGNUP_CLOSED")
     return invite, inst_id
+
+
+def _create_account(
+    db: Session,
+    user: User,
+    password: str | None,
+    sso_identity: sso.Identity | None,
+    sso_provider: str | None,
+    now: datetime,
+) -> None:
+    """Saves the new user with a password or a Google/Apple identity, and default preferences."""
+    if sso_identity is None:
+        user.password_hash, user.password_changed_at = hash_password(password or ""), now
+    else:
+        user.email_verified_at = now  # verified by the provider
+    db.add(user)
+    db.flush()
+    if sso_identity is not None:
+        db.add(SsoIdentity(user_id=user.id, provider=sso_provider, subject=sso_identity.subject, email=user.email))
+    db.add(UserPreferences(user_id=user.id))
 
 
 def _grant_signup_role(
