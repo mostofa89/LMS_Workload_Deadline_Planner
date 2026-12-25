@@ -29,7 +29,7 @@ from app.controllers import controls, sso
 from app.controllers.exceptions import NotAuthenticated, PermissionDenied
 from app.controllers.roles import CAPABILITY_CATALOG, SYSTEM_ROLE_CAPABILITIES, user_role_keys
 from app.database import get_db
-from app.models import Role, User
+from app.models import RegistrationKey, Role, User
 from app.views import schemas
 from app.views.helpers import (
     OAUTH_COOKIE,
@@ -486,6 +486,21 @@ def admin_unlock(
 _regkeys = require_capability("regkeys.manage")
 
 
+def _key_fields(key: RegistrationKey) -> dict:
+    return {
+        "id": key.id,
+        "role_key": key.role_key,
+        "scope_type": key.scope_type,
+        "scope_id": key.scope_id,
+        "label": key.label,
+        "key_hint": key.key_hint,
+        "max_uses": key.max_uses,
+        "uses": key.uses,
+        "expires_at": key.expires_at,
+        "revoked_at": key.revoked_at,
+    }
+
+
 @identity_router.post("/registration-keys", response_model=schemas.RegistrationKeyIssuedOut, status_code=201)
 def issue_registration_key_view(
     body: schemas.RegistrationKeyIn, p: Principal = Depends(_regkeys), db: Session = Depends(get_db)
@@ -525,21 +540,8 @@ def issue_registration_key_view(
 def list_registration_keys_view(
     p: Principal = Depends(_regkeys), db: Session = Depends(get_db)
 ) -> list[schemas.RegistrationKeyOut]:
-    return [
-        schemas.RegistrationKeyOut(
-            id=k.id,
-            role_key=k.role_key,
-            scope_type=k.scope_type,
-            scope_id=k.scope_id,
-            label=k.label,
-            key_hint=k.key_hint,
-            max_uses=k.max_uses,
-            uses=k.uses,
-            expires_at=k.expires_at,
-            revoked_at=k.revoked_at,
-        )
-        for k in controls.list_registration_keys(db, p.institution_id)
-    ]
+    return [schemas.RegistrationKeyOut(**_key_fields(k))
+            for k in controls.list_registration_keys(db, p.institution_id)]
 
 
 @identity_router.post("/registration-keys/{key_id}/revoke", response_model=schemas.MessageOut)
