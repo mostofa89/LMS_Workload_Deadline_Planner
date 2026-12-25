@@ -2227,6 +2227,11 @@ def _load_tasks(
     return [t for t in task_data.values() if t["members"]], prefs_by_student
 
 
+def _described_tasks(items: list[dict]) -> list[dict]:
+    return [{"id": t["id"], "title": t["title"], "course_code": t["course_code"], "due_at": t["due_at"].isoformat()}
+            for t in sorted({t["id"]: t for t in items}.values(), key=lambda t: (t["due_at"], t["title"]))]
+
+
 def _deadline_analysis(
     db: Session,
     institution_id: uuid.UUID,
@@ -2240,10 +2245,6 @@ def _deadline_analysis(
     rules = ClashRules.from_settings(settings)
 
     tasks, prefs_by_student = _load_tasks(db, institution_id, term, section_scope, self_id)
-
-    def described(items):
-        return [{"id": t["id"], "title": t["title"], "course_code": t["course_code"], "due_at": t["due_at"].isoformat()}
-                for t in sorted({t["id"]: t for t in items}.values(), key=lambda t: (t["due_at"], t["title"]))]
 
     major = [task for task in tasks if task["type"].casefold() in rules.major_types]
     alerts: list[dict] = []
@@ -2259,7 +2260,7 @@ def _deadline_analysis(
                     "titles": [left["title"], right["title"]], "course_codes": [left["course_code"], right["course_code"]],
                     "due_at": [left["due_at"].isoformat(), right["due_at"].isoformat()],
                     "affected_students": len(shared), "within_hours": round(delta_hours, 2),
-                    "assessments": described([left, right]),
+                    "assessments": _described_tasks([left, right]),
                 })
 
     # Spread estimated effort over the configured study days preceding each deadline.
@@ -2290,7 +2291,7 @@ def _deadline_analysis(
             "threshold_hours": round(sum(limit for _, _, limit in students), 2),
             "assessment_ids": sorted({task["id"] for task in contributing}),
             "titles": sorted({task["title"] for task in contributing}),
-            "assessments": described(contributing),
+            "assessments": _described_tasks(contributing),
         })
 
     weekly: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
@@ -2312,7 +2313,7 @@ def _deadline_analysis(
             "affected_students": len(students), "hours": round(sum(value for _, value, _ in students), 2),
             "threshold_hours": round(sum(limit for _, _, limit in students), 2),
             "assessment_ids": sorted(ids), "titles": sorted({task["title"] for task in involved}),
-            "assessments": described(involved),
+            "assessments": _described_tasks(involved),
         })
 
     # Give clashes and overloaded tasks concrete lower-load dates within the configured window.
