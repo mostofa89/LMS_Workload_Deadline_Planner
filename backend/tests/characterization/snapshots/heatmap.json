@@ -1,0 +1,2862 @@
+{
+ "calls": [
+  {
+   "call": "GET /workload/heatmap?weeks=2",
+   "status": 200,
+   "body": {
+    "week_start": "2026-03-09",
+    "weeks": 2,
+    "students": 1,
+    "days": [
+     {
+      "date": "2026-03-09",
+      "day": "Monday",
+      "hours": 2.5,
+      "combined_hours": 2.5,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.625,
+      "intensity": 0.625,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-10",
+      "day": "Tuesday",
+      "hours": 2.5,
+      "combined_hours": 2.5,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.625,
+      "intensity": 0.625,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-11",
+      "day": "Wednesday",
+      "hours": 2.5,
+      "combined_hours": 2.5,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.625,
+      "intensity": 0.625,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-12",
+      "day": "Thursday",
+      "hours": 2.5,
+      "combined_hours": 2.5,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.625,
+      "intensity": 0.625,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-13",
+      "day": "Friday",
+      "hours": 2.5,
+      "combined_hours": 2.5,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.625,
+      "intensity": 0.625,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-14",
+      "day": "Saturday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-15",
+      "day": "Sunday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-16",
+      "day": "Monday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-17",
+      "day": "Tuesday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-18",
+      "day": "Wednesday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-19",
+      "day": "Thursday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-20",
+      "day": "Friday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-21",
+      "day": "Saturday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-22",
+      "day": "Sunday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/heatmap?weeks=2",
+   "status": 200,
+   "body": {
+    "week_start": "2026-03-09",
+    "weeks": 2,
+    "students": 1,
+    "days": [
+     {
+      "date": "2026-03-09",
+      "day": "Monday",
+      "hours": 2.5,
+      "combined_hours": 2.5,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 2.5,
+      "intensity": 1.5,
+      "level": "overloaded"
+     },
+     {
+      "date": "2026-03-10",
+      "day": "Tuesday",
+      "hours": 2.5,
+      "combined_hours": 2.5,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 2.5,
+      "intensity": 1.5,
+      "level": "overloaded"
+     },
+     {
+      "date": "2026-03-11",
+      "day": "Wednesday",
+      "hours": 2.5,
+      "combined_hours": 2.5,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 2.5,
+      "intensity": 1.5,
+      "level": "overloaded"
+     },
+     {
+      "date": "2026-03-12",
+      "day": "Thursday",
+      "hours": 2.5,
+      "combined_hours": 2.5,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 2.5,
+      "intensity": 1.5,
+      "level": "overloaded"
+     },
+     {
+      "date": "2026-03-13",
+      "day": "Friday",
+      "hours": 2.5,
+      "combined_hours": 2.5,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 2.5,
+      "intensity": 1.5,
+      "level": "overloaded"
+     },
+     {
+      "date": "2026-03-14",
+      "day": "Saturday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-15",
+      "day": "Sunday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-16",
+      "day": "Monday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-17",
+      "day": "Tuesday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-18",
+      "day": "Wednesday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-19",
+      "day": "Thursday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-20",
+      "day": "Friday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-21",
+      "day": "Saturday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-22",
+      "day": "Sunday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/heatmap?weeks=2",
+   "status": 200,
+   "body": {
+    "week_start": "2026-03-09",
+    "weeks": 2,
+    "students": 1,
+    "days": [
+     {
+      "date": "2026-03-09",
+      "day": "Monday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-10",
+      "day": "Tuesday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-11",
+      "day": "Wednesday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-12",
+      "day": "Thursday",
+      "hours": 3.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.75,
+      "intensity": 0.75,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-13",
+      "day": "Friday",
+      "hours": 3.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.75,
+      "intensity": 0.75,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-14",
+      "day": "Saturday",
+      "hours": 3.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.75,
+      "intensity": 0.75,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-15",
+      "day": "Sunday",
+      "hours": 3.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.75,
+      "intensity": 0.75,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-16",
+      "day": "Monday",
+      "hours": 3.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.75,
+      "intensity": 0.75,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-17",
+      "day": "Tuesday",
+      "hours": 3.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.75,
+      "intensity": 0.75,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-18",
+      "day": "Wednesday",
+      "hours": 3.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.75,
+      "intensity": 0.75,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-19",
+      "day": "Thursday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-20",
+      "day": "Friday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-21",
+      "day": "Saturday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-22",
+      "day": "Sunday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/heatmap?weeks=2",
+   "status": 200,
+   "body": {
+    "week_start": "2026-03-09",
+    "weeks": 2,
+    "students": 3,
+    "days": [
+     {
+      "date": "2026-03-09",
+      "day": "Monday",
+      "hours": 1.67,
+      "combined_hours": 5.0,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 1.0,
+      "intensity": 1.0,
+      "level": "heavy"
+     },
+     {
+      "date": "2026-03-10",
+      "day": "Tuesday",
+      "hours": 1.67,
+      "combined_hours": 5.0,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 1.0,
+      "intensity": 1.0,
+      "level": "heavy"
+     },
+     {
+      "date": "2026-03-11",
+      "day": "Wednesday",
+      "hours": 1.67,
+      "combined_hours": 5.0,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 1.0,
+      "intensity": 1.0,
+      "level": "heavy"
+     },
+     {
+      "date": "2026-03-12",
+      "day": "Thursday",
+      "hours": 2.67,
+      "combined_hours": 8.0,
+      "assignments": 3,
+      "deadlines": [
+       "Essay",
+       "Exam",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 1.6,
+      "intensity": 1.5,
+      "level": "overloaded"
+     },
+     {
+      "date": "2026-03-13",
+      "day": "Friday",
+      "hours": 2.67,
+      "combined_hours": 8.0,
+      "assignments": 3,
+      "deadlines": [
+       "Essay",
+       "Exam",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 1.6,
+      "intensity": 1.5,
+      "level": "overloaded"
+     },
+     {
+      "date": "2026-03-14",
+      "day": "Saturday",
+      "hours": 1.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.6,
+      "intensity": 0.6,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-15",
+      "day": "Sunday",
+      "hours": 1.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.6,
+      "intensity": 0.6,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-16",
+      "day": "Monday",
+      "hours": 1.0,
+      "combined_hours": 3.0,
+      "assignments": 2,
+      "deadlines": [
+       "Exam",
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.6,
+      "intensity": 0.6,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-17",
+      "day": "Tuesday",
+      "hours": 1.0,
+      "combined_hours": 3.0,
+      "assignments": 2,
+      "deadlines": [
+       "Exam",
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.6,
+      "intensity": 0.6,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-18",
+      "day": "Wednesday",
+      "hours": 1.0,
+      "combined_hours": 3.0,
+      "assignments": 2,
+      "deadlines": [
+       "Exam",
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.6,
+      "intensity": 0.6,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-19",
+      "day": "Thursday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-20",
+      "day": "Friday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-21",
+      "day": "Saturday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-22",
+      "day": "Sunday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/heatmap?weeks=1",
+   "status": 200,
+   "body": {
+    "week_start": "2026-03-09",
+    "weeks": 1,
+    "students": 3,
+    "days": [
+     {
+      "date": "2026-03-09",
+      "day": "Monday",
+      "hours": 1.67,
+      "combined_hours": 5.0,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 1.0,
+      "intensity": 1.0,
+      "level": "heavy"
+     },
+     {
+      "date": "2026-03-10",
+      "day": "Tuesday",
+      "hours": 1.67,
+      "combined_hours": 5.0,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 1.0,
+      "intensity": 1.0,
+      "level": "heavy"
+     },
+     {
+      "date": "2026-03-11",
+      "day": "Wednesday",
+      "hours": 1.67,
+      "combined_hours": 5.0,
+      "assignments": 2,
+      "deadlines": [
+       "Essay",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 1.0,
+      "intensity": 1.0,
+      "level": "heavy"
+     },
+     {
+      "date": "2026-03-12",
+      "day": "Thursday",
+      "hours": 2.67,
+      "combined_hours": 8.0,
+      "assignments": 3,
+      "deadlines": [
+       "Essay",
+       "Exam",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 1.6,
+      "intensity": 1.5,
+      "level": "overloaded"
+     },
+     {
+      "date": "2026-03-13",
+      "day": "Friday",
+      "hours": 2.67,
+      "combined_hours": 8.0,
+      "assignments": 3,
+      "deadlines": [
+       "Essay",
+       "Exam",
+       "Lab"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 1.6,
+      "intensity": 1.5,
+      "level": "overloaded"
+     },
+     {
+      "date": "2026-03-14",
+      "day": "Saturday",
+      "hours": 1.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.6,
+      "intensity": 0.6,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-15",
+      "day": "Sunday",
+      "hours": 1.0,
+      "combined_hours": 3.0,
+      "assignments": 1,
+      "deadlines": [
+       "Exam"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 3,
+      "ratio": 0.6,
+      "intensity": 0.6,
+      "level": "moderate"
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/heatmap?weeks=1&start=2026-03-16",
+   "status": 200,
+   "body": {
+    "week_start": "2026-03-16",
+    "weeks": 1,
+    "students": 1,
+    "days": [
+     {
+      "date": "2026-03-16",
+      "day": "Monday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-17",
+      "day": "Tuesday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-18",
+      "day": "Wednesday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-19",
+      "day": "Thursday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-20",
+      "day": "Friday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-21",
+      "day": "Saturday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-22",
+      "day": "Sunday",
+      "hours": 0.0,
+      "combined_hours": 0.0,
+      "assignments": 1,
+      "deadlines": [
+       "Reading"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/term",
+   "status": 200,
+   "body": {
+    "term": {
+     "id": "<id 5>",
+     "code": "T",
+     "name": "Term",
+     "start_date": "2026-01-26",
+     "end_date": "2026-04-20"
+    },
+    "students": 1,
+    "weeks": [
+     {
+      "week_start": "2026-01-26",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-02-02",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-02-09",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-02-16",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-02-23",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-03-02",
+      "hours": 5.0,
+      "level": "moderate",
+      "deadlines": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ]
+     },
+     {
+      "week_start": "2026-03-09",
+      "hours": 12.5,
+      "level": "moderate",
+      "deadlines": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 2.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.5,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ]
+     },
+     {
+      "week_start": "2026-03-16",
+      "hours": 0.0,
+      "level": "light",
+      "deadlines": [
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ]
+     },
+     {
+      "week_start": "2026-03-23",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-03-30",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-04-06",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-04-13",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-04-20",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     }
+    ],
+    "peak_week_start": "2026-03-09"
+   }
+  },
+  {
+   "call": "GET /workload/term",
+   "status": 200,
+   "body": {
+    "term": {
+     "id": "<id 5>",
+     "code": "T",
+     "name": "Term",
+     "start_date": "2026-01-26",
+     "end_date": "2026-04-20"
+    },
+    "students": 3,
+    "weeks": [
+     {
+      "week_start": "2026-01-26",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-02-02",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-02-09",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-02-16",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-02-23",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-03-02",
+      "hours": 10.0,
+      "level": "heavy",
+      "deadlines": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       }
+      ]
+     },
+     {
+      "week_start": "2026-03-09",
+      "hours": 37.0,
+      "level": "overloaded",
+      "deadlines": [
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 1>",
+        "title": "Essay",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 4.0,
+        "hours_per_student": 2.0,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 2>",
+        "title": "Lab",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 0.5,
+        "due_at": "2026-03-13T12:00:00+00:00"
+       },
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ]
+     },
+     {
+      "week_start": "2026-03-16",
+      "hours": 9.0,
+      "level": "moderate",
+      "deadlines": [
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 4>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 3.0,
+        "hours_per_student": 3.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Reading",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 0.0,
+        "hours_per_student": 0.0,
+        "due_at": "2026-03-22T12:00:00+00:00"
+       }
+      ]
+     },
+     {
+      "week_start": "2026-03-23",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-03-30",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-04-06",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-04-13",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     },
+     {
+      "week_start": "2026-04-20",
+      "hours": 0,
+      "level": "light",
+      "deadlines": []
+     }
+    ],
+    "peak_week_start": "2026-03-09"
+   }
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 8>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 9>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 10>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 11>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 12>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 13>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 14>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": "<id 5>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 3,
+    "assessments": 0
+   }
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": "<id 5>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 0,
+    "assessments": 4
+   }
+  }
+ ],
+ "emails": []
+}

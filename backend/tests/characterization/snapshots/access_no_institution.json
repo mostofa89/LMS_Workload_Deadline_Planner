@@ -1,0 +1,84 @@
+{
+ "calls": [
+  {
+   "call": "GET /auth/admin/users",
+   "status": 200,
+   "body": []
+  },
+  {
+   "call": "GET /auth/registration-keys",
+   "status": 200,
+   "body": []
+  },
+  {
+   "call": "PUT /auth/admin/permissions/student",
+   "status": 400,
+   "body": {
+    "error": "An institution is required to manage permission overrides.",
+    "code": "INSTITUTION_REQUIRED"
+   }
+  },
+  {
+   "call": "PATCH /auth/admin/institution/settings",
+   "status": 400,
+   "body": {
+    "error": "An institution is required.",
+    "code": "INSTITUTION_REQUIRED"
+   }
+  },
+  {
+   "call": "GET /workload/heatmap",
+   "status": 403,
+   "body": {
+    "error": "You do not have permission to perform this action.",
+    "code": "PERMISSION_DENIED"
+   }
+  },
+  {
+   "call": "GET /workload/term",
+   "status": 403,
+   "body": {
+    "error": "You do not have permission to perform this action.",
+    "code": "PERMISSION_DENIED"
+   }
+  },
+  {
+   "call": "GET /workload/clashes",
+   "status": 403,
+   "body": {
+    "error": "You do not have permission to perform this action.",
+    "code": "PERMISSION_DENIED"
+   }
+  },
+  {
+   "call": "POST /workload/clashes/scan",
+   "status": 403,
+   "body": {
+    "error": "You do not have permission to perform this action.",
+    "code": "PERMISSION_DENIED"
+   }
+  },
+  {
+   "call": "GET /workload/early-warning/students",
+   "status": 403,
+   "body": {
+    "error": "You do not have permission to perform this action.",
+    "code": "PERMISSION_DENIED"
+   }
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 3>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  }
+ ],
+ "emails": []
+}

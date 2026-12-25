@@ -1,0 +1,251 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/login",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "GET /auth/admin/accounts?email=sam@example.com",
+   "status": 200,
+   "body": {
+    "user_id": "<id 1>",
+    "email": "sam@example.com",
+    "full_name": "sam",
+    "status": "active",
+    "roles": [
+     "student"
+    ],
+    "email_verified": true,
+    "has_password": true,
+    "mfa_enrolled": false,
+    "linked_providers": [],
+    "active_sessions": 1,
+    "locked": false,
+    "last_login_at": "2026-03-11T09:00:00Z"
+   }
+  },
+  {
+   "call": "GET /auth/admin/accounts?email=nobody@example.com",
+   "status": 404,
+   "body": {
+    "error": "We couldn't find that user.",
+    "code": "NOT_FOUND"
+   }
+  },
+  {
+   "call": "POST /auth/admin/accounts/<id 1>/unlock",
+   "status": 400,
+   "body": {
+    "error": "Add a reason of at least 5 characters.",
+    "code": "REASON_REQUIRED"
+   }
+  },
+  {
+   "call": "POST /auth/admin/accounts/<id 1>/unlock",
+   "status": 200,
+   "body": {
+    "message": "The account can sign in again."
+   }
+  },
+  {
+   "call": "POST /auth/admin/accounts/<id 1>/mfa-reset",
+   "status": 400,
+   "body": {
+    "error": "Add a reason of at least 5 characters.",
+    "code": "REASON_REQUIRED"
+   }
+  },
+  {
+   "call": "POST /auth/admin/accounts/<id 1>/mfa-reset",
+   "status": 200,
+   "body": {
+    "message": "Two-step verification was reset and the user was signed out everywhere."
+   }
+  },
+  {
+   "call": "POST /auth/admin/accounts/<id 1>/sign-out",
+   "status": 400,
+   "body": {
+    "error": "Add a reason of at least 5 characters.",
+    "code": "REASON_REQUIRED"
+   }
+  },
+  {
+   "call": "POST /auth/admin/accounts/<id 1>/sign-out",
+   "status": 200,
+   "body": {
+    "message": "Signed the user out of 0 sessions."
+   }
+  },
+  {
+   "call": "GET /auth/admin/accounts?email=sam@example.com",
+   "status": 200,
+   "body": {
+    "user_id": "<id 1>",
+    "email": "sam@example.com",
+    "full_name": "sam",
+    "status": "active",
+    "roles": [
+     "student"
+    ],
+    "email_verified": true,
+    "has_password": true,
+    "mfa_enrolled": false,
+    "linked_providers": [],
+    "active_sessions": 0,
+    "locked": false,
+    "last_login_at": "2026-03-11T09:00:00Z"
+   }
+  },
+  {
+   "call": "POST /auth/admin/accounts/<id 2>/unlock",
+   "status": 403,
+   "body": {
+    "error": "You can't do this to your own account. Ask another administrator.",
+    "code": "SELF_ACTION_DENIED"
+   }
+  }
+ ],
+ "login_throttles": [
+  {
+   "failures": 4
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 3>",
+   "target_type": "session",
+   "target_id": "<id 4>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 3>",
+   "target_type": "session",
+   "target_id": "<id 5>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 3>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Failed sign-in attempt",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 3>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Failed sign-in attempt",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 3>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Failed sign-in attempt",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 3>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Failed sign-in attempt",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.unlocked_by_admin",
+   "category": "security",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 3>",
+   "target_type": "user",
+   "target_id": "<id 1>",
+   "summary": "Sign-in lockout cleared by administrator",
+   "ip": "testclient",
+   "meta": {
+    "reason": "Asked at the help desk"
+   }
+  },
+  {
+   "action": "auth.mfa_reset_by_admin",
+   "category": "security",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 3>",
+   "target_type": "user",
+   "target_id": "<id 1>",
+   "summary": "Two-step verification reset by administrator",
+   "ip": "testclient",
+   "meta": {
+    "reason": "Asked at the help desk",
+    "sessions_revoked": 1
+   }
+  },
+  {
+   "action": "auth.sessions_revoked_by_admin",
+   "category": "security",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 3>",
+   "target_type": "user",
+   "target_id": "<id 1>",
+   "summary": "Signed out of 0 sessions by administrator",
+   "ip": "testclient",
+   "meta": {
+    "reason": "Asked at the help desk"
+   }
+  }
+ ],
+ "emails": []
+}

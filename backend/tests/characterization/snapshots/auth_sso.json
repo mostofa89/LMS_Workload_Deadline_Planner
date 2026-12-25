@@ -1,0 +1,345 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/registration-keys",
+   "status": 201,
+   "body": {
+    "id": "<id 1>",
+    "role_key": "student",
+    "scope_type": "institution",
+    "scope_id": null,
+    "label": "",
+    "key_hint": "<secret>",
+    "max_uses": 5,
+    "uses": 0,
+    "expires_at": "2026-04-10T09:00:01Z",
+    "revoked_at": null,
+    "raw_key": "<secret>"
+   }
+  },
+  {
+   "call": "GET /auth/sso/providers",
+   "status": 200,
+   "body": [
+    {
+     "key": "google",
+     "label": "Google",
+     "status": "not_configured"
+    },
+    {
+     "key": "apple",
+     "label": "Apple",
+     "status": "not_configured"
+    },
+    {
+     "key": "simulated",
+     "label": "Simulated (development)",
+     "status": "configured"
+    }
+   ]
+  },
+  {
+   "call": "GET /auth/sso/nope/start",
+   "status": 404,
+   "body": {
+    "error": "That sign-in provider isn't available.",
+    "code": "SSO_UNKNOWN_PROVIDER"
+   }
+  },
+  {
+   "call": "GET /auth/sso/google/start",
+   "status": 501,
+   "body": {
+    "error": "Sign-in with this provider isn't set up yet. Use your email and password.",
+    "code": "SSO_NOT_CONFIGURED"
+   }
+  },
+  {
+   "call": "GET /auth/sso/simulated/start",
+   "status": 200,
+   "body": {
+    "url": "http://localhost:3000/sso/callback/simulated?state=<jwt>"
+   },
+   "cache-control": "no-store",
+   "set-cookie": [
+    "lms_oauth=<value>; HttpOnly; Max-Age=600; Path=/api/v1/auth; SameSite=lax"
+   ]
+  },
+  {
+   "call": "POST /auth/sso/simulated/callback",
+   "status": 400,
+   "body": {
+    "error": "That sign-in couldn't be completed. Start again.",
+    "code": "SSO_FAILED"
+   }
+  },
+  {
+   "call": "POST /auth/sso/simulated/callback?code=a&state=b",
+   "status": 400,
+   "body": {
+    "error": "That sign-in attempt expired or didn't start in this browser. Start again.",
+    "code": "OAUTH_STATE_INVALID"
+   }
+  },
+  {
+   "call": "GET /auth/sso/simulated/start",
+   "status": 200,
+   "body": {
+    "url": "http://localhost:3000/sso/callback/simulated?state=<jwt>"
+   },
+   "cache-control": "no-store",
+   "set-cookie": [
+    "lms_oauth=<value>; HttpOnly; Max-Age=600; Path=/api/v1/auth; SameSite=lax"
+   ]
+  },
+  {
+   "call": "POST /auth/sso/simulated/callback",
+   "status": 200,
+   "body": {
+    "status": "signup_required",
+    "access_token": null,
+    "expires_in": null,
+    "mfa_token": null,
+    "methods": null,
+    "signup_token": "<secret>",
+    "email": "leo@example.com",
+    "full_name": "Leo Lee"
+   },
+   "set-cookie": [
+    "lms_oauth=; Max-Age=0; Path=/api/v1/auth; SameSite=lax"
+   ]
+  },
+  {
+   "call": "POST /auth/signup/sso",
+   "status": 400,
+   "body": {
+    "error": "That sign-up link has expired. Start again with Google or Apple.",
+    "code": "SSO_SIGNUP_EXPIRED"
+   }
+  },
+  {
+   "call": "POST /auth/signup/sso",
+   "status": 400,
+   "body": {
+    "error": "Enter the registration key from your institution.",
+    "code": "REGISTRATION_KEY_REQUIRED"
+   }
+  },
+  {
+   "call": "POST /auth/signup/sso",
+   "status": 201,
+   "body": {
+    "status": "authenticated",
+    "access_token": "<secret>",
+    "expires_in": 900,
+    "mfa_token": null,
+    "methods": null,
+    "signup_token": null,
+    "email": null,
+    "full_name": null
+   },
+   "set-cookie": [
+    "lms_refresh=<value>; HttpOnly; Max-Age=604800; Path=/api/v1/auth; SameSite=strict",
+    "lms_csrf=<value>; Max-Age=604800; Path=/; SameSite=strict"
+   ]
+  },
+  {
+   "call": "POST /auth/signup/sso",
+   "status": 409,
+   "body": {
+    "error": "This account is already set up. Sign in instead.",
+    "code": "ACCOUNT_EXISTS"
+   }
+  },
+  {
+   "call": "GET /auth/sso/identities",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 2>",
+     "provider": "simulated",
+     "email": "leo@example.com",
+     "created_at": "2026-03-11T09:00:12Z"
+    }
+   ]
+  },
+  {
+   "call": "DELETE /auth/sso/identities/<id 2>",
+   "status": 409,
+   "body": {
+    "error": "Set a password first (use 'Forgot password'), or you won't be able to sign in.",
+    "code": "LAST_SIGN_IN_METHOD"
+   }
+  },
+  {
+   "call": "GET /auth/sso/simulated/start",
+   "status": 200,
+   "body": {
+    "url": "http://localhost:3000/sso/callback/simulated?state=<jwt>"
+   },
+   "cache-control": "no-store",
+   "set-cookie": [
+    "lms_oauth=<value>; HttpOnly; Max-Age=600; Path=/api/v1/auth; SameSite=lax"
+   ]
+  },
+  {
+   "call": "POST /auth/sso/simulated/callback",
+   "status": 200,
+   "body": {
+    "status": "authenticated",
+    "access_token": "<secret>",
+    "expires_in": 900,
+    "mfa_token": null,
+    "methods": null,
+    "signup_token": null,
+    "email": null,
+    "full_name": null
+   },
+   "set-cookie": [
+    "lms_oauth=; Max-Age=0; Path=/api/v1/auth; SameSite=lax",
+    "lms_refresh=<value>; HttpOnly; Max-Age=604800; Path=/api/v1/auth; SameSite=strict",
+    "lms_csrf=<value>; Max-Age=604800; Path=/; SameSite=strict"
+   ]
+  },
+  {
+   "call": "DELETE /auth/sso/identities/<id 2>",
+   "status": 404,
+   "body": {
+    "error": "We couldn't find that linked account.",
+    "code": "NOT_FOUND"
+   }
+  },
+  {
+   "call": "GET /auth/sso/identities",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 3>",
+     "provider": "simulated",
+     "email": "ann@example.com",
+     "created_at": "2026-03-11T09:00:17Z"
+    }
+   ]
+  },
+  {
+   "call": "DELETE /auth/sso/identities/<id 3>",
+   "status": 204,
+   "body": null
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 5>",
+   "target_type": "session",
+   "target_id": "<id 6>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "access.registration_key_issued",
+   "category": "access",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 5>",
+   "target_type": "registration_key",
+   "target_id": "<id 1>",
+   "summary": "Registration key ••••<hint> issued for student (institution)",
+   "ip": "testclient",
+   "meta": {
+    "role": "student",
+    "scope_type": "institution",
+    "max_uses": 5,
+    "days": 30
+   }
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 5>",
+   "target_type": "session",
+   "target_id": "<id 8>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.sso_failed",
+   "category": "security",
+   "actor_id": null,
+   "institution_id": null,
+   "target_type": null,
+   "target_id": null,
+   "summary": "simulated sign-in failed",
+   "ip": "testclient",
+   "meta": {
+    "reason": "simulated code must be 'email|full name|subject'"
+   }
+  },
+  {
+   "action": "access.self_signup",
+   "category": "access",
+   "actor_id": "<id 9>",
+   "institution_id": "<id 5>",
+   "target_type": "user",
+   "target_id": "<id 9>",
+   "summary": "Self sign-up (student)",
+   "ip": "testclient",
+   "meta": {
+    "account_type": "student",
+    "role": "student",
+    "registration_key_id": "<id 1>",
+    "guardian_invite_id": null,
+    "sso_provider": "simulated"
+   }
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 9>",
+   "institution_id": "<id 5>",
+   "target_type": "session",
+   "target_id": "<id 10>",
+   "summary": "Signed in (sso:simulated)",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.sso_linked",
+   "category": "security",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 5>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "simulated account linked by verified email",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 5>",
+   "target_type": "session",
+   "target_id": "<id 11>",
+   "summary": "Signed in (sso:simulated)",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.sso_unlinked",
+   "category": "security",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 5>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "simulated account unlinked",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": []
+}

@@ -1,0 +1,171 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/login",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 429,
+   "body": {
+    "error": "Too many attempts. Wait 2 seconds and try again, or reset your password.",
+    "code": "SLOW_DOWN"
+   },
+   "retry-after": "2"
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 429,
+   "body": {
+    "error": "Too many attempts. Wait 4 seconds and try again, or reset your password.",
+    "code": "SLOW_DOWN"
+   },
+   "retry-after": "4"
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 429,
+   "body": {
+    "error": "Too many attempts. Wait 3 seconds and try again, or reset your password.",
+    "code": "SLOW_DOWN"
+   },
+   "retry-after": "3"
+  }
+ ],
+ "login_throttles": [
+  {
+   "failures": 6,
+   "next_allowed_at": "2026-03-11 09:00:11+00:00",
+   "locked_until": null
+  },
+  {
+   "failures": 6,
+   "next_allowed_at": "2026-03-11 09:00:11+00:00",
+   "locked_until": null
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 3>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Failed sign-in attempt",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Failed sign-in attempt",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Failed sign-in attempt",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Failed sign-in attempt",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Failed sign-in attempt",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Failed sign-in attempt",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": []
+}

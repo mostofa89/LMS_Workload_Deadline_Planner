@@ -1,0 +1,855 @@
+{
+ "calls": [
+  {
+   "call": "PATCH /auth/admin/institution/settings",
+   "status": 200,
+   "body": {
+    "message": "Institution settings updated."
+   }
+  },
+  {
+   "call": "GET /workload/clashes",
+   "status": 200,
+   "body": {
+    "terms": [
+     {
+      "id": "<id 1>",
+      "code": "T",
+      "alerts": [
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-02-22",
+        "affected_students": 1,
+        "hours": 5.71,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 2>"
+        ],
+        "titles": [
+         "Passed"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Passed",
+          "course_code": "CS",
+          "due_at": "2026-02-27T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": null
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-02-23",
+        "affected_students": 1,
+        "hours": 5.71,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 2>"
+        ],
+        "titles": [
+         "Passed"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Passed",
+          "course_code": "CS",
+          "due_at": "2026-02-27T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": null
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-02-24",
+        "affected_students": 1,
+        "hours": 5.71,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 2>"
+        ],
+        "titles": [
+         "Passed"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Passed",
+          "course_code": "CS",
+          "due_at": "2026-02-27T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": null
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-02-25",
+        "affected_students": 1,
+        "hours": 5.71,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 2>"
+        ],
+        "titles": [
+         "Passed"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Passed",
+          "course_code": "CS",
+          "due_at": "2026-02-27T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": null
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-02-26",
+        "affected_students": 1,
+        "hours": 5.71,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 2>"
+        ],
+        "titles": [
+         "Passed"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Passed",
+          "course_code": "CS",
+          "due_at": "2026-02-27T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": null
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-02-27",
+        "affected_students": 1,
+        "hours": 5.71,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 2>"
+        ],
+        "titles": [
+         "Passed"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Passed",
+          "course_code": "CS",
+          "due_at": "2026-02-27T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": null
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-02-28",
+        "affected_students": 1,
+        "hours": 5.71,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 2>"
+        ],
+        "titles": [
+         "Passed"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Passed",
+          "course_code": "CS",
+          "due_at": "2026-02-27T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": null
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-14",
+        "affected_students": 1,
+        "hours": 6.57,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 3>",
+         "<id 4>",
+         "<id 5>"
+        ],
+        "titles": [
+         "Essay",
+         "Midterm",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 3>",
+          "title": "Midterm",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 5>",
+          "title": "Essay",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         },
+         {
+          "id": "<id 4>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 3>": "2026-03-12T12:00:00+00:00",
+         "<id 4>": "2026-03-26T12:00:00+00:00",
+         "<id 5>": "2026-03-26T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-15",
+        "affected_students": 1,
+        "hours": 6.57,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 3>",
+         "<id 4>",
+         "<id 5>"
+        ],
+        "titles": [
+         "Essay",
+         "Midterm",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 3>",
+          "title": "Midterm",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 5>",
+          "title": "Essay",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         },
+         {
+          "id": "<id 4>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 3>": "2026-03-12T12:00:00+00:00",
+         "<id 4>": "2026-03-26T12:00:00+00:00",
+         "<id 5>": "2026-03-26T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-16",
+        "affected_students": 1,
+        "hours": 6.57,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 3>",
+         "<id 4>",
+         "<id 5>"
+        ],
+        "titles": [
+         "Essay",
+         "Midterm",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 3>",
+          "title": "Midterm",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 5>",
+          "title": "Essay",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         },
+         {
+          "id": "<id 4>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 3>": "2026-03-12T12:00:00+00:00",
+         "<id 4>": "2026-03-26T12:00:00+00:00",
+         "<id 5>": "2026-03-26T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-17",
+        "affected_students": 1,
+        "hours": 6.57,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 3>",
+         "<id 4>",
+         "<id 5>"
+        ],
+        "titles": [
+         "Essay",
+         "Midterm",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 3>",
+          "title": "Midterm",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 5>",
+          "title": "Essay",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         },
+         {
+          "id": "<id 4>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 3>": "2026-03-12T12:00:00+00:00",
+         "<id 4>": "2026-03-26T12:00:00+00:00",
+         "<id 5>": "2026-03-26T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-18",
+        "affected_students": 1,
+        "hours": 6.57,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 3>",
+         "<id 4>",
+         "<id 5>"
+        ],
+        "titles": [
+         "Essay",
+         "Midterm",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 3>",
+          "title": "Midterm",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 5>",
+          "title": "Essay",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         },
+         {
+          "id": "<id 4>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 3>": "2026-03-12T12:00:00+00:00",
+         "<id 4>": "2026-03-26T12:00:00+00:00",
+         "<id 5>": "2026-03-26T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-19",
+        "affected_students": 1,
+        "hours": 6.57,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 3>",
+         "<id 4>",
+         "<id 5>"
+        ],
+        "titles": [
+         "Essay",
+         "Midterm",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 3>",
+          "title": "Midterm",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 5>",
+          "title": "Essay",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         },
+         {
+          "id": "<id 4>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 3>": "2026-03-12T12:00:00+00:00",
+         "<id 4>": "2026-03-26T12:00:00+00:00",
+         "<id 5>": "2026-03-26T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-20",
+        "affected_students": 1,
+        "hours": 4.86,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 4>",
+         "<id 5>"
+        ],
+        "titles": [
+         "Essay",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 5>",
+          "title": "Essay",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         },
+         {
+          "id": "<id 4>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 4>": "2026-03-26T12:00:00+00:00",
+         "<id 5>": "2026-03-26T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-04-14",
+        "affected_students": 1,
+        "hours": 4.29,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 6>"
+        ],
+        "titles": [
+         "Final"
+        ],
+        "assessments": [
+         {
+          "id": "<id 6>",
+          "title": "Final",
+          "course_code": "CS",
+          "due_at": "2026-04-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 6>": "2026-04-15T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-04-15",
+        "affected_students": 1,
+        "hours": 4.29,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 6>"
+        ],
+        "titles": [
+         "Final"
+        ],
+        "assessments": [
+         {
+          "id": "<id 6>",
+          "title": "Final",
+          "course_code": "CS",
+          "due_at": "2026-04-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 6>": "2026-04-15T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-04-16",
+        "affected_students": 1,
+        "hours": 4.29,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 6>"
+        ],
+        "titles": [
+         "Final"
+        ],
+        "assessments": [
+         {
+          "id": "<id 6>",
+          "title": "Final",
+          "course_code": "CS",
+          "due_at": "2026-04-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 6>": "2026-04-15T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-04-17",
+        "affected_students": 1,
+        "hours": 4.29,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 6>"
+        ],
+        "titles": [
+         "Final"
+        ],
+        "assessments": [
+         {
+          "id": "<id 6>",
+          "title": "Final",
+          "course_code": "CS",
+          "due_at": "2026-04-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 6>": "2026-04-15T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-04-18",
+        "affected_students": 1,
+        "hours": 4.29,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 6>"
+        ],
+        "titles": [
+         "Final"
+        ],
+        "assessments": [
+         {
+          "id": "<id 6>",
+          "title": "Final",
+          "course_code": "CS",
+          "due_at": "2026-04-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 6>": "2026-04-15T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-04-19",
+        "affected_students": 1,
+        "hours": 4.29,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 6>"
+        ],
+        "titles": [
+         "Final"
+        ],
+        "assessments": [
+         {
+          "id": "<id 6>",
+          "title": "Final",
+          "course_code": "CS",
+          "due_at": "2026-04-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 6>": "2026-04-15T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-04-20",
+        "affected_students": 1,
+        "hours": 4.29,
+        "threshold_hours": 4.0,
+        "assessment_ids": [
+         "<id 6>"
+        ],
+        "titles": [
+         "Final"
+        ],
+        "assessments": [
+         {
+          "id": "<id 6>",
+          "title": "Final",
+          "course_code": "CS",
+          "due_at": "2026-04-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 6>": "2026-04-15T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "weekly_overload",
+        "severity": "high",
+        "week_start": "2026-02-23",
+        "affected_students": 1,
+        "hours": 34.29,
+        "threshold_hours": 20.0,
+        "assessment_ids": [
+         "<id 2>"
+        ],
+        "titles": [
+         "Passed"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Passed",
+          "course_code": "CS",
+          "due_at": "2026-02-27T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": null
+        }
+       },
+       {
+        "type": "weekly_overload",
+        "severity": "high",
+        "week_start": "2026-03-16",
+        "affected_students": 1,
+        "hours": 31.14,
+        "threshold_hours": 20.0,
+        "assessment_ids": [
+         "<id 3>",
+         "<id 4>",
+         "<id 5>"
+        ],
+        "titles": [
+         "Essay",
+         "Midterm",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 3>",
+          "title": "Midterm",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 5>",
+          "title": "Essay",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         },
+         {
+          "id": "<id 4>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 3>": "2026-03-12T12:00:00+00:00",
+         "<id 4>": "2026-03-26T12:00:00+00:00",
+         "<id 5>": "2026-03-26T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "weekly_overload",
+        "severity": "high",
+        "week_start": "2026-04-13",
+        "affected_students": 1,
+        "hours": 25.71,
+        "threshold_hours": 20.0,
+        "assessment_ids": [
+         "<id 6>"
+        ],
+        "titles": [
+         "Final"
+        ],
+        "assessments": [
+         {
+          "id": "<id 6>",
+          "title": "Final",
+          "course_code": "CS",
+          "due_at": "2026-04-19T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 6>": "2026-04-15T12:00:00+00:00"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 8>",
+   "target_type": "session",
+   "target_id": "<id 9>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 10>",
+   "institution_id": "<id 8>",
+   "target_type": "session",
+   "target_id": "<id 11>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 12>",
+   "institution_id": "<id 8>",
+   "target_type": "session",
+   "target_id": "<id 13>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 14>",
+   "institution_id": "<id 8>",
+   "target_type": "session",
+   "target_id": "<id 15>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 8>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 3,
+    "assessments": 0
+   }
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 8>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 0,
+    "assessments": 6
+   }
+  },
+  {
+   "action": "institution.settings_updated",
+   "category": "access",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 8>",
+   "target_type": "institution",
+   "target_id": "<id 8>",
+   "summary": "Institution settings updated",
+   "ip": "testclient",
+   "meta": {
+    "keys": [
+     "clash.window_hours",
+     "timezone"
+    ]
+   }
+  }
+ ],
+ "emails": []
+}

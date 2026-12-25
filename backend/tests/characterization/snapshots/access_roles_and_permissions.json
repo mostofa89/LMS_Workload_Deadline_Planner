@@ -1,0 +1,526 @@
+{
+ "calls": [
+  {
+   "call": "GET /auth/admin/capabilities",
+   "status": 200,
+   "body": [
+    {
+     "key": "advising.read",
+     "name": "View assigned students' aggregate workload"
+    },
+    {
+     "key": "auth.manage",
+     "name": "Recover accounts, reset 2FA, sign out or unlock users"
+    },
+    {
+     "key": "courses.read",
+     "name": "View courses and workloads"
+    },
+    {
+     "key": "courses.write",
+     "name": "Manage courses, deadlines and assignments"
+    },
+    {
+     "key": "guardian.read",
+     "name": "View linked student progress"
+    },
+    {
+     "key": "institution.manage",
+     "name": "Update institution signup and policy settings"
+    },
+    {
+     "key": "regkeys.manage",
+     "name": "Issue, view and revoke self-signup registration keys"
+    },
+    {
+     "key": "roles.read",
+     "name": "View roles and capabilities"
+    },
+    {
+     "key": "roles.write",
+     "name": "Create custom roles and assign role grants"
+    },
+    {
+     "key": "users.read",
+     "name": "View user profiles and directory"
+    },
+    {
+     "key": "users.write",
+     "name": "Create and update user accounts"
+    },
+    {
+     "key": "workload.self",
+     "name": "Manage own workload and study plan"
+    }
+   ]
+  },
+  {
+   "call": "GET /auth/admin/roles",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 1>",
+     "key": "admin",
+     "name": "System Administrator",
+     "description": "",
+     "is_system": true,
+     "default_scope": "institution",
+     "capabilities": [
+      "advising.read",
+      "auth.manage",
+      "courses.read",
+      "courses.write",
+      "guardian.read",
+      "institution.manage",
+      "regkeys.manage",
+      "roles.read",
+      "roles.write",
+      "users.read",
+      "users.write",
+      "workload.self"
+     ]
+    },
+    {
+     "id": "<id 2>",
+     "key": "advisor",
+     "name": "Academic Advisor",
+     "description": "",
+     "is_system": true,
+     "default_scope": "institution",
+     "capabilities": [
+      "advising.read",
+      "courses.read",
+      "users.read"
+     ]
+    },
+    {
+     "id": "<id 3>",
+     "key": "coordinator",
+     "name": "Course Coordinator",
+     "description": "",
+     "is_system": true,
+     "default_scope": "program",
+     "capabilities": [
+      "courses.read",
+      "courses.write",
+      "users.read"
+     ]
+    },
+    {
+     "id": "<id 4>",
+     "key": "department_head",
+     "name": "Department Head",
+     "description": "",
+     "is_system": true,
+     "default_scope": "department",
+     "capabilities": [
+      "courses.read",
+      "courses.write",
+      "roles.read",
+      "users.read"
+     ]
+    },
+    {
+     "id": "<id 5>",
+     "key": "exam_controller",
+     "name": "Exam Controller",
+     "description": "",
+     "is_system": true,
+     "default_scope": "institution",
+     "capabilities": [
+      "courses.read"
+     ]
+    },
+    {
+     "id": "<id 6>",
+     "key": "instructor",
+     "name": "Instructor",
+     "description": "",
+     "is_system": true,
+     "default_scope": "section",
+     "capabilities": [
+      "courses.read",
+      "courses.write",
+      "users.read"
+     ]
+    },
+    {
+     "id": "<id 7>",
+     "key": "parent",
+     "name": "Parent / Guardian",
+     "description": "",
+     "is_system": true,
+     "default_scope": "self",
+     "capabilities": [
+      "guardian.read"
+     ]
+    },
+    {
+     "id": "<id 8>",
+     "key": "registrar",
+     "name": "Registrar",
+     "description": "",
+     "is_system": true,
+     "default_scope": "institution",
+     "capabilities": [
+      "courses.read",
+      "regkeys.manage",
+      "users.read",
+      "users.write"
+     ]
+    },
+    {
+     "id": "<id 9>",
+     "key": "student",
+     "name": "Student",
+     "description": "",
+     "is_system": true,
+     "default_scope": "self",
+     "capabilities": [
+      "courses.read",
+      "workload.self"
+     ]
+    },
+    {
+     "id": "<id 10>",
+     "key": "superadmin",
+     "name": "Super Administrator",
+     "description": "",
+     "is_system": true,
+     "default_scope": "institution",
+     "capabilities": [
+      "advising.read",
+      "auth.manage",
+      "courses.read",
+      "courses.write",
+      "guardian.read",
+      "institution.manage",
+      "regkeys.manage",
+      "roles.read",
+      "roles.write",
+      "users.read",
+      "users.write",
+      "workload.self"
+     ]
+    },
+    {
+     "id": "<id 11>",
+     "key": "support",
+     "name": "Support / Help Desk",
+     "description": "",
+     "is_system": true,
+     "default_scope": "institution",
+     "capabilities": [
+      "auth.manage",
+      "users.read"
+     ]
+    },
+    {
+     "id": "<id 12>",
+     "key": "teaching_assistant",
+     "name": "Teaching Assistant",
+     "description": "",
+     "is_system": true,
+     "default_scope": "section",
+     "capabilities": [
+      "courses.read",
+      "courses.write"
+     ]
+    }
+   ]
+  },
+  {
+   "call": "POST /auth/admin/roles",
+   "status": 201,
+   "body": {
+    "id": "<id 13>",
+    "key": "lab_manager",
+    "name": "Lab manager",
+    "description": "Runs labs",
+    "is_system": false,
+    "default_scope": "institution",
+    "capabilities": [
+     "courses.read",
+     "users.read"
+    ]
+   }
+  },
+  {
+   "call": "POST /auth/admin/roles",
+   "status": 409,
+   "body": {
+    "error": "A role with that key already exists.",
+    "code": "ROLE_KEY_EXISTS"
+   }
+  },
+  {
+   "call": "POST /auth/admin/roles",
+   "status": 409,
+   "body": {
+    "error": "That role key is reserved for system use.",
+    "code": "ROLE_KEY_RESERVED"
+   }
+  },
+  {
+   "call": "POST /auth/admin/roles",
+   "status": 400,
+   "body": {
+    "error": "Staff-only capabilities can't be granted to self-scoped roles.",
+    "code": "ROLE_SCOPE_INVALID"
+   }
+  },
+  {
+   "call": "PUT /auth/admin/roles/<id 13>/capabilities",
+   "status": 200,
+   "body": {
+    "id": "<id 13>",
+    "key": "lab_manager",
+    "name": "Lab manager",
+    "description": "Runs labs",
+    "is_system": false,
+    "default_scope": "institution",
+    "capabilities": [
+     "courses.read"
+    ]
+   }
+  },
+  {
+   "call": "PUT /auth/admin/roles/<id 13>/capabilities",
+   "status": 400,
+   "body": {
+    "error": "Unknown capability: nope",
+    "code": "UNKNOWN_CAPABILITY"
+   }
+  },
+  {
+   "call": "POST /auth/admin/roles",
+   "status": 201,
+   "body": {
+    "id": "<id 14>",
+    "key": "mentor",
+    "name": "Mentor",
+    "description": "",
+    "is_system": false,
+    "default_scope": "self",
+    "capabilities": [
+     "workload.self"
+    ]
+   }
+  },
+  {
+   "call": "PUT /auth/admin/roles/<id 14>/capabilities",
+   "status": 400,
+   "body": {
+    "error": "Staff-only capabilities can't be granted to self-scoped roles.",
+    "code": "ROLE_SCOPE_INVALID"
+   }
+  },
+  {
+   "call": "PUT /auth/admin/permissions/student",
+   "status": 200,
+   "body": {
+    "message": "Permission overrides updated."
+   }
+  },
+  {
+   "call": "GET /auth/me",
+   "status": 200,
+   "body": {
+    "id": "<id 15>",
+    "email": "sam@example.com",
+    "full_name": "sam",
+    "status": "active",
+    "institution_id": "<id 16>",
+    "timezone": "UTC",
+    "email_verified": false,
+    "roles": [
+     "student"
+    ],
+    "capabilities": [
+     "guardian.read",
+     "workload.self"
+    ]
+   }
+  },
+  {
+   "call": "PUT /auth/admin/permissions/student",
+   "status": 200,
+   "body": {
+    "message": "Permission overrides updated."
+   }
+  },
+  {
+   "call": "GET /auth/admin/permissions",
+   "status": 200,
+   "body": {
+    "student": {
+     "courses.read": true
+    }
+   }
+  },
+  {
+   "call": "PUT /auth/admin/permissions/student",
+   "status": 400,
+   "body": {
+    "error": "Unknown capability: nope",
+    "code": "UNKNOWN_CAPABILITY"
+   }
+  },
+  {
+   "call": "PUT /auth/admin/permissions/ghost",
+   "status": 404,
+   "body": {
+    "error": "We couldn't find that role.",
+    "code": "ROLE_NOT_FOUND"
+   }
+  },
+  {
+   "call": "PUT /auth/admin/permissions/student",
+   "status": 200,
+   "body": {
+    "message": "Permission overrides updated."
+   }
+  },
+  {
+   "call": "PUT /auth/admin/permissions/student",
+   "status": 200,
+   "body": {
+    "message": "Permission overrides updated."
+   }
+  },
+  {
+   "call": "GET /auth/me",
+   "status": 200,
+   "body": {
+    "id": "<id 15>",
+    "email": "sam@example.com",
+    "full_name": "sam",
+    "status": "active",
+    "institution_id": "<id 16>",
+    "timezone": "UTC",
+    "email_verified": false,
+    "roles": [
+     "student"
+    ],
+    "capabilities": [
+     "courses.read",
+     "workload.self"
+    ]
+   }
+  }
+ ],
+ "permission_overrides": [],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 17>",
+   "institution_id": "<id 16>",
+   "target_type": "session",
+   "target_id": "<id 18>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 15>",
+   "institution_id": "<id 16>",
+   "target_type": "session",
+   "target_id": "<id 19>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "access.role_created",
+   "category": "access",
+   "actor_id": "<id 17>",
+   "institution_id": "<id 16>",
+   "target_type": "role",
+   "target_id": "<id 13>",
+   "summary": "Custom role 'lab_manager' created by administrator",
+   "ip": "testclient",
+   "meta": {
+    "capabilities": [
+     "courses.read",
+     "users.read"
+    ]
+   }
+  },
+  {
+   "action": "access.role_updated",
+   "category": "access",
+   "actor_id": "<id 17>",
+   "institution_id": "<id 16>",
+   "target_type": "role",
+   "target_id": "<id 13>",
+   "summary": "Capabilities updated for role 'lab_manager'",
+   "ip": "testclient",
+   "meta": {
+    "capabilities": [
+     "courses.read"
+    ]
+   }
+  },
+  {
+   "action": "access.role_created",
+   "category": "access",
+   "actor_id": "<id 17>",
+   "institution_id": "<id 16>",
+   "target_type": "role",
+   "target_id": "<id 14>",
+   "summary": "Custom role 'mentor' created by administrator",
+   "ip": "testclient",
+   "meta": {
+    "capabilities": [
+     "workload.self"
+    ]
+   }
+  },
+  {
+   "action": "access.permission_override_updated",
+   "category": "access",
+   "actor_id": "<id 17>",
+   "institution_id": "<id 16>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Permission overrides updated for role 'student'",
+   "ip": "testclient",
+   "meta": {
+    "overrides": {
+     "courses.read": false,
+     "guardian.read": true
+    }
+   }
+  },
+  {
+   "action": "access.permission_override_updated",
+   "category": "access",
+   "actor_id": "<id 17>",
+   "institution_id": "<id 16>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Permission overrides updated for role 'student'",
+   "ip": "testclient",
+   "meta": {
+    "overrides": {
+     "courses.read": true
+    }
+   }
+  },
+  {
+   "action": "access.permission_override_reset",
+   "category": "access",
+   "actor_id": "<id 17>",
+   "institution_id": "<id 16>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Permission overrides reset for role 'student'",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": []
+}

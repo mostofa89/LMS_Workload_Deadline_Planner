@@ -1,0 +1,71 @@
+{
+ "calls": [
+  {
+   "call": "PATCH /auth/admin/institution/settings",
+   "status": 200,
+   "body": {
+    "message": "Institution settings updated."
+   }
+  },
+  {
+   "call": "PATCH /auth/admin/institution/settings",
+   "status": 200,
+   "body": {
+    "message": "Institution settings updated."
+   }
+  }
+ ],
+ "institutions": [
+  {
+   "settings": {
+    "workload.spread_days": 6,
+    "timezone": "Asia/Dhaka"
+   }
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 3>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "institution.settings_updated",
+   "category": "access",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "institution",
+   "target_id": "<id 2>",
+   "summary": "Institution settings updated",
+   "ip": "testclient",
+   "meta": {
+    "keys": [
+     "timezone",
+     "workload.spread_days"
+    ]
+   }
+  },
+  {
+   "action": "institution.settings_updated",
+   "category": "access",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "institution",
+   "target_id": "<id 2>",
+   "summary": "Institution settings updated",
+   "ip": "testclient",
+   "meta": {
+    "keys": [
+     "workload.spread_days"
+    ]
+   }
+  }
+ ],
+ "emails": []
+}

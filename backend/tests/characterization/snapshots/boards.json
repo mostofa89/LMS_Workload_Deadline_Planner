@@ -1,0 +1,1070 @@
+{
+ "calls": [
+  {
+   "call": "POST /workload/boards",
+   "status": 201,
+   "body": {
+    "id": "<id 1>",
+    "section_id": "<id 2>",
+    "title": "Team report",
+    "columns": [
+     {
+      "id": "<id 3>",
+      "name": "To Do",
+      "done": false
+     },
+     {
+      "id": "<id 4>",
+      "name": "In Progress",
+      "done": false
+     },
+     {
+      "id": "<id 5>",
+      "name": "Review",
+      "done": false
+     },
+     {
+      "id": "<id 6>",
+      "name": "Done",
+      "done": true
+     }
+    ],
+    "members": [
+     {
+      "id": "<id 7>",
+      "name": "alice"
+     },
+     {
+      "id": "<id 8>",
+      "name": "bob"
+     }
+    ],
+    "cards": []
+   }
+  },
+  {
+   "call": "GET /workload/boards/sections",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 2>",
+     "section": "A",
+     "course": "CS",
+     "term": "T"
+    }
+   ]
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards",
+   "status": 201,
+   "body": {
+    "id": "<id 9>",
+    "board_id": "<id 1>",
+    "title": "Draft",
+    "column_id": "<id 3>",
+    "assignee_id": "<id 8>",
+    "due_at": "2026-03-13T12:00:00+00:00",
+    "estimated_hours": 3.0,
+    "labels": [
+     "Writing"
+    ],
+    "checklist": [
+     {
+      "text": "Add citations",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards",
+   "status": 201,
+   "body": {
+    "id": "<id 10>",
+    "board_id": "<id 1>",
+    "title": "Slides",
+    "column_id": "<id 4>",
+    "assignee_id": null,
+    "due_at": null,
+    "estimated_hours": 0,
+    "labels": [],
+    "checklist": []
+   }
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 9>",
+   "status": 200,
+   "body": {
+    "id": "<id 9>",
+    "board_id": "<id 1>",
+    "title": "Draft",
+    "column_id": "<id 4>",
+    "assignee_id": "<id 8>",
+    "due_at": "2026-03-13T12:00:00+00:00",
+    "estimated_hours": 3.0,
+    "labels": [
+     "Writing"
+    ],
+    "checklist": [
+     {
+      "text": "Add citations",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 9>",
+   "status": 200,
+   "body": {
+    "id": "<id 9>",
+    "board_id": "<id 1>",
+    "title": "Draft 1",
+    "column_id": "<id 4>",
+    "assignee_id": "<id 8>",
+    "due_at": null,
+    "estimated_hours": 3.0,
+    "labels": [],
+    "checklist": [
+     {
+      "text": "Add citations",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 9>",
+   "status": 200,
+   "body": {
+    "id": "<id 9>",
+    "board_id": "<id 1>",
+    "title": "Draft 1",
+    "column_id": "<id 4>",
+    "assignee_id": "<id 8>",
+    "due_at": null,
+    "estimated_hours": 3.0,
+    "labels": [],
+    "checklist": [
+     {
+      "text": "Add citations",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 9>",
+   "status": 200,
+   "body": {
+    "id": "<id 9>",
+    "board_id": "<id 1>",
+    "title": "Draft 1",
+    "column_id": "<id 6>",
+    "assignee_id": null,
+    "due_at": "2026-03-14T10:00:00+00:00",
+    "estimated_hours": 3.0,
+    "labels": [],
+    "checklist": [
+     {
+      "text": "Add citations",
+      "done": true
+     }
+    ]
+   }
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards/<id 9>/comments",
+   "status": 201,
+   "body": {
+    "id": "<id 11>",
+    "actor_id": "<id 7>",
+    "text": "Looks good",
+    "created_at": "2026-03-11T09:00:09+00:00"
+   }
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards/<id 9>/attachments",
+   "status": 201,
+   "body": {
+    "id": "<id 12>",
+    "filename": "notes ü.txt"
+   }
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/cards/<id 9>/attachments/<id 12>",
+   "status": 200,
+   "body": "hello",
+   "cache-control": "private, no-store",
+   "content-disposition": "attachment; filename*=UTF-8''notes%20%C3%BC.txt"
+  },
+  {
+   "call": "GET /workload/boards/<id 1>",
+   "status": 200,
+   "body": {
+    "id": "<id 1>",
+    "section_id": "<id 2>",
+    "title": "Team report",
+    "columns": [
+     {
+      "id": "<id 3>",
+      "name": "To Do",
+      "done": false
+     },
+     {
+      "id": "<id 4>",
+      "name": "In Progress",
+      "done": false
+     },
+     {
+      "id": "<id 5>",
+      "name": "Review",
+      "done": false
+     },
+     {
+      "id": "<id 6>",
+      "name": "Done",
+      "done": true
+     }
+    ],
+    "members": [
+     {
+      "id": "<id 7>",
+      "name": "alice"
+     },
+     {
+      "id": "<id 8>",
+      "name": "bob"
+     }
+    ],
+    "cards": [
+     {
+      "id": "<id 9>",
+      "board_id": "<id 1>",
+      "title": "Draft 1",
+      "column_id": "<id 6>",
+      "assignee_id": null,
+      "due_at": "2026-03-14T10:00:00+00:00",
+      "estimated_hours": 3.0,
+      "labels": [],
+      "checklist": [
+       {
+        "text": "Add citations",
+        "done": true
+       }
+      ],
+      "comments": [
+       {
+        "id": "<id 11>",
+        "actor_id": "<id 7>",
+        "text": "Looks good",
+        "created_at": "2026-03-11T09:00:09+00:00"
+       }
+      ],
+      "attachments": [
+       {
+        "id": "<id 12>",
+        "filename": "notes ü.txt"
+       }
+      ]
+     },
+     {
+      "id": "<id 10>",
+      "board_id": "<id 1>",
+      "title": "Slides",
+      "column_id": "<id 4>",
+      "assignee_id": null,
+      "due_at": null,
+      "estimated_hours": 0.0,
+      "labels": [],
+      "checklist": [],
+      "comments": [],
+      "attachments": []
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/calendar",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 9>",
+     "title": "Draft 1",
+     "board_id": "<id 1>",
+     "board": "Team report",
+     "course_code": "CS",
+     "assignee_id": null,
+     "done": true,
+     "due_at": "2026-03-14T10:00:00+00:00",
+     "estimated_hours": 3.0
+    }
+   ]
+  },
+  {
+   "call": "GET /workload/calendar?start=2026-03-14T10:00:00Z&end=2026-03-14T10:00:01Z",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 9>",
+     "title": "Draft 1",
+     "board_id": "<id 1>",
+     "board": "Team report",
+     "course_code": "CS",
+     "assignee_id": null,
+     "done": true,
+     "due_at": "2026-03-14T10:00:00+00:00",
+     "estimated_hours": 3.0
+    }
+   ]
+  },
+  {
+   "call": "GET /workload/calendar?end=2026-03-14T10:00:00Z",
+   "status": 200,
+   "body": []
+  },
+  {
+   "call": "GET /workload/heatmap?weeks=1",
+   "status": 200,
+   "body": {
+    "week_start": "2026-03-09",
+    "weeks": 1,
+    "students": 1,
+    "days": [
+     {
+      "date": "2026-03-09",
+      "day": "Monday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-10",
+      "day": "Tuesday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-11",
+      "day": "Wednesday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-12",
+      "day": "Thursday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-13",
+      "day": "Friday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-14",
+      "day": "Saturday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-15",
+      "day": "Sunday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     }
+    ]
+   }
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 9>/attachments/<id 12>",
+   "status": 204,
+   "body": null
+  },
+  {
+   "call": "PUT /workload/boards/<id 1>/columns",
+   "status": 200,
+   "body": {
+    "id": "<id 1>",
+    "section_id": "<id 2>",
+    "title": "Team report",
+    "columns": [
+     {
+      "id": "<id 4>",
+      "name": "Doing",
+      "done": false
+     },
+     {
+      "id": "<id 6>",
+      "name": "Finished",
+      "done": true
+     },
+     {
+      "id": "<id 13>",
+      "name": "Parked",
+      "done": false
+     }
+    ]
+   }
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 10>",
+   "status": 204,
+   "body": null
+  },
+  {
+   "call": "GET /workload/boards",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 1>",
+     "section_id": "<id 2>",
+     "title": "Team report",
+     "columns": [
+      {
+       "id": "<id 4>",
+       "name": "Doing",
+       "done": false
+      },
+      {
+       "id": "<id 6>",
+       "name": "Finished",
+       "done": true
+      },
+      {
+       "id": "<id 13>",
+       "name": "Parked",
+       "done": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "call": "GET /workload/boards/<id 1>",
+   "status": 200,
+   "body": {
+    "id": "<id 1>",
+    "section_id": "<id 2>",
+    "title": "Team report",
+    "columns": [
+     {
+      "id": "<id 4>",
+      "name": "Doing",
+      "done": false
+     },
+     {
+      "id": "<id 6>",
+      "name": "Finished",
+      "done": true
+     },
+     {
+      "id": "<id 13>",
+      "name": "Parked",
+      "done": false
+     }
+    ],
+    "members": [
+     {
+      "id": "<id 7>",
+      "name": "alice"
+     },
+     {
+      "id": "<id 8>",
+      "name": "bob"
+     }
+    ],
+    "cards": [
+     {
+      "id": "<id 9>",
+      "board_id": "<id 1>",
+      "title": "Draft 1",
+      "column_id": "<id 6>",
+      "assignee_id": null,
+      "due_at": "2026-03-14T10:00:00+00:00",
+      "estimated_hours": 3.0,
+      "labels": [],
+      "checklist": [
+       {
+        "text": "Add citations",
+        "done": true
+       }
+      ],
+      "comments": [
+       {
+        "id": "<id 11>",
+        "actor_id": "<id 7>",
+        "text": "Looks good",
+        "created_at": "2026-03-11T09:00:09+00:00"
+       }
+      ],
+      "attachments": []
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/activity",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 14>",
+     "actor_id": "<id 7>",
+     "actor": "alice",
+     "action": "card_deleted",
+     "card_id": "<id 10>",
+     "details": {
+      "card_title": "Slides"
+     },
+     "created_at": "2026-03-11T09:00:19+00:00"
+    },
+    {
+     "id": "<id 15>",
+     "actor_id": "<id 7>",
+     "actor": "alice",
+     "action": "columns_updated",
+     "card_id": null,
+     "details": {
+      "columns": [
+       {
+        "id": "<id 4>",
+        "name": "Doing",
+        "done": false
+       },
+       {
+        "id": "<id 6>",
+        "name": "Finished",
+        "done": true
+       },
+       {
+        "id": "<id 13>",
+        "name": "Parked",
+        "done": false
+       }
+      ]
+     },
+     "created_at": "2026-03-11T09:00:18+00:00"
+    },
+    {
+     "id": "<id 16>",
+     "actor_id": "<id 7>",
+     "actor": "alice",
+     "action": "file_removed",
+     "card_id": "<id 9>",
+     "details": {
+      "filename": "notes ü.txt",
+      "attachment_id": "<id 12>",
+      "card_title": "Draft 1"
+     },
+     "created_at": "2026-03-11T09:00:17+00:00"
+    },
+    {
+     "id": "<id 17>",
+     "actor_id": "<id 8>",
+     "actor": "bob",
+     "action": "file_attached",
+     "card_id": "<id 9>",
+     "details": {
+      "filename": "notes ü.txt",
+      "attachment_id": "<id 12>",
+      "card_title": "Draft 1"
+     },
+     "created_at": "2026-03-11T09:00:10+00:00"
+    },
+    {
+     "id": "<id 11>",
+     "actor_id": "<id 7>",
+     "actor": "alice",
+     "action": "comment_added",
+     "card_id": "<id 9>",
+     "details": {
+      "text": "Looks good",
+      "card_title": "Draft 1"
+     },
+     "created_at": "2026-03-11T09:00:09+00:00"
+    },
+    {
+     "id": "<id 18>",
+     "actor_id": "<id 7>",
+     "actor": "alice",
+     "action": "card_moved",
+     "card_id": "<id 9>",
+     "details": {
+      "changes": {
+       "column_id": {
+        "from": "<id 4>",
+        "to": "<id 6>"
+       },
+       "assignee_id": {
+        "from": "<id 8>",
+        "to": null
+       },
+       "due_at": {
+        "from": null,
+        "to": "2026-03-14T10:00:00Z"
+       },
+       "checklist": {
+        "from": [
+         {
+          "text": "Add citations",
+          "done": false
+         }
+        ],
+        "to": [
+         {
+          "text": "Add citations",
+          "done": true
+         }
+        ]
+       }
+      },
+      "card_title": "Draft 1"
+     },
+     "created_at": "2026-03-11T09:00:08+00:00"
+    },
+    {
+     "id": "<id 19>",
+     "actor_id": "<id 8>",
+     "actor": "bob",
+     "action": "card_updated",
+     "card_id": "<id 9>",
+     "details": {
+      "changes": {
+       "title": {
+        "from": "Draft",
+        "to": "Draft 1"
+       },
+       "due_at": {
+        "from": "2026-03-13 12:00:00+00:00",
+        "to": null
+       },
+       "labels": {
+        "from": [
+         "Writing"
+        ],
+        "to": []
+       }
+      },
+      "card_title": "Draft 1"
+     },
+     "created_at": "2026-03-11T09:00:06+00:00"
+    },
+    {
+     "id": "<id 20>",
+     "actor_id": "<id 8>",
+     "actor": "bob",
+     "action": "card_moved",
+     "card_id": "<id 9>",
+     "details": {
+      "changes": {
+       "column_id": {
+        "from": "<id 3>",
+        "to": "<id 4>"
+       }
+      },
+      "card_title": "Draft"
+     },
+     "created_at": "2026-03-11T09:00:05+00:00"
+    },
+    {
+     "id": "<id 21>",
+     "actor_id": "<id 8>",
+     "actor": "bob",
+     "action": "card_created",
+     "card_id": "<id 10>",
+     "details": {
+      "column_id": "<id 4>",
+      "card_title": "Slides"
+     },
+     "created_at": "2026-03-11T09:00:04+00:00"
+    },
+    {
+     "id": "<id 22>",
+     "actor_id": "<id 7>",
+     "actor": "alice",
+     "action": "card_created",
+     "card_id": "<id 9>",
+     "details": {
+      "column_id": "<id 3>",
+      "card_title": "Draft"
+     },
+     "created_at": "2026-03-11T09:00:03+00:00"
+    },
+    {
+     "id": "<id 23>",
+     "actor_id": "<id 7>",
+     "actor": "alice",
+     "action": "board_created",
+     "card_id": null,
+     "details": {
+      "members": [
+       "<id 7>",
+       "<id 8>"
+      ]
+     },
+     "created_at": "2026-03-11T09:00:01+00:00"
+    }
+   ]
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/activity?offset=1&limit=2",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 15>",
+     "actor_id": "<id 7>",
+     "actor": "alice",
+     "action": "columns_updated",
+     "card_id": null,
+     "details": {
+      "columns": [
+       {
+        "id": "<id 4>",
+        "name": "Doing",
+        "done": false
+       },
+       {
+        "id": "<id 6>",
+        "name": "Finished",
+        "done": true
+       },
+       {
+        "id": "<id 13>",
+        "name": "Parked",
+        "done": false
+       }
+      ]
+     },
+     "created_at": "2026-03-11T09:00:18+00:00"
+    },
+    {
+     "id": "<id 16>",
+     "actor_id": "<id 7>",
+     "actor": "alice",
+     "action": "file_removed",
+     "card_id": "<id 9>",
+     "details": {
+      "filename": "notes ü.txt",
+      "attachment_id": "<id 12>",
+      "card_title": "Draft 1"
+     },
+     "created_at": "2026-03-11T09:00:17+00:00"
+    }
+   ]
+  }
+ ],
+ "project_cards": [
+  {
+   "title": "Draft 1",
+   "column_id": "<id 6>",
+   "assignee_id": null,
+   "due_at": "2026-03-14 10:00:00+00:00",
+   "labels": [],
+   "checklist": [
+    {
+     "text": "Add citations",
+     "done": true
+    }
+   ],
+   "created_at": "2026-03-11 09:00:03+00:00",
+   "updated_at": "2026-03-11 09:00:08+00:00"
+  }
+ ],
+ "board_activity": [
+  {
+   "action": "board_created",
+   "actor_id": "<id 7>",
+   "card_id": null,
+   "details": {
+    "members": [
+     "<id 7>",
+     "<id 8>"
+    ]
+   },
+   "created_at": "2026-03-11 09:00:01+00:00"
+  },
+  {
+   "action": "card_created",
+   "actor_id": "<id 7>",
+   "card_id": "<id 9>",
+   "details": {
+    "column_id": "<id 3>",
+    "card_title": "Draft"
+   },
+   "created_at": "2026-03-11 09:00:03+00:00"
+  },
+  {
+   "action": "card_created",
+   "actor_id": "<id 8>",
+   "card_id": "<id 10>",
+   "details": {
+    "column_id": "<id 4>",
+    "card_title": "Slides"
+   },
+   "created_at": "2026-03-11 09:00:04+00:00"
+  },
+  {
+   "action": "card_moved",
+   "actor_id": "<id 8>",
+   "card_id": "<id 9>",
+   "details": {
+    "changes": {
+     "column_id": {
+      "from": "<id 3>",
+      "to": "<id 4>"
+     }
+    },
+    "card_title": "Draft"
+   },
+   "created_at": "2026-03-11 09:00:05+00:00"
+  },
+  {
+   "action": "card_updated",
+   "actor_id": "<id 8>",
+   "card_id": "<id 9>",
+   "details": {
+    "changes": {
+     "title": {
+      "from": "Draft",
+      "to": "Draft 1"
+     },
+     "due_at": {
+      "from": "2026-03-13 12:00:00+00:00",
+      "to": null
+     },
+     "labels": {
+      "from": [
+       "Writing"
+      ],
+      "to": []
+     }
+    },
+    "card_title": "Draft 1"
+   },
+   "created_at": "2026-03-11 09:00:06+00:00"
+  },
+  {
+   "action": "card_moved",
+   "actor_id": "<id 7>",
+   "card_id": "<id 9>",
+   "details": {
+    "changes": {
+     "column_id": {
+      "from": "<id 4>",
+      "to": "<id 6>"
+     },
+     "assignee_id": {
+      "from": "<id 8>",
+      "to": null
+     },
+     "due_at": {
+      "from": null,
+      "to": "2026-03-14T10:00:00Z"
+     },
+     "checklist": {
+      "from": [
+       {
+        "text": "Add citations",
+        "done": false
+       }
+      ],
+      "to": [
+       {
+        "text": "Add citations",
+        "done": true
+       }
+      ]
+     }
+    },
+    "card_title": "Draft 1"
+   },
+   "created_at": "2026-03-11 09:00:08+00:00"
+  },
+  {
+   "action": "comment_added",
+   "actor_id": "<id 7>",
+   "card_id": "<id 9>",
+   "details": {
+    "text": "Looks good",
+    "card_title": "Draft 1"
+   },
+   "created_at": "2026-03-11 09:00:09+00:00"
+  },
+  {
+   "action": "file_attached",
+   "actor_id": "<id 8>",
+   "card_id": "<id 9>",
+   "details": {
+    "filename": "notes ü.txt",
+    "attachment_id": "<id 12>",
+    "card_title": "Draft 1"
+   },
+   "created_at": "2026-03-11 09:00:10+00:00"
+  },
+  {
+   "action": "file_removed",
+   "actor_id": "<id 7>",
+   "card_id": "<id 9>",
+   "details": {
+    "filename": "notes ü.txt",
+    "attachment_id": "<id 12>",
+    "card_title": "Draft 1"
+   },
+   "created_at": "2026-03-11 09:00:17+00:00"
+  },
+  {
+   "action": "columns_updated",
+   "actor_id": "<id 7>",
+   "card_id": null,
+   "details": {
+    "columns": [
+     {
+      "id": "<id 4>",
+      "name": "Doing",
+      "done": false
+     },
+     {
+      "id": "<id 6>",
+      "name": "Finished",
+      "done": true
+     },
+     {
+      "id": "<id 13>",
+      "name": "Parked",
+      "done": false
+     }
+    ]
+   },
+   "created_at": "2026-03-11 09:00:18+00:00"
+  },
+  {
+   "action": "card_deleted",
+   "actor_id": "<id 7>",
+   "card_id": "<id 10>",
+   "details": {
+    "card_title": "Slides"
+   },
+   "created_at": "2026-03-11 09:00:19+00:00"
+  }
+ ],
+ "card_attachments": [],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 24>",
+   "institution_id": "<id 25>",
+   "target_type": "session",
+   "target_id": "<id 26>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 25>",
+   "target_type": "session",
+   "target_id": "<id 27>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 8>",
+   "institution_id": "<id 25>",
+   "target_type": "session",
+   "target_id": "<id 28>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 29>",
+   "institution_id": "<id 25>",
+   "target_type": "session",
+   "target_id": "<id 30>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 24>",
+   "institution_id": "<id 25>",
+   "target_type": "term",
+   "target_id": "<id 31>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 3,
+    "assessments": 0
+   }
+  }
+ ],
+ "emails": []
+}

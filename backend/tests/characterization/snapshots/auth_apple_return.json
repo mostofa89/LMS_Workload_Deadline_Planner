@@ -1,0 +1,24 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/sso/apple/return",
+   "status": 303,
+   "body": null,
+   "location": "http://localhost:3000/sso/callback/apple?code=c&state=s&name=Leo+Lee"
+  },
+  {
+   "call": "POST /auth/sso/apple/return",
+   "status": 303,
+   "body": null,
+   "location": "http://localhost:3000/sso/callback/apple?error=user_cancelled_authorize"
+  },
+  {
+   "call": "POST /auth/sso/apple/return",
+   "status": 303,
+   "body": null,
+   "location": "http://localhost:3000/sso/callback/apple?code=c&state=s"
+  }
+ ],
+ "records": [],
+ "emails": []
+}

@@ -1,0 +1,529 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/mfa/totp/confirm",
+   "status": 400,
+   "body": {
+    "error": "Start authenticator setup first.",
+    "code": "MFA_SETUP_NOT_STARTED"
+   }
+  },
+  {
+   "call": "POST /auth/mfa/totp/remove",
+   "status": 400,
+   "body": {
+    "error": "There's no authenticator app to remove.",
+    "code": "MFA_NOT_ENROLLED"
+   }
+  },
+  {
+   "call": "POST /auth/mfa/totp/start",
+   "status": 200,
+   "body": {
+    "secret": "<secret>",
+    "otpauth_uri": "<secret>"
+   }
+  },
+  {
+   "call": "POST /auth/mfa/totp/confirm",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/mfa/totp/confirm",
+   "status": 200,
+   "body": {
+    "recovery_codes": "<10 codes>"
+   }
+  },
+  {
+   "call": "GET /auth/mfa",
+   "status": 200,
+   "body": {
+    "enrolled": true,
+    "methods": [
+     "totp",
+     "email",
+     "recovery_code"
+    ],
+    "required_for_role": false,
+    "recovery_codes_left": 10
+   }
+  },
+  {
+   "call": "POST /auth/mfa/totp/start",
+   "status": 409,
+   "body": {
+    "error": "An authenticator app is already set up. Remove it before adding a new one.",
+    "code": "MFA_ALREADY_ENROLLED"
+   }
+  },
+  {
+   "call": "POST /auth/mfa/recovery-codes",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/mfa/recovery-codes",
+   "status": 200,
+   "body": {
+    "recovery_codes": "<10 codes>"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 200,
+   "body": {
+    "status": "mfa_required",
+    "access_token": null,
+    "expires_in": null,
+    "mfa_token": "<secret>",
+    "methods": [
+     "totp",
+     "email",
+     "recovery_code"
+    ],
+    "signup_token": null,
+    "email": null,
+    "full_name": null
+   }
+  },
+  {
+   "call": "POST /auth/mfa/verify",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 200,
+   "body": {
+    "status": "mfa_required",
+    "access_token": null,
+    "expires_in": null,
+    "mfa_token": "<secret>",
+    "methods": [
+     "totp",
+     "email",
+     "recovery_code"
+    ],
+    "signup_token": null,
+    "email": null,
+    "full_name": null
+   }
+  },
+  {
+   "call": "POST /auth/mfa/verify",
+   "status": 200,
+   "body": {
+    "access_token": "<secret>",
+    "expires_in": 900,
+    "token_type": "bearer",
+    "refresh_token": null
+   },
+   "set-cookie": [
+    "lms_refresh=<value>; HttpOnly; Max-Age=604800; Path=/api/v1/auth; SameSite=strict",
+    "lms_csrf=<value>; Max-Age=604800; Path=/; SameSite=strict"
+   ]
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 200,
+   "body": {
+    "status": "mfa_required",
+    "access_token": null,
+    "expires_in": null,
+    "mfa_token": "<secret>",
+    "methods": [
+     "totp",
+     "email",
+     "recovery_code"
+    ],
+    "signup_token": null,
+    "email": null,
+    "full_name": null
+   }
+  },
+  {
+   "call": "POST /auth/mfa/verify",
+   "status": 200,
+   "body": {
+    "access_token": "<secret>",
+    "expires_in": 900,
+    "token_type": "bearer",
+    "refresh_token": null
+   },
+   "set-cookie": [
+    "lms_refresh=<value>; HttpOnly; Max-Age=604800; Path=/api/v1/auth; SameSite=strict",
+    "lms_csrf=<value>; Max-Age=604800; Path=/; SameSite=strict"
+   ]
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 200,
+   "body": {
+    "status": "mfa_required",
+    "access_token": null,
+    "expires_in": null,
+    "mfa_token": "<secret>",
+    "methods": [
+     "totp",
+     "email",
+     "recovery_code"
+    ],
+    "signup_token": null,
+    "email": null,
+    "full_name": null
+   }
+  },
+  {
+   "call": "POST /auth/mfa/verify",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 200,
+   "body": {
+    "status": "mfa_required",
+    "access_token": null,
+    "expires_in": null,
+    "mfa_token": "<secret>",
+    "methods": [
+     "totp",
+     "email",
+     "recovery_code"
+    ],
+    "signup_token": null,
+    "email": null,
+    "full_name": null
+   }
+  },
+  {
+   "call": "POST /auth/mfa/send-code",
+   "status": 202,
+   "body": {
+    "message": "Code sent. It expires in 10 minutes."
+   }
+  },
+  {
+   "call": "POST /auth/mfa/send-code",
+   "status": 429,
+   "body": {
+    "error": "A code was just sent. Wait 30 seconds before asking for another.",
+    "code": "TOO_MANY_REQUESTS"
+   },
+   "retry-after": "30"
+  },
+  {
+   "call": "POST /auth/mfa/verify",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 200,
+   "body": {
+    "status": "mfa_required",
+    "access_token": null,
+    "expires_in": null,
+    "mfa_token": "<secret>",
+    "methods": [
+     "totp",
+     "email",
+     "recovery_code"
+    ],
+    "signup_token": null,
+    "email": null,
+    "full_name": null
+   }
+  },
+  {
+   "call": "POST /auth/mfa/send-code",
+   "status": 202,
+   "body": {
+    "message": "Code sent. It expires in 10 minutes."
+   }
+  },
+  {
+   "call": "POST /auth/mfa/send-code",
+   "status": 429,
+   "body": {
+    "error": "A code was just sent. Wait 30 seconds before asking for another.",
+    "code": "TOO_MANY_REQUESTS"
+   },
+   "retry-after": "30"
+  },
+  {
+   "call": "POST /auth/mfa/verify",
+   "status": 200,
+   "body": {
+    "access_token": "<secret>",
+    "expires_in": 900,
+    "token_type": "bearer",
+    "refresh_token": null
+   },
+   "set-cookie": [
+    "lms_refresh=<value>; HttpOnly; Max-Age=604800; Path=/api/v1/auth; SameSite=strict",
+    "lms_csrf=<value>; Max-Age=604800; Path=/; SameSite=strict"
+   ]
+  },
+  {
+   "call": "POST /auth/mfa/verify",
+   "status": 401,
+   "body": {
+    "error": "Your sign-in step expired. Sign in again.",
+    "code": "MFA_TOKEN_EXPIRED"
+   }
+  },
+  {
+   "call": "GET /auth/mfa",
+   "status": 200,
+   "body": {
+    "enrolled": true,
+    "methods": [
+     "totp",
+     "email",
+     "recovery_code"
+    ],
+    "required_for_role": false,
+    "recovery_codes_left": 9
+   }
+  },
+  {
+   "call": "POST /auth/mfa/totp/remove",
+   "status": 401,
+   "body": {
+    "error": "Email or password is incorrect. Check your details and try again.",
+    "code": "INVALID_CREDENTIALS"
+   }
+  },
+  {
+   "call": "POST /auth/mfa/totp/remove",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/mfa/totp/remove",
+   "status": 200,
+   "body": {
+    "message": "Authenticator app removed."
+   }
+  },
+  {
+   "call": "GET /auth/mfa",
+   "status": 200,
+   "body": {
+    "enrolled": false,
+    "methods": [],
+    "required_for_role": false,
+    "recovery_codes_left": 0
+   }
+  }
+ ],
+ "auth_sessions": [
+  {
+   "auth_method": "password",
+   "mfa_verified": true,
+   "revoked_reason": null
+  },
+  {
+   "auth_method": "password",
+   "mfa_verified": true,
+   "revoked_reason": null
+  },
+  {
+   "auth_method": "password",
+   "mfa_verified": true,
+   "revoked_reason": null
+  },
+  {
+   "auth_method": "password",
+   "mfa_verified": true,
+   "revoked_reason": null
+  }
+ ],
+ "login_throttles": [],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 3>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.mfa_enrolled",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Authenticator app added",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.recovery_codes_regenerated",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Recovery codes replaced",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.mfa_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "2FA failed (totp)",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 4>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.recovery_code_used",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Recovery code used",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 5>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.mfa_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "2FA failed (recovery_code)",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "email.sent",
+   "category": "notification",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "otp_email email to sam@example.com",
+   "ip": null,
+   "meta": {
+    "template": "otp_email",
+    "key": "otp:<id 6>",
+    "delivered": true
+   }
+  },
+  {
+   "action": "auth.mfa_failed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "2FA failed (email)",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "email.sent",
+   "category": "notification",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "otp_email email to sam@example.com",
+   "ip": null,
+   "meta": {
+    "template": "otp_email",
+    "key": "otp:<id 7>",
+    "delivered": true
+   }
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 8>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.mfa_removed",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Authenticator app removed",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": [
+  {
+   "to": "sam@example.com",
+   "subject": "Your sign-in code",
+   "body": "Your sign-in code is <6 digits>. It expires in 10 minutes. If you didn't try to sign in, change your password."
+  },
+  {
+   "to": "sam@example.com",
+   "subject": "Your sign-in code",
+   "body": "Your sign-in code is <6 digits>. It expires in 10 minutes. If you didn't try to sign in, change your password."
+  }
+ ]
+}

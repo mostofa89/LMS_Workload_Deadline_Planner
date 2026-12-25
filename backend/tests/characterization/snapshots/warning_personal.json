@@ -1,0 +1,308 @@
+{
+ "calls": [
+  {
+   "call": "GET /workload/early-warning/me",
+   "status": 200,
+   "body": [
+    {
+     "role": "student",
+     "work_type": "coursework and project tasks",
+     "updated_at": null,
+     "snapshot": null,
+     "score": null,
+     "level": null,
+     "scoring_method": "unscored",
+     "reasons": [],
+     "suggested_actions": [
+      "Update your weekly workload for coursework and project tasks."
+     ]
+    }
+   ],
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "PUT /workload/early-warning/me/student",
+   "status": 200,
+   "body": {
+    "role": "student",
+    "work_type": "coursework and project tasks",
+    "updated_at": "2026-03-11T09:00:02Z",
+    "snapshot": {
+     "overdue": 2,
+     "completed": 4,
+     "completed_late": 1,
+     "planned_hours": 30.0,
+     "available_hours": 20.0,
+     "blocked": 1,
+     "due_in_48h": 3
+    },
+    "score": 47,
+    "level": "Medium",
+    "scoring_method": "xgboost_policy",
+    "reasons": [
+     {
+      "signal": "overdue",
+      "points": 20,
+      "explanation": "Some tasks are overdue."
+     },
+     {
+      "signal": "late_frequency",
+      "points": 5,
+      "explanation": "Some completed tasks were late."
+     },
+     {
+      "signal": "capacity_excess",
+      "points": 11,
+      "explanation": "Planned hours exceed available time."
+     },
+     {
+      "signal": "blocked",
+      "points": 5,
+      "explanation": "Tasks are waiting on dependencies."
+     },
+     {
+      "signal": "urgent",
+      "points": 6,
+      "explanation": "Deadlines are due within 48 hours."
+     }
+    ],
+    "suggested_actions": [
+     "Reprioritize overdue work for coursework and project tasks.",
+     "Reserve time before the next deadline.",
+     "Reduce planned hours or request help.",
+     "Follow up on blocked work.",
+     "Schedule the most urgent tasks first."
+    ]
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "PUT /workload/early-warning/me/student",
+   "status": 200,
+   "body": {
+    "role": "student",
+    "work_type": "coursework and project tasks",
+    "updated_at": "2026-03-11T09:00:03Z",
+    "snapshot": {
+     "overdue": 0,
+     "completed": 4,
+     "completed_late": 0,
+     "planned_hours": 0.0,
+     "available_hours": 0.0,
+     "blocked": 0,
+     "due_in_48h": 0
+    },
+    "score": 0,
+    "level": "Low",
+    "scoring_method": "xgboost_policy",
+    "reasons": [],
+    "suggested_actions": []
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "PUT /workload/early-warning/me/student",
+   "status": 200,
+   "body": {
+    "role": "student",
+    "work_type": "coursework and project tasks",
+    "updated_at": "2026-03-11T09:00:04Z",
+    "snapshot": {
+     "overdue": 2,
+     "completed": 4,
+     "completed_late": 1,
+     "planned_hours": 30.0,
+     "available_hours": 0.0,
+     "blocked": 1,
+     "due_in_48h": 3
+    },
+    "score": 61,
+    "level": "High",
+    "scoring_method": "xgboost_policy",
+    "reasons": [
+     {
+      "signal": "overdue",
+      "points": 20,
+      "explanation": "Some tasks are overdue."
+     },
+     {
+      "signal": "late_frequency",
+      "points": 5,
+      "explanation": "Some completed tasks were late."
+     },
+     {
+      "signal": "capacity_excess",
+      "points": 25,
+      "explanation": "Planned hours exceed available time."
+     },
+     {
+      "signal": "blocked",
+      "points": 5,
+      "explanation": "Tasks are waiting on dependencies."
+     },
+     {
+      "signal": "urgent",
+      "points": 6,
+      "explanation": "Deadlines are due within 48 hours."
+     }
+    ],
+    "suggested_actions": [
+     "Reprioritize overdue work for coursework and project tasks.",
+     "Reserve time before the next deadline.",
+     "Reduce planned hours or request help.",
+     "Follow up on blocked work.",
+     "Schedule the most urgent tasks first."
+    ]
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "GET /workload/early-warning/me",
+   "status": 200,
+   "body": [
+    {
+     "role": "student",
+     "work_type": "coursework and project tasks",
+     "updated_at": "2026-03-11T09:00:04Z",
+     "snapshot": {
+      "overdue": 2,
+      "completed": 4,
+      "completed_late": 1,
+      "planned_hours": 30.0,
+      "available_hours": 0.0,
+      "blocked": 1,
+      "due_in_48h": 3
+     },
+     "score": 61,
+     "level": "High",
+     "scoring_method": "xgboost_policy",
+     "reasons": [
+      {
+       "signal": "overdue",
+       "points": 20,
+       "explanation": "Some tasks are overdue."
+      },
+      {
+       "signal": "late_frequency",
+       "points": 5,
+       "explanation": "Some completed tasks were late."
+      },
+      {
+       "signal": "capacity_excess",
+       "points": 25,
+       "explanation": "Planned hours exceed available time."
+      },
+      {
+       "signal": "blocked",
+       "points": 5,
+       "explanation": "Tasks are waiting on dependencies."
+      },
+      {
+       "signal": "urgent",
+       "points": 6,
+       "explanation": "Deadlines are due within 48 hours."
+      }
+     ],
+     "suggested_actions": [
+      "Reprioritize overdue work for coursework and project tasks.",
+      "Reserve time before the next deadline.",
+      "Reduce planned hours or request help.",
+      "Follow up on blocked work.",
+      "Schedule the most urgent tasks first."
+     ]
+    }
+   ],
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "PUT /workload/early-warning/me/admin",
+   "status": 403,
+   "body": {
+    "error": "You do not have permission to perform this action.",
+    "code": "PERMISSION_DENIED"
+   }
+  },
+  {
+   "call": "PUT /workload/early-warning/me/student",
+   "status": 422,
+   "body": {
+    "detail": [
+     {
+      "type": "value_error",
+      "loc": [
+       "body"
+      ],
+      "msg": "Value error, Late completions cannot exceed all completed tasks.",
+      "input": {
+       "overdue": 2,
+       "completed": 4,
+       "completed_late": 5,
+       "planned_hours": 30,
+       "available_hours": 20,
+       "blocked": 1,
+       "due_in_48h": 3
+      },
+      "ctx": {
+       "error": {}
+      }
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/early-warning/me",
+   "status": 200,
+   "body": [
+    {
+     "role": "student",
+     "work_type": "coursework and project tasks",
+     "updated_at": "2026-03-04T09:00:07Z",
+     "snapshot": {
+      "overdue": 2,
+      "completed": 4,
+      "completed_late": 1,
+      "planned_hours": 30.0,
+      "available_hours": 0.0,
+      "blocked": 1,
+      "due_in_48h": 3
+     },
+     "score": null,
+     "level": null,
+     "scoring_method": "unscored",
+     "reasons": [],
+     "suggested_actions": [
+      "Update your weekly workload for coursework and project tasks."
+     ]
+    }
+   ],
+   "cache-control": "private, no-store"
+  }
+ ],
+ "role_workloads": [
+  {
+   "snapshot": {
+    "overdue": 2,
+    "completed": 4,
+    "completed_late": 1,
+    "planned_hours": 30.0,
+    "available_hours": 0.0,
+    "blocked": 1,
+    "due_in_48h": 3
+   }
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 3>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  }
+ ],
+ "emails": []
+}

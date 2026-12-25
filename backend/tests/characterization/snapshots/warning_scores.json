@@ -1,0 +1,648 @@
+{
+ "calls": [
+  {
+   "call": "POST /workload/early-warning/import",
+   "status": 200,
+   "body": {
+    "term_id": "<id 1>",
+    "observations": 8
+   }
+  },
+  {
+   "call": "GET /workload/early-warning/students",
+   "status": 200,
+   "body": {
+    "as_of": "2026-03-11T09:00:02Z",
+    "since": "2026-01-28T09:00:02Z",
+    "total": 2,
+    "students": [
+     {
+      "student_id": "<id 2>",
+      "scoring_method": "xgboost_policy",
+      "name": "alice",
+      "score": 74,
+      "level": "High",
+      "reasons": [
+       {
+        "signal": "missed_deadlines",
+        "points": 15,
+        "explanation": "Missed one deadline."
+       },
+       {
+        "signal": "late_frequency",
+        "points": 9,
+        "explanation": "1 of 2 submissions arrived after the deadline."
+       },
+       {
+        "signal": "low_tracking",
+        "points": 15,
+        "explanation": "Logged less than 25% of estimated hours across tracked assessments."
+       },
+       {
+        "signal": "grade_decline",
+        "points": 20,
+        "explanation": "Average grades fell by at least 10 percentage points within a course."
+       },
+       {
+        "signal": "extension_requests",
+        "points": 15,
+        "explanation": "Recorded 2 extension requests."
+       }
+      ],
+      "suggested_actions": [
+       "Arrange a private check-in to discuss barriers and agree on next steps.",
+       "Review upcoming deadlines together and consider reducing or redistributing workload.",
+       "Offer a referral to tutoring or student support with the student's agreement.",
+       "Check whether the student studies offline before interpreting low recorded activity."
+      ],
+      "available_signals": [
+       "extension_requests",
+       "grade_decline",
+       "late_frequency",
+       "low_tracking",
+       "missed_deadlines"
+      ],
+      "last_observed_at": "2026-02-28T12:00:00Z"
+     },
+     {
+      "student_id": "<id 3>",
+      "scoring_method": "xgboost_policy",
+      "name": "bob",
+      "score": 0,
+      "level": "Low",
+      "reasons": [],
+      "suggested_actions": [],
+      "available_signals": [
+       "extension_requests",
+       "grade_decline",
+       "late_frequency",
+       "low_tracking",
+       "missed_deadlines"
+      ],
+      "last_observed_at": "2026-02-28T12:00:00Z"
+     }
+    ]
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "GET /workload/early-warning/students?level=High&term_id=<id 1>",
+   "status": 200,
+   "body": {
+    "as_of": "2026-03-11T09:00:03Z",
+    "since": "2026-01-28T09:00:03Z",
+    "total": 1,
+    "students": [
+     {
+      "student_id": "<id 2>",
+      "scoring_method": "xgboost_policy",
+      "name": "alice",
+      "score": 74,
+      "level": "High",
+      "reasons": [
+       {
+        "signal": "missed_deadlines",
+        "points": 15,
+        "explanation": "Missed one deadline."
+       },
+       {
+        "signal": "late_frequency",
+        "points": 9,
+        "explanation": "1 of 2 submissions arrived after the deadline."
+       },
+       {
+        "signal": "low_tracking",
+        "points": 15,
+        "explanation": "Logged less than 25% of estimated hours across tracked assessments."
+       },
+       {
+        "signal": "grade_decline",
+        "points": 20,
+        "explanation": "Average grades fell by at least 10 percentage points within a course."
+       },
+       {
+        "signal": "extension_requests",
+        "points": 15,
+        "explanation": "Recorded 2 extension requests."
+       }
+      ],
+      "suggested_actions": [
+       "Arrange a private check-in to discuss barriers and agree on next steps.",
+       "Review upcoming deadlines together and consider reducing or redistributing workload.",
+       "Offer a referral to tutoring or student support with the student's agreement.",
+       "Check whether the student studies offline before interpreting low recorded activity."
+      ],
+      "available_signals": [
+       "extension_requests",
+       "grade_decline",
+       "late_frequency",
+       "low_tracking",
+       "missed_deadlines"
+      ],
+      "last_observed_at": "2026-02-28T12:00:00Z"
+     }
+    ]
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "GET /workload/early-warning/students?days=20",
+   "status": 200,
+   "body": {
+    "as_of": "2026-03-11T09:00:04Z",
+    "since": "2026-02-19T09:00:04Z",
+    "total": 2,
+    "students": [
+     {
+      "student_id": "<id 3>",
+      "scoring_method": "xgboost_policy",
+      "name": "bob",
+      "score": 0,
+      "level": "Low",
+      "reasons": [],
+      "suggested_actions": [],
+      "available_signals": [
+       "extension_requests",
+       "late_frequency",
+       "missed_deadlines"
+      ],
+      "last_observed_at": "2026-02-28T12:00:00Z"
+     },
+     {
+      "student_id": "<id 2>",
+      "scoring_method": "unscored",
+      "name": "alice",
+      "score": null,
+      "level": null,
+      "reasons": [],
+      "suggested_actions": [
+       "Check LMS data coverage before assessing risk."
+      ],
+      "available_signals": [],
+      "last_observed_at": "2026-02-28T12:00:00Z"
+     }
+    ]
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "GET /workload/early-warning/students?offset=1&limit=1",
+   "status": 200,
+   "body": {
+    "as_of": "2026-03-11T09:00:05Z",
+    "since": "2026-01-28T09:00:05Z",
+    "total": 2,
+    "students": [
+     {
+      "student_id": "<id 3>",
+      "scoring_method": "xgboost_policy",
+      "name": "bob",
+      "score": 0,
+      "level": "Low",
+      "reasons": [],
+      "suggested_actions": [],
+      "available_signals": [
+       "extension_requests",
+       "grade_decline",
+       "late_frequency",
+       "low_tracking",
+       "missed_deadlines"
+      ],
+      "last_observed_at": "2026-02-28T12:00:00Z"
+     }
+    ]
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "GET /workload/early-warning/students?term_id=<id 4>",
+   "status": 200,
+   "body": {
+    "as_of": "2026-03-11T09:00:06Z",
+    "since": "2026-01-28T09:00:06Z",
+    "total": 0,
+    "students": []
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "GET /workload/early-warning/students/<id 2>",
+   "status": 200,
+   "body": {
+    "student_id": "<id 2>",
+    "scoring_method": "xgboost_policy",
+    "name": "alice",
+    "score": 74,
+    "level": "High",
+    "reasons": [
+     {
+      "signal": "missed_deadlines",
+      "points": 15,
+      "explanation": "Missed one deadline."
+     },
+     {
+      "signal": "late_frequency",
+      "points": 9,
+      "explanation": "1 of 2 submissions arrived after the deadline."
+     },
+     {
+      "signal": "low_tracking",
+      "points": 15,
+      "explanation": "Logged less than 25% of estimated hours across tracked assessments."
+     },
+     {
+      "signal": "grade_decline",
+      "points": 20,
+      "explanation": "Average grades fell by at least 10 percentage points within a course."
+     },
+     {
+      "signal": "extension_requests",
+      "points": 15,
+      "explanation": "Recorded 2 extension requests."
+     }
+    ],
+    "suggested_actions": [
+     "Arrange a private check-in to discuss barriers and agree on next steps.",
+     "Review upcoming deadlines together and consider reducing or redistributing workload.",
+     "Offer a referral to tutoring or student support with the student's agreement.",
+     "Check whether the student studies offline before interpreting low recorded activity."
+    ],
+    "available_signals": [
+     "extension_requests",
+     "grade_decline",
+     "late_frequency",
+     "low_tracking",
+     "missed_deadlines"
+    ],
+    "last_observed_at": "2026-02-28T12:00:00Z"
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "GET /workload/early-warning/students",
+   "status": 200,
+   "body": {
+    "as_of": "2026-03-11T09:00:08Z",
+    "since": "2026-01-28T09:00:08Z",
+    "total": 1,
+    "students": [
+     {
+      "student_id": "<id 2>",
+      "scoring_method": "xgboost_policy",
+      "name": "alice",
+      "score": 74,
+      "level": "High",
+      "reasons": [
+       {
+        "signal": "missed_deadlines",
+        "points": 15,
+        "explanation": "Missed one deadline."
+       },
+       {
+        "signal": "late_frequency",
+        "points": 9,
+        "explanation": "1 of 2 submissions arrived after the deadline."
+       },
+       {
+        "signal": "low_tracking",
+        "points": 15,
+        "explanation": "Logged less than 25% of estimated hours across tracked assessments."
+       },
+       {
+        "signal": "grade_decline",
+        "points": 20,
+        "explanation": "Average grades fell by at least 10 percentage points within a course."
+       },
+       {
+        "signal": "extension_requests",
+        "points": 15,
+        "explanation": "Recorded 2 extension requests."
+       }
+      ],
+      "suggested_actions": [
+       "Arrange a private check-in to discuss barriers and agree on next steps.",
+       "Review upcoming deadlines together and consider reducing or redistributing workload.",
+       "Offer a referral to tutoring or student support with the student's agreement.",
+       "Check whether the student studies offline before interpreting low recorded activity."
+      ],
+      "available_signals": [
+       "extension_requests",
+       "grade_decline",
+       "late_frequency",
+       "low_tracking",
+       "missed_deadlines"
+      ],
+      "last_observed_at": "2026-02-28T12:00:00Z"
+     }
+    ]
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "GET /workload/early-warning/students?level=Unscored",
+   "status": 200,
+   "body": {
+    "as_of": "2026-03-11T09:00:09Z",
+    "since": "2026-01-28T09:00:09Z",
+    "total": 1,
+    "students": [
+     {
+      "student_id": "<id 5>",
+      "scoring_method": "unscored",
+      "name": "cara",
+      "score": null,
+      "level": null,
+      "reasons": [],
+      "suggested_actions": [
+       "Check LMS data coverage before assessing risk."
+      ],
+      "available_signals": [],
+      "last_observed_at": null
+     }
+    ]
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "GET /workload/early-warning/students/<id 5>",
+   "status": 404,
+   "body": {
+    "error": "Student not found.",
+    "code": "NOT_FOUND"
+   }
+  }
+ ],
+ "assessment_progress": [
+  {
+   "student_id": "<id 2>",
+   "submission_status": "submitted",
+   "observed_at": "2026-02-07 12:00:00+00:00",
+   "submitted_at": "2026-02-02 10:00:00+00:00",
+   "extended_due_at": null,
+   "tracked_hours": 1.0,
+   "grade_percent": 90.0,
+   "extension_requests": null
+  },
+  {
+   "student_id": "<id 2>",
+   "submission_status": "submitted",
+   "observed_at": "2026-02-14 12:00:00+00:00",
+   "submitted_at": "2026-02-09 17:00:00+00:00",
+   "extended_due_at": null,
+   "tracked_hours": 1.0,
+   "grade_percent": 80.0,
+   "extension_requests": 1
+  },
+  {
+   "student_id": "<id 2>",
+   "submission_status": "not_submitted",
+   "observed_at": "2026-02-21 12:00:00+00:00",
+   "submitted_at": null,
+   "extended_due_at": null,
+   "tracked_hours": null,
+   "grade_percent": 50.0,
+   "extension_requests": 1
+  },
+  {
+   "student_id": "<id 2>",
+   "submission_status": "not_submitted",
+   "observed_at": "2026-02-28 12:00:00+00:00",
+   "submitted_at": null,
+   "extended_due_at": "2026-03-01 00:00:00+00:00",
+   "tracked_hours": null,
+   "grade_percent": null,
+   "extension_requests": null
+  },
+  {
+   "student_id": "<id 3>",
+   "submission_status": "submitted",
+   "observed_at": "2026-02-07 12:00:00+00:00",
+   "submitted_at": "2026-02-02 11:00:00+00:00",
+   "extended_due_at": null,
+   "tracked_hours": 9.0,
+   "grade_percent": 85.0,
+   "extension_requests": 0
+  },
+  {
+   "student_id": "<id 3>",
+   "submission_status": "submitted",
+   "observed_at": "2026-02-14 12:00:00+00:00",
+   "submitted_at": "2026-02-09 11:00:00+00:00",
+   "extended_due_at": null,
+   "tracked_hours": 9.0,
+   "grade_percent": 85.0,
+   "extension_requests": 0
+  },
+  {
+   "student_id": "<id 3>",
+   "submission_status": "submitted",
+   "observed_at": "2026-02-21 12:00:00+00:00",
+   "submitted_at": "2026-02-16 11:00:00+00:00",
+   "extended_due_at": null,
+   "tracked_hours": 9.0,
+   "grade_percent": 85.0,
+   "extension_requests": 0
+  },
+  {
+   "student_id": "<id 3>",
+   "submission_status": "submitted",
+   "observed_at": "2026-02-28 12:00:00+00:00",
+   "submitted_at": "2026-02-23 11:00:00+00:00",
+   "extended_due_at": null,
+   "tracked_hours": 9.0,
+   "grade_percent": 85.0,
+   "extension_requests": 0
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 8>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 9>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 3>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 10>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 11>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 3,
+    "assessments": 0
+   }
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 0,
+    "assessments": 5
+   }
+  },
+  {
+   "action": "advising.progress_imported",
+   "category": "academic",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "",
+   "ip": null,
+   "meta": {
+    "count": 8
+   }
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 12>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 13>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "advising.warnings_viewed",
+   "category": "access",
+   "actor_id": "<id 12>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": null,
+   "summary": "",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "advising.warnings_viewed",
+   "category": "access",
+   "actor_id": "<id 12>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "advising.warnings_viewed",
+   "category": "access",
+   "actor_id": "<id 12>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": null,
+   "summary": "",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "advising.warnings_viewed",
+   "category": "access",
+   "actor_id": "<id 12>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": null,
+   "summary": "",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "advising.warnings_viewed",
+   "category": "access",
+   "actor_id": "<id 12>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": "<id 4>",
+   "summary": "",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "advising.warnings_viewed",
+   "category": "access",
+   "actor_id": "<id 12>",
+   "institution_id": "<id 7>",
+   "target_type": "student",
+   "target_id": "<id 2>",
+   "summary": "",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "advising.warnings_viewed",
+   "category": "access",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": null,
+   "summary": "",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "advising.warnings_viewed",
+   "category": "access",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 7>",
+   "target_type": "term",
+   "target_id": null,
+   "summary": "",
+   "ip": null,
+   "meta": {}
+  }
+ ],
+ "emails": []
+}

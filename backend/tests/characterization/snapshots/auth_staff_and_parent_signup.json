@@ -1,0 +1,231 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/registration-keys",
+   "status": 201,
+   "body": {
+    "id": "<id 1>",
+    "role_key": "teaching_assistant",
+    "scope_type": "institution",
+    "scope_id": null,
+    "label": "",
+    "key_hint": "<secret>",
+    "max_uses": 5,
+    "uses": 0,
+    "expires_at": "2026-04-10T09:00:01Z",
+    "revoked_at": null,
+    "raw_key": "<secret>"
+   }
+  },
+  {
+   "call": "POST /auth/signup",
+   "status": 202,
+   "body": {
+    "message": "Check your inbox for a code to confirm your email address."
+   }
+  },
+  {
+   "call": "POST /auth/guardian-invites",
+   "status": 201,
+   "body": {
+    "id": "<id 2>",
+    "code": "<code>",
+    "code_hint": "<secret>",
+    "expires_at": "2026-03-18T09:00:03Z"
+   }
+  },
+  {
+   "call": "POST /auth/signup",
+   "status": 202,
+   "body": {
+    "message": "Check your inbox for a code to confirm your email address."
+   }
+  },
+  {
+   "call": "POST /auth/signup",
+   "status": 400,
+   "body": {
+    "error": "The registration code is invalid, expired, or has reached its usage limit.",
+    "code": "SIGNUP_REJECTED"
+   }
+  },
+  {
+   "call": "GET /auth/guardian-links",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 3>",
+     "guardian_id": "<id 4>",
+     "student_id": "<id 5>",
+     "status": "active",
+     "permitted_fields": [
+      "early_warning"
+     ],
+     "notify": true,
+     "created_at": "2026-03-11T09:00:04Z"
+    }
+   ]
+  },
+  {
+   "call": "DELETE /auth/guardian-links/<id 3>",
+   "status": 404,
+   "body": {
+    "error": "We couldn't find that guardian link.",
+    "code": "NOT_FOUND"
+   }
+  },
+  {
+   "call": "DELETE /auth/guardian-links/<id 3>",
+   "status": 204,
+   "body": null
+  },
+  {
+   "call": "DELETE /auth/guardian-links/<id 3>",
+   "status": 204,
+   "body": null
+  },
+  {
+   "call": "GET /auth/guardian-links",
+   "status": 200,
+   "body": []
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 8>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 9>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "access.registration_key_issued",
+   "category": "access",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
+   "target_type": "registration_key",
+   "target_id": "<id 1>",
+   "summary": "Registration key ••••<hint> issued for teaching_assistant (institution)",
+   "ip": "testclient",
+   "meta": {
+    "role": "teaching_assistant",
+    "scope_type": "institution",
+    "max_uses": 5,
+    "days": 30
+   }
+  },
+  {
+   "action": "access.self_signup",
+   "category": "access",
+   "actor_id": "<id 10>",
+   "institution_id": "<id 7>",
+   "target_type": "user",
+   "target_id": "<id 10>",
+   "summary": "Self sign-up (staff)",
+   "ip": "testclient",
+   "meta": {
+    "account_type": "staff",
+    "role": "teaching_assistant",
+    "registration_key_id": "<id 1>",
+    "guardian_invite_id": null,
+    "sso_provider": null
+   }
+  },
+  {
+   "action": "email.sent",
+   "category": "notification",
+   "actor_id": "<id 10>",
+   "institution_id": "<id 7>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "email_verification email to ta@example.com",
+   "ip": null,
+   "meta": {
+    "template": "email_verification",
+    "key": "verify:<id 11>",
+    "delivered": true
+   }
+  },
+  {
+   "action": "access.guardian_invite_issued",
+   "category": "access",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 7>",
+   "target_type": "guardian_invite",
+   "target_id": "<id 2>",
+   "summary": "Guardian invite ••••<hint> created",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "access.self_signup",
+   "category": "access",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 7>",
+   "target_type": "user",
+   "target_id": "<id 4>",
+   "summary": "Self sign-up (parent)",
+   "ip": "testclient",
+   "meta": {
+    "account_type": "parent",
+    "role": "parent",
+    "registration_key_id": null,
+    "guardian_invite_id": "<id 2>",
+    "sso_provider": null
+   }
+  },
+  {
+   "action": "email.sent",
+   "category": "notification",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 7>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "email_verification email to pat@example.com",
+   "ip": null,
+   "meta": {
+    "template": "email_verification",
+    "key": "verify:<id 12>",
+    "delivered": true
+   }
+  },
+  {
+   "action": "access.guardian_link_revoked",
+   "category": "access",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 7>",
+   "target_type": "guardian_link",
+   "target_id": "<id 3>",
+   "summary": "Guardian link revoked",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": [
+  {
+   "to": "ta@example.com",
+   "subject": "Confirm your email address",
+   "body": "Your confirmation code for Deadline X is <6 digits>. Enter it on the confirmation page, or open this link: http://localhost:3000/verify-email#token=<token> (valid for 48 hours). If you didn't expect this, ignore it."
+  },
+  {
+   "to": "pat@example.com",
+   "subject": "Confirm your email address",
+   "body": "Your confirmation code for Deadline X is <6 digits>. Enter it on the confirmation page, or open this link: http://localhost:3000/verify-email#token=<token> (valid for 48 hours). If you didn't expect this, ignore it."
+  }
+ ]
+}

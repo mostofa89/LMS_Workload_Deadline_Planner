@@ -1,0 +1,219 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/registration-keys",
+   "status": 201,
+   "body": {
+    "id": "<id 1>",
+    "role_key": "instructor",
+    "scope_type": "section",
+    "scope_id": "<id 2>",
+    "label": "Spring",
+    "key_hint": "<secret>",
+    "max_uses": 3,
+    "uses": 0,
+    "expires_at": "2026-03-21T09:00:01Z",
+    "revoked_at": null,
+    "raw_key": "<secret>"
+   }
+  },
+  {
+   "call": "POST /auth/registration-keys",
+   "status": 201,
+   "body": {
+    "id": "<id 3>",
+    "role_key": "student",
+    "scope_type": "institution",
+    "scope_id": null,
+    "label": "",
+    "key_hint": "<secret>",
+    "max_uses": 1,
+    "uses": 0,
+    "expires_at": "2026-04-10T09:00:02Z",
+    "revoked_at": null,
+    "raw_key": "<secret>"
+   }
+  },
+  {
+   "call": "GET /auth/registration-keys",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 3>",
+     "role_key": "student",
+     "scope_type": "institution",
+     "scope_id": null,
+     "label": "",
+     "key_hint": "<secret>",
+     "max_uses": 1,
+     "uses": 0,
+     "expires_at": "2026-04-10T09:00:02Z",
+     "revoked_at": null
+    },
+    {
+     "id": "<id 1>",
+     "role_key": "instructor",
+     "scope_type": "section",
+     "scope_id": "<id 2>",
+     "label": "Spring",
+     "key_hint": "<secret>",
+     "max_uses": 3,
+     "uses": 0,
+     "expires_at": "2026-03-21T09:00:01Z",
+     "revoked_at": null
+    }
+   ]
+  },
+  {
+   "call": "POST /auth/registration-keys/<id 1>/revoke",
+   "status": 200,
+   "body": {
+    "message": "Registration key revoked."
+   }
+  },
+  {
+   "call": "POST /auth/registration-keys/<id 1>/revoke",
+   "status": 200,
+   "body": {
+    "message": "Registration key revoked."
+   }
+  },
+  {
+   "call": "GET /auth/registration-keys",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 3>",
+     "role_key": "student",
+     "scope_type": "institution",
+     "scope_id": null,
+     "label": "",
+     "key_hint": "<secret>",
+     "max_uses": 1,
+     "uses": 0,
+     "expires_at": "2026-04-10T09:00:02Z",
+     "revoked_at": null
+    },
+    {
+     "id": "<id 1>",
+     "role_key": "instructor",
+     "scope_type": "section",
+     "scope_id": "<id 2>",
+     "label": "Spring",
+     "key_hint": "<secret>",
+     "max_uses": 3,
+     "uses": 0,
+     "expires_at": "2026-03-21T09:00:01Z",
+     "revoked_at": "2026-03-11T09:00:04Z"
+    }
+   ]
+  },
+  {
+   "call": "POST /auth/registration-keys",
+   "status": 400,
+   "body": {
+    "error": "That role cannot be used for self-signup.",
+    "code": "ROLE_NOT_ALLOWED"
+   }
+  },
+  {
+   "call": "POST /auth/registration-keys",
+   "status": 400,
+   "body": {
+    "error": "Choose the department, program or section this key applies to.",
+    "code": "SCOPE_ID_REQUIRED"
+   }
+  },
+  {
+   "call": "POST /auth/registration-keys",
+   "status": 422,
+   "body": {
+    "detail": [
+     {
+      "type": "less_than_equal",
+      "loc": [
+       "body",
+       "max_uses"
+      ],
+      "msg": "Input should be less than or equal to 500",
+      "input": 501,
+      "ctx": {
+       "le": 500
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "registration_keys": [
+  {
+   "role_key": "student",
+   "uses": 0,
+   "revoked_at": null
+  },
+  {
+   "role_key": "instructor",
+   "uses": 0,
+   "revoked_at": "2026-03-11 09:00:04+00:00"
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 5>",
+   "target_type": "session",
+   "target_id": "<id 6>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "access.registration_key_issued",
+   "category": "access",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 5>",
+   "target_type": "registration_key",
+   "target_id": "<id 1>",
+   "summary": "Registration key ••••<hint> issued for instructor (section)",
+   "ip": "testclient",
+   "meta": {
+    "role": "instructor",
+    "scope_type": "section",
+    "max_uses": 3,
+    "days": 10
+   }
+  },
+  {
+   "action": "access.registration_key_issued",
+   "category": "access",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 5>",
+   "target_type": "registration_key",
+   "target_id": "<id 3>",
+   "summary": "Registration key ••••<hint> issued for student (institution)",
+   "ip": "testclient",
+   "meta": {
+    "role": "student",
+    "scope_type": "institution",
+    "max_uses": 1,
+    "days": 30
+   }
+  },
+  {
+   "action": "access.registration_key_revoked",
+   "category": "access",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 5>",
+   "target_type": "registration_key",
+   "target_id": "<id 1>",
+   "summary": "Registration key ••••<hint> revoked",
+   "ip": "testclient",
+   "meta": {
+    "reason": "Requested by the dean"
+   }
+  }
+ ],
+ "emails": []
+}

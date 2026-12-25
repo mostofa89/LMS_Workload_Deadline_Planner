@@ -1,0 +1,544 @@
+{
+ "calls": [],
+ "member": [
+  {
+   "call": "GET /workload/boards/sections",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/activity",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/cards/<id 2>/attachments/<id 3>",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/calendar",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "POST /workload/boards",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 2>",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards/<id 2>/comments",
+   "status": 422,
+   "code": null
+  },
+  {
+   "call": "PUT /workload/boards/<id 1>/columns",
+   "status": 400,
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 4>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 2>/attachments/<id 4>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  }
+ ],
+ "student of another section": [
+  {
+   "call": "GET /workload/boards/sections",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/activity",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/cards/<id 2>/attachments/<id 3>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/calendar",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "POST /workload/boards",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 2>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards/<id 2>/comments",
+   "status": 422,
+   "code": null
+  },
+  {
+   "call": "PUT /workload/boards/<id 1>/columns",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 4>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 2>/attachments/<id 4>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  }
+ ],
+ "admin": [
+  {
+   "call": "GET /workload/boards/sections",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "GET /workload/boards",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/activity",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/cards/<id 2>/attachments/<id 3>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/calendar",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "POST /workload/boards",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 2>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards/<id 2>/comments",
+   "status": 422,
+   "code": null
+  },
+  {
+   "call": "PUT /workload/boards/<id 1>/columns",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 4>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 2>/attachments/<id 4>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  }
+ ],
+ "instructor of the section": [
+  {
+   "call": "GET /workload/boards/sections",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "GET /workload/boards",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/activity",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/cards/<id 2>/attachments/<id 3>",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/calendar",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "POST /workload/boards",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 2>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards/<id 2>/comments",
+   "status": 422,
+   "code": null
+  },
+  {
+   "call": "PUT /workload/boards/<id 1>/columns",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 4>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 2>/attachments/<id 4>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  }
+ ],
+ "assistant of the section": [
+  {
+   "call": "GET /workload/boards/sections",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "GET /workload/boards",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/activity",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/cards/<id 2>/attachments/<id 3>",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/calendar",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "POST /workload/boards",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 2>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards/<id 2>/comments",
+   "status": 422,
+   "code": null
+  },
+  {
+   "call": "PUT /workload/boards/<id 1>/columns",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 4>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 2>/attachments/<id 4>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  }
+ ],
+ "coordinator": [
+  {
+   "call": "GET /workload/boards/sections",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "GET /workload/boards",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/activity",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/cards/<id 2>/attachments/<id 3>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/calendar",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "POST /workload/boards",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 2>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards/<id 2>/comments",
+   "status": 422,
+   "code": null
+  },
+  {
+   "call": "PUT /workload/boards/<id 1>/columns",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 4>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 2>/attachments/<id 4>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  }
+ ],
+ "advisor": [
+  {
+   "call": "GET /workload/boards/sections",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "GET /workload/boards",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "GET /workload/boards/<id 1>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/activity",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/boards/<id 1>/cards/<id 2>/attachments/<id 3>",
+   "status": 404,
+   "code": "NOT_FOUND"
+  },
+  {
+   "call": "GET /workload/calendar",
+   "status": 200,
+   "code": null
+  },
+  {
+   "call": "POST /workload/boards",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "PATCH /workload/boards/<id 1>/cards/<id 2>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "POST /workload/boards/<id 1>/cards/<id 2>/comments",
+   "status": 422,
+   "code": null
+  },
+  {
+   "call": "PUT /workload/boards/<id 1>/columns",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 4>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  },
+  {
+   "call": "DELETE /workload/boards/<id 1>/cards/<id 2>/attachments/<id 4>",
+   "status": 403,
+   "code": "PERMISSION_DENIED"
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 7>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 8>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 9>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 10>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 11>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 12>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 13>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 6>",
+   "target_type": "term",
+   "target_id": "<id 14>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 3,
+    "assessments": 0
+   }
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 15>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 16>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 17>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 18>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 19>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 20>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 21>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 22>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  }
+ ],
+ "emails": []
+}

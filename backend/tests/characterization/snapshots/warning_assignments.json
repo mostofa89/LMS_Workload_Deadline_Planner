@@ -1,0 +1,297 @@
+{
+ "calls": [
+  {
+   "call": "POST /workload/early-warning/import",
+   "status": 200,
+   "body": {
+    "term_id": "<id 1>",
+    "observations": 8
+   }
+  },
+  {
+   "call": "PUT /workload/early-warning/assignments",
+   "status": 404,
+   "body": {
+    "error": "Advisor assignment not found.",
+    "code": "NOT_FOUND"
+   }
+  },
+  {
+   "call": "PUT /workload/early-warning/assignments",
+   "status": 200,
+   "body": {
+    "id": "<id 2>",
+    "active": true
+   }
+  },
+  {
+   "call": "GET /workload/early-warning/students",
+   "status": 200,
+   "body": {
+    "as_of": "2026-03-11T09:00:04Z",
+    "since": "2026-01-28T09:00:04Z",
+    "total": 1,
+    "students": [
+     {
+      "student_id": "<id 3>",
+      "scoring_method": "xgboost_policy",
+      "name": "alice",
+      "score": 74,
+      "level": "High",
+      "reasons": [
+       {
+        "signal": "missed_deadlines",
+        "points": 15,
+        "explanation": "Missed one deadline."
+       },
+       {
+        "signal": "late_frequency",
+        "points": 9,
+        "explanation": "1 of 2 submissions arrived after the deadline."
+       },
+       {
+        "signal": "low_tracking",
+        "points": 15,
+        "explanation": "Logged less than 25% of estimated hours across tracked assessments."
+       },
+       {
+        "signal": "grade_decline",
+        "points": 20,
+        "explanation": "Average grades fell by at least 10 percentage points within a course."
+       },
+       {
+        "signal": "extension_requests",
+        "points": 15,
+        "explanation": "Recorded 2 extension requests."
+       }
+      ],
+      "suggested_actions": [
+       "Arrange a private check-in to discuss barriers and agree on next steps.",
+       "Review upcoming deadlines together and consider reducing or redistributing workload.",
+       "Offer a referral to tutoring or student support with the student's agreement.",
+       "Check whether the student studies offline before interpreting low recorded activity."
+      ],
+      "available_signals": [
+       "extension_requests",
+       "grade_decline",
+       "late_frequency",
+       "low_tracking",
+       "missed_deadlines"
+      ],
+      "last_observed_at": "2026-02-28T12:00:00Z"
+     }
+    ]
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "PUT /workload/early-warning/assignments",
+   "status": 200,
+   "body": {
+    "id": "<id 2>",
+    "active": false
+   }
+  },
+  {
+   "call": "GET /workload/early-warning/students",
+   "status": 200,
+   "body": {
+    "as_of": "2026-03-11T09:00:06Z",
+    "since": "2026-01-28T09:00:06Z",
+    "total": 0,
+    "students": []
+   },
+   "cache-control": "private, no-store"
+  },
+  {
+   "call": "PUT /workload/early-warning/assignments",
+   "status": 400,
+   "body": {
+    "error": "Invalid advisor or student.",
+    "code": "VALIDATION_FAILED"
+   }
+  },
+  {
+   "call": "PUT /workload/early-warning/assignments",
+   "status": 400,
+   "body": {
+    "error": "Invalid advisor or student.",
+    "code": "VALIDATION_FAILED"
+   }
+  },
+  {
+   "call": "PUT /workload/early-warning/assignments",
+   "status": 400,
+   "body": {
+    "error": "Invalid advisor or student.",
+    "code": "VALIDATION_FAILED"
+   }
+  },
+  {
+   "call": "PUT /workload/early-warning/assignments",
+   "status": 403,
+   "body": {
+    "error": "You do not have permission to perform this action.",
+    "code": "PERMISSION_DENIED"
+   }
+  }
+ ],
+ "advisor_assignments": [
+  {
+   "advisor_id": "<id 4>",
+   "student_id": "<id 3>",
+   "active": false
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 7>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 3>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 8>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 9>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 10>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 11>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 12>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 6>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 3,
+    "assessments": 0
+   }
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 6>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 0,
+    "assessments": 5
+   }
+  },
+  {
+   "action": "advising.progress_imported",
+   "category": "academic",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 6>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "",
+   "ip": null,
+   "meta": {
+    "count": 8
+   }
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 13>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "advising.assignment_updated",
+   "category": "access",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 6>",
+   "target_type": "advisor_assignment",
+   "target_id": "<id 2>",
+   "summary": "",
+   "ip": null,
+   "meta": {
+    "active": true
+   }
+  },
+  {
+   "action": "advising.warnings_viewed",
+   "category": "access",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 6>",
+   "target_type": "term",
+   "target_id": null,
+   "summary": "",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "advising.assignment_updated",
+   "category": "access",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 6>",
+   "target_type": "advisor_assignment",
+   "target_id": "<id 2>",
+   "summary": "",
+   "ip": null,
+   "meta": {
+    "active": false
+   }
+  },
+  {
+   "action": "advising.warnings_viewed",
+   "category": "access",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 6>",
+   "target_type": "term",
+   "target_id": null,
+   "summary": "",
+   "ip": null,
+   "meta": {}
+  }
+ ],
+ "emails": []
+}

@@ -1,0 +1,134 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/registration-keys",
+   "status": 201,
+   "body": {
+    "id": "<id 1>",
+    "role_key": "student",
+    "scope_type": "institution",
+    "scope_id": null,
+    "label": "",
+    "key_hint": "<secret>",
+    "max_uses": 5,
+    "uses": 0,
+    "expires_at": "2026-04-10T09:00:01Z",
+    "revoked_at": null,
+    "raw_key": "<secret>"
+   }
+  },
+  {
+   "call": "POST /auth/signup",
+   "status": 202,
+   "body": {
+    "message": "Check your inbox for a code to confirm your email address."
+   }
+  },
+  {
+   "call": "POST /auth/signup",
+   "status": 202,
+   "body": {
+    "message": "Check your inbox for a code to confirm your email address."
+   }
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 3>",
+   "target_type": "session",
+   "target_id": "<id 4>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "access.registration_key_issued",
+   "category": "access",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 3>",
+   "target_type": "registration_key",
+   "target_id": "<id 1>",
+   "summary": "Registration key ••••<hint> issued for student (institution)",
+   "ip": "testclient",
+   "meta": {
+    "role": "student",
+    "scope_type": "institution",
+    "max_uses": 5,
+    "days": 30
+   }
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 3>",
+   "target_type": "session",
+   "target_id": "<id 6>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "email.sent",
+   "category": "notification",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 3>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "signup_existing_account email to sam@example.com",
+   "ip": null,
+   "meta": {
+    "template": "signup_existing_account",
+    "key": "signup-existing:<id 5>:2026031109",
+    "delivered": true
+   }
+  },
+  {
+   "action": "access.self_signup",
+   "category": "access",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 3>",
+   "target_type": "user",
+   "target_id": "<id 7>",
+   "summary": "Self sign-up (student)",
+   "ip": "testclient",
+   "meta": {
+    "account_type": "student",
+    "role": "student",
+    "registration_key_id": "<id 1>",
+    "guardian_invite_id": null,
+    "sso_provider": null
+   }
+  },
+  {
+   "action": "email.sent",
+   "category": "notification",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 3>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "email_verification email to nora@example.com",
+   "ip": null,
+   "meta": {
+    "template": "email_verification",
+    "key": "verify:<id 8>",
+    "delivered": true
+   }
+  }
+ ],
+ "emails": [
+  {
+   "to": "sam@example.com",
+   "subject": "Someone tried to create an account with your email",
+   "body": "Someone tried to sign up for Deadline X with this email address, which already has an account. If it was you, sign in or reset your password: http://localhost:3000/login. If not, you can ignore this email."
+  },
+  {
+   "to": "nora@example.com",
+   "subject": "Confirm your email address",
+   "body": "Your confirmation code for Deadline X is <6 digits>. Enter it on the confirmation page, or open this link: http://localhost:3000/verify-email#token=<token> (valid for 48 hours). If you didn't expect this, ignore it."
+  }
+ ]
+}

@@ -1,0 +1,365 @@
+{
+ "calls": [
+  {
+   "call": "GET /auth/admin/users",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 1>",
+     "email": "admin@example.com",
+     "full_name": "admin",
+     "status": "active",
+     "timezone": "UTC",
+     "last_login_at": "2026-03-11T09:00:00Z",
+     "roles": [
+      "admin"
+     ]
+    },
+    {
+     "id": "<id 2>",
+     "email": "sam@example.com",
+     "full_name": "sam",
+     "status": "active",
+     "timezone": "UTC",
+     "last_login_at": "2026-03-11T09:00:00Z",
+     "roles": [
+      "student"
+     ]
+    }
+   ]
+  },
+  {
+   "call": "POST /auth/admin/users",
+   "status": 201,
+   "body": {
+    "id": "<id 3>",
+    "email": "new@example.com",
+    "full_name": "New User",
+    "status": "active",
+    "timezone": "Asia/Dhaka",
+    "last_login_at": null,
+    "roles": [
+     "student"
+    ]
+   }
+  },
+  {
+   "call": "POST /auth/admin/users",
+   "status": 409,
+   "body": {
+    "error": "A user with that email already exists.",
+    "code": "EMAIL_EXISTS"
+   }
+  },
+  {
+   "call": "POST /auth/admin/users",
+   "status": 400,
+   "body": {
+    "error": "Enter a full name.",
+    "code": "NAME_REQUIRED"
+   }
+  },
+  {
+   "call": "POST /auth/admin/users/<id 2>/status",
+   "status": 200,
+   "body": {
+    "id": "<id 2>",
+    "email": "sam@example.com",
+    "full_name": "sam",
+    "status": "disabled",
+    "timezone": "UTC",
+    "last_login_at": "2026-03-11T09:00:00Z",
+    "roles": [
+     "student"
+    ]
+   }
+  },
+  {
+   "call": "GET /auth/me",
+   "status": 401,
+   "body": {
+    "error": "Your session has ended. Sign in again.",
+    "code": "SESSION_EXPIRED"
+   }
+  },
+  {
+   "call": "POST /auth/admin/users/<id 2>/status",
+   "status": 200,
+   "body": {
+    "id": "<id 2>",
+    "email": "sam@example.com",
+    "full_name": "sam",
+    "status": "active",
+    "timezone": "UTC",
+    "last_login_at": "2026-03-11T09:00:00Z",
+    "roles": [
+     "student"
+    ]
+   }
+  },
+  {
+   "call": "POST /auth/admin/users/<id 2>/status",
+   "status": 400,
+   "body": {
+    "error": "Add a reason of at least 5 characters.",
+    "code": "REASON_REQUIRED"
+   }
+  },
+  {
+   "call": "POST /auth/admin/users/<id 2>/status",
+   "status": 422,
+   "body": {
+    "detail": [
+     {
+      "type": "literal_error",
+      "loc": [
+       "body",
+       "status"
+      ],
+      "msg": "Input should be 'active' or 'disabled'",
+      "input": "gone",
+      "ctx": {
+       "expected": "'active' or 'disabled'"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "call": "POST /auth/admin/users/<id 3>/roles",
+   "status": 201,
+   "body": {
+    "id": "<id 4>",
+    "role_key": "teaching_assistant",
+    "role_name": "Teaching Assistant",
+    "scope_type": "section",
+    "scope_id": "<id 5>",
+    "granted_capabilities": [
+     "courses.read"
+    ]
+   }
+  },
+  {
+   "call": "POST /auth/admin/users/<id 3>/roles",
+   "status": 409,
+   "body": {
+    "error": "The user already holds that role in this scope.",
+    "code": "ROLE_ALREADY_GRANTED"
+   }
+  },
+  {
+   "call": "POST /auth/admin/users/<id 3>/roles",
+   "status": 400,
+   "body": {
+    "error": "Choose the department, program or section for this grant.",
+    "code": "SCOPE_ID_REQUIRED"
+   }
+  },
+  {
+   "call": "POST /auth/admin/users/<id 3>/roles",
+   "status": 400,
+   "body": {
+    "error": "Unknown capability: nope",
+    "code": "UNKNOWN_CAPABILITY"
+   }
+  },
+  {
+   "call": "DELETE /auth/admin/users/<id 2>/roles/<id 4>",
+   "status": 404,
+   "body": {
+    "error": "We couldn't find that role assignment.",
+    "code": "NOT_FOUND"
+   }
+  },
+  {
+   "call": "DELETE /auth/admin/users/<id 3>/roles/<id 4>",
+   "status": 204,
+   "body": null
+  },
+  {
+   "call": "GET /auth/admin/users",
+   "status": 200,
+   "body": [
+    {
+     "id": "<id 3>",
+     "email": "new@example.com",
+     "full_name": "New User",
+     "status": "active",
+     "timezone": "Asia/Dhaka",
+     "last_login_at": null,
+     "roles": [
+      "student"
+     ]
+    },
+    {
+     "id": "<id 1>",
+     "email": "admin@example.com",
+     "full_name": "admin",
+     "status": "active",
+     "timezone": "UTC",
+     "last_login_at": "2026-03-11T09:00:00Z",
+     "roles": [
+      "admin"
+     ]
+    },
+    {
+     "id": "<id 2>",
+     "email": "sam@example.com",
+     "full_name": "sam",
+     "status": "active",
+     "timezone": "UTC",
+     "last_login_at": "2026-03-11T09:00:00Z",
+     "roles": [
+      "student"
+     ]
+    }
+   ]
+  }
+ ],
+ "user_roles": [
+  {
+   "scope_type": "institution",
+   "scope_id": null,
+   "granted_capabilities": null
+  },
+  {
+   "scope_type": "self",
+   "scope_id": null,
+   "granted_capabilities": null
+  },
+  {
+   "scope_type": "self",
+   "scope_id": null,
+   "granted_capabilities": null
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 7>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 6>",
+   "target_type": "session",
+   "target_id": "<id 8>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "access.user_created",
+   "category": "access",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 6>",
+   "target_type": "user",
+   "target_id": "<id 3>",
+   "summary": "User account created by administrator",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "access.role_granted",
+   "category": "access",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 6>",
+   "target_type": "user",
+   "target_id": "<id 3>",
+   "summary": "Granted role 'student' (self) to user",
+   "ip": "testclient",
+   "meta": {
+    "role": "student",
+    "scope_type": "self",
+    "scope_id": null
+   }
+  },
+  {
+   "action": "email.sent",
+   "category": "notification",
+   "actor_id": "<id 3>",
+   "institution_id": "<id 6>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "email_verification email to new@example.com",
+   "ip": null,
+   "meta": {
+    "template": "email_verification",
+    "key": "verify:<id 9>",
+    "delivered": true
+   }
+  },
+  {
+   "action": "access.user_disabled",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 6>",
+   "target_type": "user",
+   "target_id": "<id 2>",
+   "summary": "Account set to 'disabled' by administrator",
+   "ip": "testclient",
+   "meta": {
+    "reason": "Requested by the dean",
+    "sessions_revoked": 1
+   }
+  },
+  {
+   "action": "access.user_active",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 6>",
+   "target_type": "user",
+   "target_id": "<id 2>",
+   "summary": "Account set to 'active' by administrator",
+   "ip": "testclient",
+   "meta": {
+    "reason": "Requested by the dean",
+    "sessions_revoked": 0
+   }
+  },
+  {
+   "action": "access.role_granted",
+   "category": "access",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 6>",
+   "target_type": "user",
+   "target_id": "<id 3>",
+   "summary": "Granted role 'teaching_assistant' (section) to user",
+   "ip": "testclient",
+   "meta": {
+    "role": "teaching_assistant",
+    "scope_type": "section",
+    "scope_id": "<id 5>"
+   }
+  },
+  {
+   "action": "access.role_revoked",
+   "category": "access",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 6>",
+   "target_type": "user",
+   "target_id": "<id 3>",
+   "summary": "Revoked role 'teaching_assistant' from user",
+   "ip": "testclient",
+   "meta": {
+    "role": "teaching_assistant",
+    "grant_id": "<id 4>"
+   }
+  }
+ ],
+ "emails": [
+  {
+   "to": "new@example.com",
+   "subject": "Confirm your email address",
+   "body": "Your confirmation code for Deadline X is <6 digits>. Enter it on the confirmation page, or open this link: http://localhost:3000/verify-email#token=<token> (valid for 48 hours). If you didn't expect this, ignore it."
+  }
+ ]
+}

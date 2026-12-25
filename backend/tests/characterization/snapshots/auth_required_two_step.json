@@ -1,0 +1,91 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/mfa/totp/remove",
+   "status": 403,
+   "body": {
+    "error": "Two-step verification is required for your role. Ask an administrator to reset it if you lost your device.",
+    "code": "MFA_REQUIRED_FOR_ROLE"
+   }
+  },
+  {
+   "call": "POST /auth/login",
+   "status": 200,
+   "body": {
+    "status": "mfa_enrollment_required",
+    "access_token": null,
+    "expires_in": null,
+    "mfa_token": "<secret>",
+    "methods": null,
+    "signup_token": null,
+    "email": null,
+    "full_name": null
+   }
+  },
+  {
+   "call": "POST /auth/mfa/enrollment/start",
+   "status": 200,
+   "body": {
+    "secret": "<secret>",
+    "otpauth_uri": "<secret>"
+   }
+  },
+  {
+   "call": "POST /auth/mfa/enrollment/confirm",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/mfa/enrollment/confirm",
+   "status": 200,
+   "body": {
+    "recovery_codes": "<10 codes>",
+    "access_token": "<secret>",
+    "expires_in": 900
+   },
+   "set-cookie": [
+    "lms_refresh=<value>; HttpOnly; Max-Age=604800; Path=/api/v1/auth; SameSite=strict",
+    "lms_csrf=<value>; Max-Age=604800; Path=/; SameSite=strict"
+   ]
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 3>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.mfa_enrolled",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Authenticator app added",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 4>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": []
+}
