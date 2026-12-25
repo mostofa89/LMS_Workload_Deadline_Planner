@@ -2101,6 +2101,16 @@ def _current_term(db: Session, institution_id: uuid.UUID) -> Term:
     return term
 
 
+def _week_summary(monday: date, days: list[dict]) -> dict:
+    hours = round(sum(cell["combined_hours"] for cell in days), 2)
+    return {
+        "week_start": monday.isoformat(),
+        "hours": hours,
+        "level": max((cell["level"] for cell in days), default="light", key=lambda level: {"light": 0, "moderate": 1, "heavy": 2, "overloaded": 3}[level]),
+        "deadlines": [task for cell in days for task in cell["tasks"]],
+    }
+
+
 def term_heatmap(db: Session, p: Any) -> dict:
     sections, self_only = _visible_sections(db, p)
     if p.institution_id is None:
@@ -2113,19 +2123,8 @@ def term_heatmap(db: Session, p: Any) -> dict:
     by_week: dict[date, list[dict]] = defaultdict(list)
     for cell in cells:
         by_week[_monday(date.fromisoformat(cell["date"]))].append(cell)
-    weeks = []
-    for index in range(week_count):
-        monday = first + timedelta(weeks=index)
-        days = by_week[monday]
-        hours = round(sum(cell["combined_hours"] for cell in days), 2)
-        weeks.append(
-            {
-                "week_start": monday.isoformat(),
-                "hours": hours,
-                "level": max((cell["level"] for cell in days), default="light", key=lambda level: {"light": 0, "moderate": 1, "heavy": 2, "overloaded": 3}[level]),
-                "deadlines": [task for cell in days for task in cell["tasks"]],
-            }
-        )
+    mondays = [first + timedelta(weeks=index) for index in range(week_count)]
+    weeks = [_week_summary(monday, by_week[monday]) for monday in mondays]
     peak = max(range(len(weeks)), key=lambda index: weeks[index]["hours"]) if weeks else None
     return {
         "term": {"id": str(term.id), "code": term.code, "name": term.name, "start_date": term.start_date.isoformat(), "end_date": term.end_date.isoformat()},
