@@ -779,7 +779,7 @@ def _verify_otp(db: Session, user_id: uuid.UUID, code: str, now: datetime) -> bo
     return False
 
 
-def verify_mfa(db: Session, mfa_token: str, method: str, code: str, ip: str | None, ua: str | None) -> TokenPair:
+def verify_mfa(db: Session, mfa_token: str, method: str, code: str, client: ClientInfo) -> TokenPair:
     now = utcnow()
     user = _user_from_mfa_token(db, mfa_token, "mfa")
     keys = [(throttle.mfa_key(user.id), get_settings().login_lockout_threshold)]
@@ -797,15 +797,16 @@ def verify_mfa(db: Session, mfa_token: str, method: str, code: str, ip: str | No
         ok = _verify_recovery(db, user.id, c, now)
         if ok:
             record(db, "auth.recovery_code_used", category="security", actor_id=user.id,
-                   institution_id=user.institution_id, ip=ip, summary="Recovery code used")
+                   institution_id=user.institution_id, ip=client.ip, summary="Recovery code used")
     if not ok:
         throttle.register_failure(db, keys, now)
         record(db, "auth.mfa_failed", category="security", actor_id=user.id, institution_id=user.institution_id,
-               ip=ip, summary=f"2FA failed ({method})")
+               ip=client.ip, summary=f"2FA failed ({method})")
         db.commit()
         raise invalid_code()
     throttle.clear(db, keys)
-    pair = create_session(db, user, method=_first_factor(mfa_token, "mfa"), mfa_verified=True, ip=ip, ua=ua)
+    pair = create_session(db, user, method=_first_factor(mfa_token, "mfa"), mfa_verified=True,
+                          ip=client.ip, ua=client.user_agent)
     db.commit()
     return pair
 

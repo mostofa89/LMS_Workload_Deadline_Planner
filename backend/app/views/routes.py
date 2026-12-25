@@ -253,7 +253,7 @@ def me(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> 
 def mfa_verify(
     body: schemas.MfaVerifyIn, request: Request, response: Response, db: Session = Depends(get_db)
 ) -> schemas.TokenOut:
-    pair = controls.verify_mfa(db, body.mfa_token, body.method, body.code, client_ip(request), _ua(request))
+    pair = controls.verify_mfa(db, body.mfa_token, body.method, body.code, _client(request))
     return _signed_in(response, pair)
 
 
