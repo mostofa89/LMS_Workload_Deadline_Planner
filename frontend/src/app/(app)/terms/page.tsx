@@ -184,11 +184,23 @@ export default function TermsPage() {
   const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null);
 
   const archive = useMutation({
-    mutationFn: (id: string) => api.archiveTerm(id),
-    onSuccess: () => { toast.success("Term archived"); qc.invalidateQueries({ queryKey: ["terms"] }); },
-    onError: (e) => toast.error(errorMessage(e)),
-    onSettled: () => setArchiving(null),
-  });
+  mutationFn: (id: string) => api.archiveTerm(id),
+
+  onSuccess: async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["terms"] }),
+      qc.invalidateQueries({ queryKey: ["term-records"] }),
+      qc.invalidateQueries({ queryKey: ["course-admin"] }),
+      qc.invalidateQueries({ queryKey: ["semester"] }),
+    ]);
+
+    toast.success("Term archived");
+  },
+
+  onError: (e) => toast.error(errorMessage(e)),
+
+  onSettled: () => setArchiving(null),
+});
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteHoliday(id),
     onSuccess: () => { toast.success("Holiday removed"); qc.invalidateQueries({ queryKey: ["terms"] }); },

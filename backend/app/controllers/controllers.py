@@ -2133,8 +2133,33 @@ def import_roster(db: Session, p: Principal, section_id: uuid.UUID, content: byt
     }
 
 
-def _staff_section(db: Session, p: Principal, section_id: uuid.UUID) -> tuple[Section, bool]:
-    """The section whose teaching staff `p` may change, and whether `p` manages the course (may set instructors)."""
+def _staff_section(
+    db: Session,
+    p: Principal,
+    section_id: uuid.UUID,
+) -> tuple[Section, bool]:
+
+    ctx = section_ctx(db, section_id)
+
+    if ctx.institution_id != p.institution_id:
+        raise NotFound()
+
+    manages = can_on_section(p, "course.manage", ctx)
+
+    if not (
+        manages
+        or can_on_section(p, "enrollment.manage", ctx)
+    ):
+        raise PermissionDenied()
+
+    section = db.get(Section, section_id)
+
+    assert section is not None
+
+    ensure_writable(db, section)
+
+    return section, manages
+    
     ctx = section_ctx(db, section_id)
     if ctx.institution_id != p.institution_id:
         raise NotFound()

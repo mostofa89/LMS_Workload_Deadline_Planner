@@ -374,6 +374,41 @@ def test_section_accepts_own_cohort(client, world):
     assert response.status_code == 201
     assert response.json()["cohort_id"] == str(world.cohort.id)
 
+
+
+
+
+
+def test_archived_term_blocks_staff_changes(client, world):
+    admin = hdr(world, world.admin)
+    registrar = hdr(world, world.registrar)
+
+    archived = client.post(
+        f"{API}/terms/{world.term.id}/archive",
+        headers=registrar,
+    )
+
+    assert archived.status_code == 200
+
+    assigned = client.put(
+        f"{API}/sections/{world.s1.id}/staff",
+        headers=admin,
+        json={
+            "email": world.instructor2.email,
+            "role_key": "instructor",
+        },
+    )
+
+    assert assigned.status_code == 409
+
+    removed = client.delete(
+        f"{API}/sections/{world.s1.id}/staff/{world.instructor.id}"
+        "?role_key=instructor",
+        headers=admin,
+    )
+
+    assert removed.status_code == 409
+
 # ====================================
 # ========================
 # FEATURE 05: ASSESSMENT AND DEADLINE CREATION

@@ -715,8 +715,18 @@ export const extendedApi = {
   getTermRecords: () => get<TermRecord[]>(`/terms`),
   createCourse: (body: { department_id: string; term_id: string; code: string; title: string; credits: number }) =>
     post<CourseRecord>(`/courses`, body),
-  createSection: (courseId: string, body: { code: string; cohort_id: string | null }) =>
-    post<CourseSection>(`/courses/${courseId}/sections`, { ...body, schedule: [] }),
+  createSection: (
+  courseId: string,
+  body: {
+    code: string;
+    cohort_id: string | null;
+    schedule?: CourseSection["schedule"];
+  }
+) =>
+  post<CourseSection>(`/courses/${courseId}/sections`, {
+    ...body,
+    schedule: body.schedule ?? [],
+  }),
   getRoster: (sectionId: string) => get<RosterRow[]>(`/sections/${sectionId}/roster`),
   enrollByEmail: (sectionId: string, email: string) => post<{ id: string; status: string }>(`/sections/${sectionId}/enrollments`, { email }),
   dropStudent: (sectionId: string, studentId: string) => del<null>(`/sections/${sectionId}/enrollments/${studentId}`),
