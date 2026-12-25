@@ -2069,15 +2069,13 @@ def term_heatmap(db: Session, p: Any) -> dict:
     term = current or next((term for term in terms if term.start_date > today), None)
     if term is None:
         raise NotFound("No active or upcoming term is available.", code="TERM_NOT_FOUND")
-    first = term.start_date - timedelta(days=term.start_date.weekday())
+    first = _monday(term.start_date)
     week_count = ((term.end_date - first).days // 7) + 1
     all_days = [first + timedelta(days=i) for i in range((term.end_date - first).days + 1)]
     cells = _cells(db, p, all_days, sections, self_only)
     by_week: dict[date, list[dict]] = defaultdict(list)
     for cell in cells:
-        day = date.fromisoformat(cell["date"])
-        monday = day - timedelta(days=day.weekday())
-        by_week[monday].append(cell)
+        by_week[_monday(date.fromisoformat(cell["date"]))].append(cell)
     weeks = []
     for index in range(week_count):
         monday = first + timedelta(weeks=index)
