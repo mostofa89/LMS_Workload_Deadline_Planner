@@ -2868,9 +2868,13 @@ def save_card(db, p, board_id, body, card_id=None):
     return _card_data(card)
 
 
+def _board_and_card(db, p, board_id, card_id, edit=False):
+    board = _board(db, p, board_id, edit)
+    return board, _card(db, board, card_id)
+
+
 def delete_card(db, p, board_id, card_id):
-    board = _board(db, p, board_id, edit=True)
-    card = _card(db, board, card_id)
+    board, card = _board_and_card(db, p, board_id, card_id, edit=True)
     _activity(db, p, board, "card_deleted", card)
     db.execute(delete(CardAttachment).where(CardAttachment.card_id == card.id))
     db.delete(card)
