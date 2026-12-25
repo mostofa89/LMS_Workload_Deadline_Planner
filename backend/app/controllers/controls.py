@@ -3368,6 +3368,25 @@ def personal_warnings(db, p, role_key=None, body=None):
     return [_personal_result(role.key, snapshots.get(role.id), now) for role in assigned]
 
 
+def _grant_share(db, p, body, now):
+    grant = db.scalar(select(UserRole).join(Role, Role.id == UserRole.role_id)
+                      .join(User, User.id == UserRole.user_id).where(
+                          User.email == normalize_email(str(body.viewer_email)),
+                          User.institution_id == p.institution_id, User.status == "active", User.id != p.id,
+                          Role.key == body.role, Role.is_system.is_(True), Role.institution_id.is_(None),
+                          UserRole.scope_type == "institution").order_by(UserRole.id))
+    if grant is None:
+        raise ValidationFailed("No eligible recipient found.")
+    row = db.get(WarningShare, (p.id, grant.id))
+    if row is None:
+        row = WarningShare(student_id=p.id, grant_id=grant.id)
+        db.add(row)
+    row.institution_id = p.institution_id
+    row.expires_at = now + timedelta(days=body.days)
+    record(db, "advising.share_granted", category="access", actor_id=p.id,
+           institution_id=p.institution_id, target_type="user_role", target_id=grant.id)
+
+
 def warning_shares(db, p, *, body=None, revoke=None):
     """Only the student can grant, inspect or withdraw their optional staff shares."""
     if not p.institution_id or "student" not in p.roles or "workload.self" not in p.capabilities:
@@ -3376,22 +3395,7 @@ def warning_shares(db, p, *, body=None, revoke=None):
     owned = select(WarningShare).where(WarningShare.student_id == p.id,
                                        WarningShare.institution_id == p.institution_id)
     if body:
-        grant = db.scalar(select(UserRole).join(Role, Role.id == UserRole.role_id)
-                          .join(User, User.id == UserRole.user_id).where(
-                              User.email == normalize_email(str(body.viewer_email)),
-                              User.institution_id == p.institution_id, User.status == "active", User.id != p.id,
-                              Role.key == body.role, Role.is_system.is_(True), Role.institution_id.is_(None),
-                              UserRole.scope_type == "institution").order_by(UserRole.id))
-        if grant is None:
-            raise ValidationFailed("No eligible recipient found.")
-        row = db.get(WarningShare, (p.id, grant.id))
-        if row is None:
-            row = WarningShare(student_id=p.id, grant_id=grant.id)
-            db.add(row)
-        row.institution_id = p.institution_id
-        row.expires_at = now + timedelta(days=body.days)
-        record(db, "advising.share_granted", category="access", actor_id=p.id,
-               institution_id=p.institution_id, target_type="user_role", target_id=grant.id)
+        _grant_share(db, p, body, now)
     elif revoke:
         row = db.scalar(owned.where(WarningShare.grant_id == revoke))
         if row is None:
