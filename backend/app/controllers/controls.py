@@ -2136,6 +2136,47 @@ def term_heatmap(db: Session, p: Any) -> dict:
 
 # FEATURE 13: DEADLINE CLASHES AND OVERLOADS
 
+@dataclass(frozen=True)
+class ClashRules:
+    """An institution's settings for clashes, overloads and suggested dates."""
+
+    major_types: set[str]
+    window_hours: int
+    spread_days: int
+    suggestion_days: int
+    heavy_limit: float
+    daily_hours: float
+    weekly_hours: float
+    tz: ZoneInfo | timezone
+
+    @classmethod
+    def from_settings(cls, settings: dict) -> ClashRules:
+        try:
+            tz = ZoneInfo(str(settings.get("timezone", "UTC")))
+        except (ZoneInfoNotFoundError, ValueError):
+            tz = timezone.utc
+        return cls(
+            major_types={str(value).casefold() for value in settings.get("clash.major_types", ["exam", "project", "presentation"])},
+            window_hours=max(1, min(int(settings.get("clash.window_hours", 24)), 168)),
+            spread_days=_spread_days(settings),
+            suggestion_days=max(1, min(int(settings.get("clash.suggestion_days", 7)), 30)),
+            heavy_limit=_heavy_limit(settings),
+            daily_hours=settings.get("workload.daily_threshold_hours", float("inf")),
+            weekly_hours=float(settings.get("workload.weekly_threshold_hours", 20.0)),
+            tz=tz,
+        )
+
+    def limits_for(self, prefs: UserPreferences | None) -> tuple[float, float]:
+        """The hours a student can take on per day and per week."""
+        daily = prefs.daily_available_hours if prefs else 4.0
+        weekly = prefs.available_hours_per_week if prefs else 20.0
+        return min(daily * self.heavy_limit, self.daily_hours), min(weekly, self.weekly_hours)
+
+    def clash(self, a: datetime, b: datetime) -> bool:
+        return (abs(a - b) <= timedelta(hours=self.window_hours)
+                or a.astimezone(self.tz).date() == b.astimezone(self.tz).date())
+
+
 def _deadline_analysis(
     db: Session,
     institution_id: uuid.UUID,
@@ -2146,22 +2187,7 @@ def _deadline_analysis(
     """Rule-based clash and overload analysis for one term and its enrolled students."""
     institution = db.get(Institution, institution_id)
     settings = institution.settings if institution and institution.settings else {}
-    major_types = {str(value).casefold() for value in settings.get("clash.major_types", ["exam", "project", "presentation"])}
-    window = max(1, min(int(settings.get("clash.window_hours", 24)), 168))
-    spread = _spread_days(settings)
-    suggestion_days = max(1, min(int(settings.get("clash.suggestion_days", 7)), 30))
-    daily_heavy = _heavy_limit(settings)
-    weekly_default = float(settings.get("workload.weekly_threshold_hours", 20.0))
-
-    def limits_for(prefs):
-        daily = prefs.daily_available_hours if prefs else 4.0
-        weekly = prefs.available_hours_per_week if prefs else 20.0
-        return (min(daily * daily_heavy, settings.get("workload.daily_threshold_hours", float("inf"))),
-                min(weekly, weekly_default))
-    try:
-        institution_tz = ZoneInfo(str(settings.get("timezone", "UTC")))
-    except (ZoneInfoNotFoundError, ValueError):
-        institution_tz = timezone.utc
+    rules = ClashRules.from_settings(settings)
 
     stmt = (
         select(Assessment, Course, AssessmentSection.section_id)
@@ -2204,23 +2230,19 @@ def _deadline_analysis(
 
     tasks = [t for t in task_data.values() if t["members"]]
 
-    def clash(a, b):
-        return (abs(a - b) <= timedelta(hours=window)
-                or a.astimezone(institution_tz).date() == b.astimezone(institution_tz).date())
-
     def described(items):
         return [{"id": t["id"], "title": t["title"], "course_code": t["course_code"], "due_at": t["due_at"].isoformat()}
                 for t in sorted({t["id"]: t for t in items}.values(), key=lambda t: (t["due_at"], t["title"]))]
 
-    major = [task for task in tasks if task["type"].casefold() in major_types]
+    major = [task for task in tasks if task["type"].casefold() in rules.major_types]
     alerts: list[dict] = []
     for index, left in enumerate(major):
         for right in major[index + 1:]:
             shared = left["members"] & right["members"]
             delta_hours = abs((right["due_at"] - left["due_at"]).total_seconds()) / 3600
-            if delta_hours > max(window, 48):
+            if delta_hours > max(rules.window_hours, 48):
                 break
-            if shared and clash(left["due_at"], right["due_at"]):
+            if shared and rules.clash(left["due_at"], right["due_at"]):
                 alerts.append({
                     "type": "deadline_clash", "severity": "high", "assessment_ids": [left["id"], right["id"]],
                     "titles": [left["title"], right["title"]], "course_codes": [left["course_code"], right["course_code"]],
@@ -2233,9 +2255,9 @@ def _deadline_analysis(
     daily_load: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
     tasks_by_day: dict[date, list[dict]] = defaultdict(list)
     for task in tasks:
-        due_day = task["due_at"].astimezone(institution_tz).date()
-        daily_hours = task["hours"] / spread
-        for offset in range(spread):
+        due_day = task["due_at"].astimezone(rules.tz).date()
+        daily_hours = task["hours"] / rules.spread_days
+        for offset in range(rules.spread_days):
             day = due_day - timedelta(days=offset)
             if term.start_date <= day <= term.end_date:
                 tasks_by_day[day].append(task)
@@ -2245,7 +2267,7 @@ def _deadline_analysis(
     over_daily: dict[date, list[tuple[uuid.UUID, float, float]]] = defaultdict(list)
     for (student_id, day), hours in daily_load.items():
         prefs = prefs_by_student.get(student_id)
-        capacity, _ = limits_for(prefs)
+        capacity, _ = rules.limits_for(prefs)
         if hours > capacity + 1e-9:
             over_daily[day].append((student_id, hours, capacity))
     for day, students in sorted(over_daily.items()):
@@ -2266,7 +2288,7 @@ def _deadline_analysis(
     over_week: dict[date, list[tuple[uuid.UUID, float, float]]] = defaultdict(list)
     for (student_id, monday), hours in weekly.items():
         prefs = prefs_by_student.get(student_id)
-        _, capacity = limits_for(prefs)
+        _, capacity = rules.limits_for(prefs)
         if hours > capacity + 1e-9:
             over_week[monday].append((student_id, hours, capacity))
     for monday, students in sorted(over_week.items()):
@@ -2289,33 +2311,33 @@ def _deadline_analysis(
             continue
         alternatives = []
         original = task["due_at"]
-        original_day = original.astimezone(institution_tz).date()
-        daily_hours = task["hours"] / spread
+        original_day = original.astimezone(rules.tz).date()
+        daily_hours = task["hours"] / rules.spread_days
 
         def date_score(candidate_day: date, candidate_at: datetime) -> float:
             clashes = sum(
-                1 for other in major if task["type"].casefold() in major_types and other["id"] != task["id"]
+                1 for other in major if task["type"].casefold() in rules.major_types and other["id"] != task["id"]
                 and bool(task["members"] & other["members"])
-                and clash(candidate_at, other["due_at"])
+                and rules.clash(candidate_at, other["due_at"])
             )
             peak_ratio = 0.0
             weekly_peak_ratio = 0.0
             for student_id in task["members"]:
                 prefs = prefs_by_student.get(student_id)
-                capacity, weekly_capacity = limits_for(prefs)
+                capacity, weekly_capacity = rules.limits_for(prefs)
                 weekly_delta: dict[date, float] = defaultdict(float)
-                for offset in range(spread):
+                for offset in range(rules.spread_days):
                     previous_day = original_day - timedelta(days=offset)
                     if not term.start_date <= previous_day <= term.end_date:
                         continue
                     weekly_delta[_monday(previous_day)] -= daily_hours
-                for offset in range(spread):
+                for offset in range(rules.spread_days):
                     day = candidate_day - timedelta(days=offset)
                     if not term.start_date <= day <= term.end_date:
                         continue
                     projected = daily_load.get((student_id, day), 0.0)
                     # Remove this task's current contribution before placing its proposed date.
-                    if 0 <= (original_day - day).days < spread:
+                    if 0 <= (original_day - day).days < rules.spread_days:
                         projected -= daily_hours
                     projected += daily_hours
                     if capacity > 0:
@@ -2332,13 +2354,13 @@ def _deadline_analysis(
             return clashes * 100_000 + peak_ratio * 100 + weekly_peak_ratio
 
         baseline = date_score(original_day, original)
-        for offset in range(-suggestion_days, suggestion_days + 1):
+        for offset in range(-rules.suggestion_days, rules.suggestion_days + 1):
             if offset == 0:
                 continue
-            candidate = (original.astimezone(institution_tz) + timedelta(days=offset)).astimezone(timezone.utc)
+            candidate = (original.astimezone(rules.tz) + timedelta(days=offset)).astimezone(timezone.utc)
             if candidate <= utcnow() or (task["release_at"] and candidate <= task["release_at"]):
                 continue
-            candidate_day = candidate.astimezone(institution_tz).date()
+            candidate_day = candidate.astimezone(rules.tz).date()
             if not term.start_date <= candidate_day <= term.end_date:
                 continue
             alternatives.append((date_score(candidate_day, candidate), abs(offset), candidate))
