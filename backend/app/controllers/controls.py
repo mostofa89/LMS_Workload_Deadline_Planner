@@ -2451,6 +2451,36 @@ def _students_by_email(db: Session, p: Any, courses: list) -> dict[str, User]:
     return users
 
 
+def _upsert_sections(
+    db: Session, course: Course, sections: list, users: dict[str, User]
+) -> tuple[dict[str, Section], int]:
+    """The sections by code, and how many enrollments were added or made active again."""
+    section_by_code: dict[str, Section] = {}
+    enrolled = 0
+    for section_data in sections:
+        code = section_data.code.strip().upper()
+        section = db.scalar(select(Section).where(Section.course_id == course.id, Section.code == code))
+        if section is None:
+            section = Section(course_id=course.id, code=code, cohort_code=section_data.cohort_code)
+            db.add(section)
+            db.flush()
+        else:
+            section.cohort_code = section_data.cohort_code
+        section_by_code[code] = section
+        for raw_email in section_data.student_emails:
+            student = users[normalize_email(str(raw_email))]
+            enrollment = db.scalar(
+                select(Enrollment).where(Enrollment.section_id == section.id, Enrollment.student_id == student.id)
+            )
+            if enrollment is None:
+                db.add(Enrollment(section_id=section.id, student_id=student.id, status="active"))
+                enrolled += 1
+            elif enrollment.status != "active":
+                enrollment.status = "active"
+                enrolled += 1
+    return section_by_code, enrolled
+
+
 def import_workload(db: Session, p: Any, batch: Any) -> dict:
     """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
     if (
@@ -2483,29 +2513,9 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
             course.program_id, course.title, course.color = program.id, course_data.title, course_data.color
         course_count += 1
 
-        section_by_code: dict[str, Section] = {}
-        for section_data in course_data.sections:
-            code = section_data.code.strip().upper()
-            section = db.scalar(select(Section).where(Section.course_id == course.id, Section.code == code))
-            if section is None:
-                section = Section(course_id=course.id, code=code, cohort_code=section_data.cohort_code)
-                db.add(section)
-                db.flush()
-            else:
-                section.cohort_code = section_data.cohort_code
-            section_by_code[code] = section
-            section_count += 1
-            for raw_email in section_data.student_emails:
-                student = users[normalize_email(str(raw_email))]
-                enrollment = db.scalar(
-                    select(Enrollment).where(Enrollment.section_id == section.id, Enrollment.student_id == student.id)
-                )
-                if enrollment is None:
-                    db.add(Enrollment(section_id=section.id, student_id=student.id, status="active"))
-                    enrollment_count += 1
-                elif enrollment.status != "active":
-                    enrollment.status = "active"
-                    enrollment_count += 1
+        section_by_code, enrolled = _upsert_sections(db, course, course_data.sections, users)
+        section_count += len(section_by_code)
+        enrollment_count += enrolled
 
         for assessment_data in course_data.assessments:
             due_at = assessment_data.due_at.astimezone(timezone.utc)
