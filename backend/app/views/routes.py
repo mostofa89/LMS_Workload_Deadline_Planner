@@ -105,12 +105,8 @@ def workload_import(
     return schemas.WorkloadImportOut(**result)
 
 
-def _ua(request: Request) -> str | None:
-    return request.headers.get("user-agent")
-
-
 def _client(request: Request) -> controls.ClientInfo:
-    return controls.ClientInfo(client_ip(request), _ua(request))
+    return controls.ClientInfo(client_ip(request), request.headers.get("user-agent"))
 
 
 def _user(db: Session, p: Principal) -> User:
@@ -424,8 +420,7 @@ def signup_sso(
         db,
         _signup_profile(body),
         signup_token=body.signup_token,
-        ip=client_ip(request),
-        ua=_ua(request),
+        client=_client(request),
     )
     return _login_out(response, out)
 

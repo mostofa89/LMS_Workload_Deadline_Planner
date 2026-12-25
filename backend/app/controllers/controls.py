@@ -1201,9 +1201,7 @@ def sso_sign_in(
     return outcome
 
 
-def sso_signup(
-    db: Session, profile: SignupProfile, *, signup_token: str, ip: str | None, ua: str | None
-) -> LoginOutcome:
+def sso_signup(db: Session, profile: SignupProfile, *, signup_token: str, client: ClientInfo) -> LoginOutcome:
     """Creates the account for a Google/Apple identity, then signs in. The email comes from the
     provider (inside the signed token), never from the form."""
     claims = decode_jwt_token(signup_token, "sso_signup")
@@ -1218,12 +1216,12 @@ def sso_signup(
         profile,
         email=str(claims["email"]),
         password=None,
-        ip=ip,
+        ip=client.ip,
         sso_identity=sso.Identity(subject, str(claims["email"]), True, str(claims.get("name", ""))),
         sso_provider=provider,
     )
     assert user is not None  # with an SSO identity, signup either creates the user or raises
-    outcome = _finish_sign_in(db, user, f"sso:{provider}", ip, ua)
+    outcome = _finish_sign_in(db, user, f"sso:{provider}", client.ip, client.user_agent)
     db.commit()
     return outcome
 
