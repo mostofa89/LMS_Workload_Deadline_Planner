@@ -2831,19 +2831,25 @@ def _card(db, board, card_id):
     return card
 
 
-def save_card(db, p, board_id, body, card_id=None):
-    board = _board(db, p, board_id, edit=True)
+def _card_values(db, board, body, partial):
+    """The checked values to store. A partial update leaves out the fields that weren't sent."""
     if body.assignee_id and body.assignee_id not in {uid for uid, _ in _members(db, board)}:
         raise ValidationFailed("Choose an active team member.")
     if body.column_id and str(body.column_id) not in {c["id"] for c in board.columns}:
         raise ValidationFailed("Unknown column.")
-    values = body.model_dump(exclude_unset=card_id is not None)
+    values = body.model_dump(exclude_unset=partial)
     if "checklist" in values:
         values["checklist"] = [item.model_dump() for item in body.checklist]
     if "column_id" in values:
         values["column_id"] = str(body.column_id or board.columns[0]["id"])
     if body.due_at:
         values["due_at"] = body.due_at.astimezone(timezone.utc)
+    return values
+
+
+def save_card(db, p, board_id, body, card_id=None):
+    board = _board(db, p, board_id, edit=True)
+    values = _card_values(db, board, body, partial=card_id is not None)
     if card_id is None:
         card = ProjectCard(board_id=board.id, **values)
         db.add(card)
