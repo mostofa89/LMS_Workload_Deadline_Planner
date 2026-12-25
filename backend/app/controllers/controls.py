@@ -1052,9 +1052,7 @@ def change_password(
 ) -> None:
     if not verify_password(current, user.password_hash):
         raise AppError("Your current password is incorrect.", code="INVALID_CREDENTIALS", status_code=400)
-    problems = password_problems(new, user.email)
-    if problems:
-        raise ValidationFailed(" ".join(problems), code="WEAK_PASSWORD")
+    _require_strong_password(new, user.email)
     user.password_hash = hash_password(new)
     user.password_changed_at = utcnow()
     revoke_all_sessions(db, user.id, "password_changed", except_id=session_id)
