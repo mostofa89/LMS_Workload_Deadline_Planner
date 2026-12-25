@@ -2286,6 +2286,62 @@ def _overload_alert(
     }
 
 
+@dataclass(frozen=True)
+class TermLoad:
+    """What a proposed date is compared with: the term's deadlines and every student's hours."""
+
+    term: Term
+    rules: ClashRules
+    major: list[dict]
+    prefs: dict[uuid.UUID, UserPreferences | None]
+    daily: dict[tuple[uuid.UUID, date], float]
+    weekly: dict[tuple[uuid.UUID, date], float]
+
+
+def _date_score(task: dict, candidate_at: datetime, load: TermLoad) -> float:
+    """How bad a date is: clashes first, then the busiest day, then the busiest week."""
+    candidate_day = candidate_at.astimezone(load.rules.tz).date()
+    original_day = task["due_at"].astimezone(load.rules.tz).date()
+    daily_hours = task["hours"] / load.rules.spread_days
+    clashes = sum(
+        1 for other in load.major if task["type"].casefold() in load.rules.major_types and other["id"] != task["id"]
+        and bool(task["members"] & other["members"])
+        and load.rules.clash(candidate_at, other["due_at"])
+    )
+    peak_ratio = 0.0
+    weekly_peak_ratio = 0.0
+    for student_id in task["members"]:
+        prefs = load.prefs.get(student_id)
+        capacity, weekly_capacity = load.rules.limits_for(prefs)
+        weekly_delta: dict[date, float] = defaultdict(float)
+        for offset in range(load.rules.spread_days):
+            previous_day = original_day - timedelta(days=offset)
+            if not load.term.start_date <= previous_day <= load.term.end_date:
+                continue
+            weekly_delta[_monday(previous_day)] -= daily_hours
+        for offset in range(load.rules.spread_days):
+            day = candidate_day - timedelta(days=offset)
+            if not load.term.start_date <= day <= load.term.end_date:
+                continue
+            projected = load.daily.get((student_id, day), 0.0)
+            # Remove this task's current contribution before placing its proposed date.
+            if 0 <= (original_day - day).days < load.rules.spread_days:
+                projected -= daily_hours
+            projected += daily_hours
+            if capacity > 0:
+                peak_ratio = max(peak_ratio, projected / capacity)
+            weekly_delta[_monday(day)] += daily_hours
+        if weekly_capacity > 0:
+            weekly_peak_ratio = max(
+                weekly_peak_ratio,
+                max(
+                    (load.weekly.get((student_id, monday), 0.0) + delta for monday, delta in weekly_delta.items()),
+                    default=0.0,
+                ) / weekly_capacity,
+            )
+    return clashes * 100_000 + peak_ratio * 100 + weekly_peak_ratio
+
+
 def _deadline_analysis(
     db: Session,
     institution_id: uuid.UUID,
@@ -2329,54 +2385,13 @@ def _deadline_analysis(
 
     # Give clashes and overloaded tasks concrete lower-load dates within the configured window.
     affected_ids = {assessment_id for alert in alerts for assessment_id in alert.get("assessment_ids", [])}
+    load = TermLoad(term, rules, major, prefs_by_student, daily_load, weekly)
     for task in tasks:
         if task["id"] not in affected_ids:
             continue
         alternatives = []
         original = task["due_at"]
-        original_day = original.astimezone(rules.tz).date()
-        daily_hours = task["hours"] / rules.spread_days
-
-        def date_score(candidate_day: date, candidate_at: datetime) -> float:
-            clashes = sum(
-                1 for other in major if task["type"].casefold() in rules.major_types and other["id"] != task["id"]
-                and bool(task["members"] & other["members"])
-                and rules.clash(candidate_at, other["due_at"])
-            )
-            peak_ratio = 0.0
-            weekly_peak_ratio = 0.0
-            for student_id in task["members"]:
-                prefs = prefs_by_student.get(student_id)
-                capacity, weekly_capacity = rules.limits_for(prefs)
-                weekly_delta: dict[date, float] = defaultdict(float)
-                for offset in range(rules.spread_days):
-                    previous_day = original_day - timedelta(days=offset)
-                    if not term.start_date <= previous_day <= term.end_date:
-                        continue
-                    weekly_delta[_monday(previous_day)] -= daily_hours
-                for offset in range(rules.spread_days):
-                    day = candidate_day - timedelta(days=offset)
-                    if not term.start_date <= day <= term.end_date:
-                        continue
-                    projected = daily_load.get((student_id, day), 0.0)
-                    # Remove this task's current contribution before placing its proposed date.
-                    if 0 <= (original_day - day).days < rules.spread_days:
-                        projected -= daily_hours
-                    projected += daily_hours
-                    if capacity > 0:
-                        peak_ratio = max(peak_ratio, projected / capacity)
-                    weekly_delta[_monday(day)] += daily_hours
-                if weekly_capacity > 0:
-                    weekly_peak_ratio = max(
-                        weekly_peak_ratio,
-                        max(
-                            (weekly.get((student_id, monday), 0.0) + delta for monday, delta in weekly_delta.items()),
-                            default=0.0,
-                        ) / weekly_capacity,
-                    )
-            return clashes * 100_000 + peak_ratio * 100 + weekly_peak_ratio
-
-        baseline = date_score(original_day, original)
+        baseline = _date_score(task, original, load)
         for offset in range(-rules.suggestion_days, rules.suggestion_days + 1):
             if offset == 0:
                 continue
@@ -2386,7 +2401,7 @@ def _deadline_analysis(
             candidate_day = candidate.astimezone(rules.tz).date()
             if not term.start_date <= candidate_day <= term.end_date:
                 continue
-            alternatives.append((date_score(candidate_day, candidate), abs(offset), candidate))
+            alternatives.append((_date_score(task, candidate, load), abs(offset), candidate))
         alternatives.sort(key=lambda item: (item[0], item[1], item[2]))
         suggestion = alternatives[0][2].isoformat() if alternatives and alternatives[0][0] < baseline else None
         for alert in alerts:
