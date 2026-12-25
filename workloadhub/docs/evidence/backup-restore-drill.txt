@@ -1,0 +1,20 @@
+# Backup/restore drill 2026-11-05T06:02:18Z: source lms_smoke (seeded, revision head) -> fresh lms_restore_drill
+$ ops/backup.sh
+/backups/lms-20261105T060218Z.dump
+360f22fb7bd70700fb92ede86c6dde59c3bc76a8c8c129d8f1b01f0280a14f62  lms-20261105T060218Z.dump
+
+$ ops/restore.sh
+/backups/lms-20261105T060218Z.dump: OK
+alembic|0006
+users|33
+assessments|17
+submissions|36
+extension_requests|1
+audit_events|117
+
+Source row counts for comparison:
+users 33
+assessments 17
+submissions 36
+extension_requests 1
+audit_events 117

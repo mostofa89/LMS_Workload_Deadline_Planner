@@ -1,0 +1,29 @@
+# Backend quality gates 2026-11-05T05:57:03Z
+$ ruff format --check app tests
+30 files already formatted
+$ ruff check app tests
+All checks passed!
+$ mypy app
+Success: no issues found in 16 source files
+$ bandit -r app -c pyproject.toml
+Code scanned:
+	Total lines of code: 18305
+	Total lines skipped (#nosec): 0
+	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 1
+
+Run metrics:
+	Total issues (by severity):
+		Undefined: 0
+		Low: 0
+		Medium: 0
+		High: 0
+	Total issues (by confidence):
+		Undefined: 0
+		Low: 0
+		Medium: 0
+		High: 0
+Files skipped (0):
+$ pip-audit -r requirements.txt
+No known vulnerabilities found
+$ alembic check (dev DB at head 0006)
+No new upgrade operations detected.

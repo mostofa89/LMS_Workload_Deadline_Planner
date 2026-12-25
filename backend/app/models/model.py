@@ -46,7 +46,6 @@ class Record(UUIDPk, Timestamps, Base):
 #==============================================================================================
 # User, roles, permissions, and authentication.                                              ||
 #==============================================================================================
-
 class User(UUIDPk, Timestamps, Base):
     __tablename__ = "users"
 
