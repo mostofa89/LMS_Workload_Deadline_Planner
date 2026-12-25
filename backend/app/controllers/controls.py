@@ -2903,8 +2903,7 @@ def attach_file(db, p, board_id, card_id, upload):
 
 
 def card_file(db, p, board_id, card_id, attachment_id, remove=False):
-    board = _board(db, p, board_id, edit=remove)
-    card = _card(db, board, card_id)
+    board, card = _board_and_card(db, p, board_id, card_id, edit=remove)
     file = db.scalar(select(CardAttachment).where(
         CardAttachment.id == attachment_id, CardAttachment.card_id == card.id
     ))
