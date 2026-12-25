@@ -124,6 +124,19 @@ class LoginOutcome:
     signup_name: str | None = None
 
 
+@dataclass(frozen=True)
+class SignupProfile:
+    """What both sign-up forms ask for (email and password, or Google/Apple)."""
+
+    account_type: str
+    full_name: str
+    timezone: str
+    institution_id: uuid.UUID | None
+    registration_key: str | None
+    role_key: str | None
+    guardian_code: str | None
+
+
 def _expired(value: datetime | None, now: datetime) -> bool:
     value = as_utc(value)
     return value is not None and value <= now
@@ -219,24 +232,18 @@ def issue_registration_key(
 
 def signup(
     db: Session,
+    profile: SignupProfile,
     *,
-    account_type: str,
-    full_name: str,
     email: str,
     password: str | None,
-    institution_id: uuid.UUID | None = None,
-    registration_key: str | None = None,
-    role_key: str | None = None,
-    guardian_code: str | None = None,
     ip: str | None = None,
-    timezone: str = "UTC",
     sso_identity: sso.Identity | None = None,
     sso_provider: str | None = None,
 ) -> User | None:
 
     now = utcnow()
     email = normalize_email(email)
-    full_name = " ".join(full_name.split())
+    full_name = " ".join(profile.full_name.split())
     if not full_name:
         raise ValidationFailed("Enter your name.", code="NAME_REQUIRED")
     if sso_identity is None:
@@ -248,13 +255,14 @@ def signup(
     key_row: RegistrationKey | None = None
     invite: GuardianInvite | None = None
 
-    if account_type in ("student", "staff"):
+    if profile.account_type in ("student", "staff"):
         key_row = _redeem_registration_key(
-            db, account_type, registration_key, role_key, institution_id, email, guess_keys, now
+            db, profile.account_type, profile.registration_key, profile.role_key, profile.institution_id,
+            email, guess_keys, now
         )
         inst_id = key_row.institution_id
-    elif account_type == "parent":
-        invite, inst_id = _redeem_guardian_invite(db, guardian_code, guess_keys, now)
+    elif profile.account_type == "parent":
+        invite, inst_id = _redeem_guardian_invite(db, profile.guardian_code, guess_keys, now)
     else:
         raise ValidationFailed("Choose a valid account type.", code="INVALID_ACCOUNT_TYPE")
 
@@ -277,10 +285,10 @@ def signup(
         institution_id=inst_id,
         email=email,
         full_name=full_name[:200],
-        timezone=timezone or "UTC",
+        timezone=profile.timezone or "UTC",
     )
     _create_account(db, user, password, sso_identity, sso_provider, now)
-    _grant_signup_role(db, user, account_type, key_row, now)
+    _grant_signup_role(db, user, profile.account_type, key_row, now)
     if invite is not None:
         _link_from_invite(db, user, invite, now)
     record(
@@ -292,9 +300,9 @@ def signup(
         target_type="user",
         target_id=user.id,
         ip=ip,
-        summary=f"Self sign-up ({account_type})",
+        summary=f"Self sign-up ({profile.account_type})",
         meta={
-            "account_type": account_type,
+            "account_type": profile.account_type,
             "role": key_row.role_key if key_row else "parent",
             "registration_key_id": str(key_row.id) if key_row else None,
             "guardian_invite_id": str(invite.id) if invite else None,
@@ -1220,16 +1228,10 @@ def sso_signup(
         raise Conflict("This account is already set up. Sign in instead.", code="ACCOUNT_EXISTS")
     user = signup(
         db,
-        account_type=account_type,
-        full_name=full_name,
+        SignupProfile(account_type, full_name, timezone, institution_id, registration_key, role_key, guardian_code),
         email=str(claims["email"]),
         password=None,
-        institution_id=institution_id,
-        registration_key=registration_key,
-        role_key=role_key,
-        guardian_code=guardian_code,
         ip=ip,
-        timezone=timezone,
         sso_identity=sso.Identity(subject, str(claims["email"]), True, str(claims.get("name", ""))),
         sso_provider=provider,
     )

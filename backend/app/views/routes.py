@@ -133,20 +133,26 @@ def _login_out(response: Response, out: controls.LoginOutcome) -> schemas.LoginO
     return schemas.LoginOut(status="mfa_required", mfa_token=out.mfa_token, methods=out.mfa_methods)
 
 
-@identity_router.post("/signup", response_model=schemas.MessageOut, status_code=202)
-def signup_view(body: schemas.SignupIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
-    controls.signup(
-        db,
+def _signup_profile(body: schemas.SignupIn) -> controls.SignupProfile:
+    return controls.SignupProfile(
         account_type=body.account_type,
         full_name=body.full_name,
-        email=body.email,
-        password=body.password,
+        timezone=body.timezone,
         institution_id=body.institution_id,
         registration_key=body.registration_key,
         role_key=body.role_key,
         guardian_code=body.guardian_code,
+    )
+
+
+@identity_router.post("/signup", response_model=schemas.MessageOut, status_code=202)
+def signup_view(body: schemas.SignupIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
+    controls.signup(
+        db,
+        _signup_profile(body),
+        email=body.email,
+        password=body.password,
         ip=client_ip(request),
-        timezone=body.timezone,
     )
     return schemas.MessageOut(message="Check your inbox for a code to confirm your email address.")
 
