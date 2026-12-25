@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -30,6 +31,8 @@ import {
 import { BrandPanel, Logo } from "./_components/brand";
 import { STATUS, StatusPage } from "./_components/status-page";
 import { AlertCount } from "./alerts/count";
+import { loginPath, saveNext, takeNext } from "./next-page";
+import { pages, pagesFor } from "./pages";
 import "./account.css";
 import "./planner.css";
 
@@ -40,51 +43,6 @@ const signInRoutes = [
   "/verify-email",
   "/reset-password",
   "/sso",
-];
-
-const STAFF = [
-  "advisor",
-  "instructor",
-  "teaching_assistant",
-  "coordinator",
-  "department_head",
-  "exam_controller",
-  "registrar",
-  "support",
-  "admin",
-  "superadmin",
-];
-
-// Path, label, required capability, and the roles it is for (everyone if left out).
-const pages: [string, string, string, string[]?][] = [
-  ["/workload", "Workload", "courses.read"],
-
-  ["/alerts", "Alerts", "courses.read"],
-
-  [
-    "/projects",
-    "Projects",
-    "",
-    ["student", "instructor", "teaching_assistant"],
-  ],
-
-  ["/early-warning", "Early warning", "", STAFF],
-
-  ["/settings", "Account security", ""],
-
-  ["/users", "Users", "users.write"],
-
-  [
-    "/registration-keys",
-    "Registration keys",
-    "regkeys.manage",
-  ],
-
-  [
-    "/roles-permissions",
-    "Roles & permissions",
-    "roles.read",
-  ],
 ];
 
 export default function Layout({
@@ -107,9 +65,19 @@ export default function Layout({
   // Set when the server can't be used at all.
   const [failure, setFailure] = useState(0);
 
+  // Set by "Sign out", so the next person isn't sent to this person's last page.
+  const signedOut = useRef(false);
+
   const router = useRouter();
 
   const path = usePathname();
+
+  const isPublic = signInRoutes.some((url) =>
+    path.startsWith(url)
+  );
+
+  const locked =
+    !loading && !failure && !me && !isPublic;
 
   const clear = useCallback(() => {
     setToken("");
@@ -143,6 +111,11 @@ export default function Layout({
 
           if (live) {
             setMe(profile);
+
+            // Links from other sites land here: the browser leaves out the Strict session cookies.
+            if (window.location.pathname === "/login") {
+              router.replace(takeNext());
+            }
           }
         }
       })
@@ -165,7 +138,21 @@ export default function Layout({
         clear
       );
     };
-  }, [clear]);
+  }, [clear, router]);
+
+  useEffect(() => {
+    if (path === "/login") {
+      saveNext();
+    }
+  }, [path]);
+
+  useEffect(() => {
+    if (locked) {
+      router.replace(
+        signedOut.current ? "/login" : loginPath()
+      );
+    }
+  }, [locked, router]);
 
   async function reload() {
     setMe(await api<Profile>("/auth/me"));
@@ -183,7 +170,9 @@ export default function Layout({
 
       setPending(null);
 
-      router.replace("/settings");
+      signedOut.current = false;
+
+      router.replace(takeNext());
     } else {
       setPending(result);
 
@@ -201,11 +190,13 @@ export default function Layout({
     } catch {
       alert("Server sign-out could not be confirmed.");
     } finally {
+      signedOut.current = true;
+
       clear();
     }
   }
 
-  if (loading) {
+  if (loading || locked) {
     return <p style={{ padding: 32 }}>Loading account…</p>;
   }
 
@@ -219,22 +210,9 @@ export default function Layout({
       path.startsWith(url + "/")
   );
 
-  const allowed = ([, , capability, roles]: (typeof pages)[0]) =>
-    (!capability ||
-      me?.capabilities.includes(capability)) &&
-    (!roles ||
-      me?.roles.some((role) => roles.includes(role)));
+  const allowed = pagesFor(me);
 
-  if (page && !me) {
-    return (
-      <StatusPage
-        code={401}
-        message={`Sign in to open ${page[1]}.`}
-      />
-    );
-  }
-
-  const home = pages.find(allowed)!;
+  const home = allowed[0];
 
   return (
     <QueryClientProvider client={client}>
@@ -246,7 +224,7 @@ export default function Layout({
           reload,
         }}
       >
-        {signInRoutes.some((url) => path.startsWith(url)) ? (
+        {isPublic ? (
           <div className="lms auth-shell">
             <BrandPanel />
             <main className="auth-main">
@@ -260,21 +238,19 @@ export default function Layout({
               {me && (
                 <>
                   <nav>
-                    {pages
-                      .filter(allowed)
-                      .map(([url, label]) => (
-                        <Link
-                          key={url}
-                          href={url}
-                          aria-current={path === url ? "page" : undefined}
-                        >
-                          {label}
-                          {url === "/alerts" &&
-                            me.roles.includes("student") && (
-                              <AlertCount />
-                            )}
-                        </Link>
-                      ))}
+                    {allowed.map(([url, label]) => (
+                      <Link
+                        key={url}
+                        href={url}
+                        aria-current={path === url ? "page" : undefined}
+                      >
+                        {label}
+                        {url === "/alerts" &&
+                          me.roles.includes("student") && (
+                            <AlertCount />
+                          )}
+                      </Link>
+                    ))}
                   </nav>
                   <div className="who">
                     {me.full_name}
@@ -287,7 +263,7 @@ export default function Layout({
               )}
             </aside>
             <main className="content">
-              {page && !allowed(page) ? (
+              {page && !allowed.includes(page) ? (
                 <StatusPage
                   code={403}
                   message={`Your account doesn't have permission to open ${page[1]}. If you need it, ask your administrator.`}
