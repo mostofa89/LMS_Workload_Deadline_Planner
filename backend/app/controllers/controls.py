@@ -3202,6 +3202,23 @@ def _grade_declines(grades: dict[uuid.UUID, list[tuple[datetime, float]]]) -> in
     return declines if compared else None
 
 
+def _suggested_actions(
+    level: str | None, signals: WarningSignals, declines: int | None, low_tracking: bool
+) -> list[str]:
+    actions = []
+    if level in ("Medium", "High"):
+        actions.append("Arrange a private check-in to discuss barriers and agree on next steps.")
+    if signals.missed or signals.late or signals.requests >= 2:
+        actions.append("Review upcoming deadlines together and consider reducing or redistributing workload.")
+    if declines or level == "High":
+        actions.append("Offer a referral to tutoring or student support with the student's agreement.")
+    if low_tracking:
+        actions.append("Check whether the student studies offline before interpreting low recorded activity.")
+    if level is None:
+        actions.append("Check LMS data coverage before assessing risk.")
+    return actions
+
+
 def _student_warning(student_id, name, observations, since, now, institution_id):
     """Score distinct assessments by effective deadline, including approved extensions."""
     signals = _count_signals(observations, since, now)
@@ -3240,20 +3257,10 @@ def _student_warning(student_id, name, observations, since, now, institution_id)
             reasons.append({"signal": "baseline", "points": score,
                             "explanation": "The model estimated baseline risk without an elevated signal."})
     level = _warning_level(score)
-    actions = []
-    if level in ("Medium", "High"):
-        actions.append("Arrange a private check-in to discuss barriers and agree on next steps.")
-    if signals.missed or signals.late or signals.requests >= 2:
-        actions.append("Review upcoming deadlines together and consider reducing or redistributing workload.")
-    if declines or level == "High":
-        actions.append("Offer a referral to tutoring or student support with the student's agreement.")
-    if low_tracking:
-        actions.append("Check whether the student studies offline before interpreting low recorded activity.")
-    if score is None:
-        actions.append("Check LMS data coverage before assessing risk.")
     return {"student_id": student_id, "name": name, "score": score, "level": level, "scoring_method": method,
             "reasons": reasons, "available_signals": sorted(signals.available),
-            "last_observed_at": signals.latest, "suggested_actions": actions}
+            "last_observed_at": signals.latest,
+            "suggested_actions": _suggested_actions(level, signals, declines, low_tracking)}
 
 
 def early_warnings(db: Session, p: Any, *, term_id=None, student_id=None, days=42,
