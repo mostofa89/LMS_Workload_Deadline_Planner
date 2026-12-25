@@ -2232,21 +2232,7 @@ def _described_tasks(items: list[dict]) -> list[dict]:
             for t in sorted({t["id"]: t for t in items}.values(), key=lambda t: (t["due_at"], t["title"]))]
 
 
-def _deadline_analysis(
-    db: Session,
-    institution_id: uuid.UUID,
-    term: Term,
-    section_scope: set[uuid.UUID] | None = None,
-    self_id: uuid.UUID | None = None,
-) -> list[dict]:
-    """Rule-based clash and overload analysis for one term and its enrolled students."""
-    institution = db.get(Institution, institution_id)
-    settings = institution.settings if institution and institution.settings else {}
-    rules = ClashRules.from_settings(settings)
-
-    tasks, prefs_by_student = _load_tasks(db, institution_id, term, section_scope, self_id)
-
-    major = [task for task in tasks if task["type"].casefold() in rules.major_types]
+def _find_clashes(major: list[dict], rules: ClashRules) -> list[dict]:
     alerts: list[dict] = []
     for index, left in enumerate(major):
         for right in major[index + 1:]:
@@ -2262,6 +2248,25 @@ def _deadline_analysis(
                     "affected_students": len(shared), "within_hours": round(delta_hours, 2),
                     "assessments": _described_tasks([left, right]),
                 })
+    return alerts
+
+
+def _deadline_analysis(
+    db: Session,
+    institution_id: uuid.UUID,
+    term: Term,
+    section_scope: set[uuid.UUID] | None = None,
+    self_id: uuid.UUID | None = None,
+) -> list[dict]:
+    """Rule-based clash and overload analysis for one term and its enrolled students."""
+    institution = db.get(Institution, institution_id)
+    settings = institution.settings if institution and institution.settings else {}
+    rules = ClashRules.from_settings(settings)
+
+    tasks, prefs_by_student = _load_tasks(db, institution_id, term, section_scope, self_id)
+
+    major = [task for task in tasks if task["type"].casefold() in rules.major_types]
+    alerts = _find_clashes(major, rules)
 
     # Spread estimated effort over the configured study days preceding each deadline.
     daily_load: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
