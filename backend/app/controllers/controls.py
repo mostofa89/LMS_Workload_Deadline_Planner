@@ -1767,12 +1767,7 @@ def revoke_guardian_link(db: Session, actor_user: User, link_id: uuid.UUID, ip: 
         db.commit()
 
 
-def update_institution_settings(db: Session, actor: Any, settings_patch: dict[str, Any]) -> Institution:
-    if actor.institution_id is None:
-        raise ValidationFailed("An institution is required.", code="INSTITUTION_REQUIRED")
-    inst = db.get(Institution, actor.institution_id)
-    if inst is None:
-        raise NotFound("We couldn't find that institution.")
+def _check_settings(settings_patch: dict[str, Any]) -> None:
     allowed_keys = set(INSTITUTION_SETTING_DEFAULTS) | {"timezone"}
     for key, high in (("workload.spread_days", 30), ("clash.window_hours", 168), ("clash.suggestion_days", 30)):
         value = settings_patch.get(key, 1)
@@ -1803,6 +1798,15 @@ def update_institution_settings(db: Session, actor: Any, settings_patch: dict[st
     unknown = set(settings_patch.keys()) - allowed_keys
     if unknown:
         raise ValidationFailed("Unknown setting(s): " + ", ".join(sorted(unknown)), code="UNKNOWN_SETTING")
+
+
+def update_institution_settings(db: Session, actor: Any, settings_patch: dict[str, Any]) -> Institution:
+    if actor.institution_id is None:
+        raise ValidationFailed("An institution is required.", code="INSTITUTION_REQUIRED")
+    inst = db.get(Institution, actor.institution_id)
+    if inst is None:
+        raise NotFound("We couldn't find that institution.")
+    _check_settings(settings_patch)
     current = dict(inst.settings or {})
     current.update(settings_patch)
     inst.settings = current
