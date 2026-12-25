@@ -2481,6 +2481,46 @@ def _upsert_sections(
     return section_by_code, enrolled
 
 
+def _upsert_assessments(
+    db: Session, course: Course, assessments: list, section_by_code: dict[str, Section]
+) -> None:
+    for assessment_data in assessments:
+        due_at = assessment_data.due_at.astimezone(timezone.utc)
+        release_at = assessment_data.release_at.astimezone(timezone.utc) if assessment_data.release_at else None
+        requested_codes = {code.strip().upper() for code in assessment_data.section_codes}
+        unknown = requested_codes - set(section_by_code)
+        if unknown:
+            raise ValidationFailed(
+                f"Assessment {assessment_data.external_id} references sections outside this course batch.",
+                code="UNKNOWN_SECTIONS",
+                details={"section_codes": sorted(unknown)},
+            )
+        assessment = db.scalar(
+            select(Assessment).where(
+                Assessment.course_id == course.id, Assessment.external_id == assessment_data.external_id
+            )
+        )
+        if assessment is None:
+            assessment = Assessment(course_id=course.id, external_id=assessment_data.external_id,
+                                    title=assessment_data.title, type=assessment_data.type,
+                                    due_at=due_at, release_at=release_at,
+                                    estimated_hours=assessment_data.estimated_hours, state="published")
+            db.add(assessment)
+            db.flush()
+        else:
+            assessment.title = assessment_data.title
+            assessment.type = assessment_data.type
+            assessment.due_at = due_at
+            assessment.release_at = release_at
+            assessment.estimated_hours = assessment_data.estimated_hours
+            assessment.state = "published"
+        db.execute(delete(AssessmentSection).where(AssessmentSection.assessment_id == assessment.id))
+        db.add_all(
+            AssessmentSection(assessment_id=assessment.id, section_id=section_by_code[code].id)
+            for code in requested_codes
+        )
+
+
 def import_workload(db: Session, p: Any, batch: Any) -> dict:
     """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
     if (
@@ -2517,42 +2557,8 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
         section_count += len(section_by_code)
         enrollment_count += enrolled
 
-        for assessment_data in course_data.assessments:
-            due_at = assessment_data.due_at.astimezone(timezone.utc)
-            release_at = assessment_data.release_at.astimezone(timezone.utc) if assessment_data.release_at else None
-            requested_codes = {code.strip().upper() for code in assessment_data.section_codes}
-            unknown = requested_codes - set(section_by_code)
-            if unknown:
-                raise ValidationFailed(
-                    f"Assessment {assessment_data.external_id} references sections outside this course batch.",
-                    code="UNKNOWN_SECTIONS",
-                    details={"section_codes": sorted(unknown)},
-                )
-            assessment = db.scalar(
-                select(Assessment).where(
-                    Assessment.course_id == course.id, Assessment.external_id == assessment_data.external_id
-                )
-            )
-            if assessment is None:
-                assessment = Assessment(course_id=course.id, external_id=assessment_data.external_id,
-                                        title=assessment_data.title, type=assessment_data.type,
-                                        due_at=due_at, release_at=release_at,
-                                        estimated_hours=assessment_data.estimated_hours, state="published")
-                db.add(assessment)
-                db.flush()
-            else:
-                assessment.title = assessment_data.title
-                assessment.type = assessment_data.type
-                assessment.due_at = due_at
-                assessment.release_at = release_at
-                assessment.estimated_hours = assessment_data.estimated_hours
-                assessment.state = "published"
-            db.execute(delete(AssessmentSection).where(AssessmentSection.assessment_id == assessment.id))
-            db.add_all(
-                AssessmentSection(assessment_id=assessment.id, section_id=section_by_code[code].id)
-                for code in requested_codes
-            )
-            assessment_count += 1
+        _upsert_assessments(db, course, course_data.assessments, section_by_code)
+        assessment_count += len(course_data.assessments)
 
     record(
         db,
