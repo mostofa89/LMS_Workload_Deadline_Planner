@@ -35,11 +35,19 @@ function MilestoneForm({ assessmentId, all, editing, onDone }: { assessmentId: s
       const body = { ...f, title: f.title.trim(), deliverable: f.deliverable.trim(), due_at: localInputToIso(f.due_at) };
       return editing ? api.editMilestone(editing.id, body) : api.addMilestone(assessmentId, body);
     },
-    onSuccess: (rows) => {
-      qc.setQueryData(["milestones", assessmentId], rows);
-      toast.success(editing ? "Milestone updated" : "Milestone added");
-      onDone();
-    },
+    onSuccess: async (rows) => {
+  qc.setQueryData(["milestones", assessmentId], rows);
+
+  await qc.invalidateQueries({
+    queryKey: ["calendar-events"],
+  });
+
+  toast.success(
+    editing ? "Milestone updated" : "Milestone added"
+  );
+
+  onDone();
+},
     onError: (e) => setError(errorMessage(e)),
   });
   const submit = (e: React.FormEvent) => {
