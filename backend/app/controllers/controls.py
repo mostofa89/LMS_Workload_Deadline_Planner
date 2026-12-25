@@ -1384,6 +1384,14 @@ def list_roles(db: Session, institution_id: uuid.UUID | None) -> list[Role]:
     return list(db.scalars(stmt).all())
 
 
+def _check_role_scope(default_scope: str, caps: list[str]) -> None:
+    if default_scope == "self" and (set(caps) & STAFF_ONLY):
+        raise ValidationFailed(
+            "Staff-only capabilities can't be granted to self-scoped roles.",
+            code="ROLE_SCOPE_INVALID",
+        )
+
+
 def create_custom_role(
     db: Session,
     actor: Any,
@@ -1396,11 +1404,7 @@ def create_custom_role(
     check_caps_known(caps)
     if key in SYSTEM_ROLES:
         raise Conflict("That role key is reserved for system use.", code="ROLE_KEY_RESERVED")
-    if default_scope == "self" and (set(caps) & STAFF_ONLY):
-        raise ValidationFailed(
-            "Staff-only capabilities can't be granted to self-scoped roles.",
-            code="ROLE_SCOPE_INVALID",
-        )
+    _check_role_scope(default_scope, caps)
     ensure_no_escalation(actor, set(caps))
     if db.scalar(select(Role.id).where(Role.institution_id == actor.institution_id, Role.key == key)):
         raise Conflict("A role with that key already exists.", code="ROLE_KEY_EXISTS")
