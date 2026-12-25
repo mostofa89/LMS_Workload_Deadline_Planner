@@ -3063,6 +3063,20 @@ def import_progress(db: Session, p: Any, body: Any) -> dict:
     return {"term_id": body.term_id, "observations": len(incoming)}
 
 
+# Capabilities a role needs to see warnings. The other roles need courses.read and users.read.
+_WARNING_CAPS = {
+    "advisor": {"advising.read"},
+    "parent": {"guardian.read"},
+    "student": {"workload.self"},
+    "teaching_assistant": {"courses.read"},
+    "exam_controller": {"courses.read"},
+    "support": {"users.read"},
+    "registrar": {"users.read"},
+    "admin": {"users.read"},
+    "superadmin": {"users.read"},
+}
+
+
 def _authorized_roster(db: Session, p: Any, term_id):
     """Match each role to its own grant. An advisor's institution scope never widens teaching access."""
     if not p.institution_id:
@@ -3080,11 +3094,7 @@ def _authorized_roster(db: Session, p: Any, term_id):
                 "coordinator": ("program", Course.program_id),
                 "department_head": ("department", Program.department_id)}
     for role, scope, scope_id, granted, grant_id, overrides in grants:
-        required = {"advisor": {"advising.read"}, "parent": {"guardian.read"},
-                    "student": {"workload.self"}, "teaching_assistant": {"courses.read"},
-                    "exam_controller": {"courses.read"}, "support": {"users.read"},
-                    "registrar": {"users.read"}, "admin": {"users.read"},
-                    "superadmin": {"users.read"}}.get(role, {"courses.read", "users.read"})
+        required = _WARNING_CAPS.get(role, {"courses.read", "users.read"})
         if not required.issubset(p.capabilities) or (granted is not None and not required.issubset(granted)):
             continue
         if any((overrides or {}).get(cap) is False for cap in required):
