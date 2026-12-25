@@ -588,6 +588,11 @@ def confirmed_factors(db: Session, user_id: uuid.UUID) -> list[MfaFactor]:
     return list(db.scalars(select(MfaFactor).where(MfaFactor.user_id == user_id, MfaFactor.confirmed_at.is_not(None))))
 
 
+def _totp_factor(db: Session, user_id: uuid.UUID) -> MfaFactor | None:
+    """The user's authenticator app, once its setup is confirmed."""
+    return next((f for f in confirmed_factors(db, user_id) if f.kind == "totp"), None)
+
+
 def mfa_methods(db: Session, user: User) -> list[str]:
     """Second-factor methods available to the user. Email codes and recovery codes are backups for
     an enrolled authenticator, never a factor on their own."""
@@ -738,7 +743,7 @@ def verify_mfa(db: Session, mfa_token: str, method: str, code: str, ip: str | No
     if method not in mfa_methods(db, user):
         ok = False
     elif method == "totp":
-        factor = next((f for f in confirmed_factors(db, user.id) if f.kind == "totp"), None)
+        factor = _totp_factor(db, user.id)
         ok = factor is not None and _verify_totp(factor, c, now)
     elif method == "email":
         ok = _verify_otp(db, user.id, c, now)
