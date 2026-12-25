@@ -3077,6 +3077,41 @@ _WARNING_CAPS = {
 }
 
 
+# The scope a teaching role must be granted, and the column that scope is matched with.
+_TEACHING_SCOPES = {
+    "instructor": ("section", Section.id),
+    "teaching_assistant": ("section", Section.id),
+    "coordinator": ("program", Course.program_id),
+    "department_head": ("department", Program.department_id),
+}
+
+
+def _access_rule(db: Session, p: Any, role: str, scope: str, scope_id: uuid.UUID | None, grant_id: uuid.UUID):
+    """The SQL condition for the students this grant shows, or None if it shows nobody."""
+    if role == "student":
+        return User.id == p.id
+    if role == "parent":
+        links = db.scalars(select(GuardianLink).where(
+            GuardianLink.guardian_id == p.id, GuardianLink.status == "active",
+            GuardianLink.student_consented_at.is_not(None), GuardianLink.verified_at.is_not(None),
+            GuardianLink.revoked_at.is_(None)))
+        return User.id.in_([link.student_id for link in links
+                            if "early_warning" in link.permitted_fields])
+    if role in {"exam_controller", "support", "registrar", "admin", "superadmin"} and scope == "institution":
+        return User.id.in_(select(WarningShare.student_id).where(
+            WarningShare.institution_id == p.institution_id, WarningShare.grant_id == grant_id,
+            WarningShare.expires_at > utcnow()))
+    if role == "advisor" and scope == "institution":
+        assigned = select(AdvisorAssignment.student_id).where(
+            AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))
+        hidden = select(UserPreferences.user_id).where(
+            UserPreferences.advisor_visibility.not_in(("aggregate", "full")))
+        return and_(User.id.in_(assigned), User.id.not_in(hidden))
+    if role in _TEACHING_SCOPES and scope_id and scope == _TEACHING_SCOPES[role][0]:
+        return _TEACHING_SCOPES[role][1] == scope_id
+    return None
+
+
 def _authorized_roster(db: Session, p: Any, term_id):
     """Match each role to its own grant. An advisor's institution scope never widens teaching access."""
     if not p.institution_id:
@@ -3090,36 +3125,15 @@ def _authorized_roster(db: Session, p: Any, term_id):
         .where(UserRole.user_id == p.id, Role.is_system.is_(True), Role.institution_id.is_(None))
     )
     access = []
-    teaching = {"instructor": ("section", Section.id), "teaching_assistant": ("section", Section.id),
-                "coordinator": ("program", Course.program_id),
-                "department_head": ("department", Program.department_id)}
     for role, scope, scope_id, granted, grant_id, overrides in grants:
         required = _WARNING_CAPS.get(role, {"courses.read", "users.read"})
         if not required.issubset(p.capabilities) or (granted is not None and not required.issubset(granted)):
             continue
         if any((overrides or {}).get(cap) is False for cap in required):
             continue
-        if role == "student":
-            access.append(User.id == p.id)
-        elif role == "parent":
-            links = db.scalars(select(GuardianLink).where(
-                GuardianLink.guardian_id == p.id, GuardianLink.status == "active",
-                GuardianLink.student_consented_at.is_not(None), GuardianLink.verified_at.is_not(None),
-                GuardianLink.revoked_at.is_(None)))
-            access.append(User.id.in_([link.student_id for link in links
-                                       if "early_warning" in link.permitted_fields]))
-        elif role in {"exam_controller", "support", "registrar", "admin", "superadmin"} and scope == "institution":
-            access.append(User.id.in_(select(WarningShare.student_id).where(
-                WarningShare.institution_id == p.institution_id, WarningShare.grant_id == grant_id,
-                WarningShare.expires_at > utcnow())))
-        elif role == "advisor" and scope == "institution":
-            assigned = select(AdvisorAssignment.student_id).where(
-                AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))
-            hidden = select(UserPreferences.user_id).where(
-                UserPreferences.advisor_visibility.not_in(("aggregate", "full")))
-            access.append(and_(User.id.in_(assigned), User.id.not_in(hidden)))
-        elif role in teaching and scope_id and scope == teaching[role][0]:
-            access.append(teaching[role][1] == scope_id)
+        rule = _access_rule(db, p, role, scope, scope_id, grant_id)
+        if rule is not None:
+            access.append(rule)
     if not access:
         raise PermissionDenied()
     return _warning_roster(p.institution_id, term_id).where(or_(*access))
