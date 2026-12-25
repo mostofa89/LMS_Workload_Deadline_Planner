@@ -640,15 +640,7 @@ def admin_set_user_status_view(
     user_id: uuid.UUID, body: schemas.UserStatusIn, p: Principal = Depends(_users_write), db: Session = Depends(get_db)
 ) -> schemas.AdminUserOut:
     user = controls.admin_set_user_status(db, p, user_id, body.status, body.reason)
-    return schemas.AdminUserOut(
-        id=user.id,
-        email=user.email,
-        full_name=user.full_name,
-        status=user.status,
-        timezone=user.timezone,
-        last_login_at=user.last_login_at,
-        roles=sorted(user_role_keys(user)),
-    )
+    return _user_out(user)
 
 
 @identity_router.post("/admin/users/{user_id}/roles", response_model=schemas.GrantOut, status_code=201)
