@@ -271,7 +271,7 @@ def mfa_enrollment_start(body: schemas.MfaTokenIn, db: Session = Depends(get_db)
 
 @identity_router.post("/mfa/enrollment/confirm", response_model=schemas.EnrollConfirmOut)
 def mfa_enrollment_confirm(body: schemas.EnrollConfirmIn, request: Request, response: Response, db: Session = Depends(get_db)) -> schemas.EnrollConfirmOut:
-    codes, pair = controls.complete_enrollment(db, body.mfa_token, body.code, client_ip(request), _ua(request))
+    codes, pair = controls.complete_enrollment(db, body.mfa_token, body.code, _client(request))
     tok = _signed_in(response, pair)
     return schemas.EnrollConfirmOut(recovery_codes=codes, access_token=tok.access_token, expires_in=tok.expires_in)
 

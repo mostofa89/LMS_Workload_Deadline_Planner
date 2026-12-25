@@ -841,14 +841,13 @@ def enrollment_user(db: Session, mfa_token: str) -> User:
     return _user_from_mfa_token(db, mfa_token, "mfa_enroll")
 
 
-def complete_enrollment(
-    db: Session, mfa_token: str, code: str, ip: str | None, ua: str | None
-) -> tuple[list[str], TokenPair]:
+def complete_enrollment(db: Session, mfa_token: str, code: str, client: ClientInfo) -> tuple[list[str], TokenPair]:
     """Finishes the required 2FA setup during sign-in and signs the user in.
     Returns (recovery codes, tokens)."""
     user = enrollment_user(db, mfa_token)
-    codes = totp_confirm(db, user, code, ip)
-    pair = create_session(db, user, method=_first_factor(mfa_token, "mfa_enroll"), mfa_verified=True, ip=ip, ua=ua)
+    codes = totp_confirm(db, user, code, client.ip)
+    pair = create_session(db, user, method=_first_factor(mfa_token, "mfa_enroll"), mfa_verified=True,
+                          ip=client.ip, ua=client.user_agent)
     db.commit()
     return codes, pair
 
