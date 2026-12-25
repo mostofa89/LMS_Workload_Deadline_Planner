@@ -2270,6 +2270,22 @@ def _daily_load(
     return daily_load, tasks_by_day
 
 
+def _overload_alert(
+    kind: str, day_field: str, day: date, students: list[tuple[uuid.UUID, float, float]], candidates: list[dict]
+) -> dict:
+    """`students` holds each overloaded student's ID, hours and limit."""
+    affected = {sid for sid, _, _ in students}
+    contributing = [t for t in candidates if t["hours"] and t["members"] & affected]
+    return {
+        "type": kind, "severity": "high", day_field: day.isoformat(),
+        "affected_students": len(students), "hours": round(sum(value for _, value, _ in students), 2),
+        "threshold_hours": round(sum(limit for _, _, limit in students), 2),
+        "assessment_ids": sorted({task["id"] for task in contributing}),
+        "titles": sorted({task["title"] for task in contributing}),
+        "assessments": _described_tasks(contributing),
+    }
+
+
 def _deadline_analysis(
     db: Session,
     institution_id: uuid.UUID,
@@ -2296,16 +2312,7 @@ def _deadline_analysis(
         if hours > capacity + 1e-9:
             over_daily[day].append((student_id, hours, capacity))
     for day, students in sorted(over_daily.items()):
-        affected = {sid for sid, _, _ in students}
-        contributing = [t for t in tasks_by_day[day] if t["hours"] and t["members"] & affected]
-        alerts.append({
-            "type": "daily_overload", "severity": "high", "date": day.isoformat(),
-            "affected_students": len(students), "hours": round(sum(value for _, value, _ in students), 2),
-            "threshold_hours": round(sum(limit for _, _, limit in students), 2),
-            "assessment_ids": sorted({task["id"] for task in contributing}),
-            "titles": sorted({task["title"] for task in contributing}),
-            "assessments": _described_tasks(contributing),
-        })
+        alerts.append(_overload_alert("daily_overload", "date", day, students, tasks_by_day[day]))
 
     weekly: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
     for (student_id, day), hours in daily_load.items():
@@ -2317,17 +2324,8 @@ def _deadline_analysis(
         if hours > capacity + 1e-9:
             over_week[monday].append((student_id, hours, capacity))
     for monday, students in sorted(over_week.items()):
-        affected = {sid for sid, _, _ in students}
-        ids = {t["id"] for i in range(7) for t in tasks_by_day.get(monday + timedelta(days=i), ())
-               if t["hours"] and t["members"] & affected}
-        involved = [task for task in tasks if task["id"] in ids]
-        alerts.append({
-            "type": "weekly_overload", "severity": "high", "week_start": monday.isoformat(),
-            "affected_students": len(students), "hours": round(sum(value for _, value, _ in students), 2),
-            "threshold_hours": round(sum(limit for _, _, limit in students), 2),
-            "assessment_ids": sorted(ids), "titles": sorted({task["title"] for task in involved}),
-            "assessments": _described_tasks(involved),
-        })
+        candidates = [t for i in range(7) for t in tasks_by_day.get(monday + timedelta(days=i), ())]
+        alerts.append(_overload_alert("weekly_overload", "week_start", monday, students, candidates))
 
     # Give clashes and overloaded tasks concrete lower-load dates within the configured window.
     affected_ids = {assessment_id for alert in alerts for assessment_id in alert.get("assessment_ids", [])}
