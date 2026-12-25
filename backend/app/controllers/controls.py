@@ -1156,14 +1156,14 @@ def _check_state(state: str | None, binder: str | None, provider: str) -> str:
 
 
 def sso_sign_in(
-    db: Session, provider: str, code: str, state: str | None, binder: str | None, ip: str | None, ua: str | None
+    db: Session, provider: str, code: str, state: str | None, binder: str | None, client: ClientInfo
 ) -> LoginOutcome:
     adapter = _provider(provider)
     nonce = _check_state(state, binder, provider)
     try:
         ident: sso.Identity = adapter.exchange(code[:2000], nonce)
     except sso.SsoFailed as exc:
-        record(db, "auth.sso_failed", category="security", ip=ip, summary=f"{provider} sign-in failed",
+        record(db, "auth.sso_failed", category="security", ip=client.ip, summary=f"{provider} sign-in failed",
                meta={"reason": str(exc)[:100]})
         db.commit()
         raise AppError("That sign-in couldn't be completed. Start again.", code="SSO_FAILED", status_code=400) from exc
@@ -1180,7 +1180,7 @@ def sso_sign_in(
                 revoke_all_sessions(db, user.id, "unverified_account_claimed")
             db.add(SsoIdentity(user_id=user.id, provider=provider, subject=ident.subject, email=email))
             record(db, "auth.sso_linked", category="security", actor_id=user.id, institution_id=user.institution_id,
-                   ip=ip, summary=f"{provider} account linked by verified email")
+                   ip=client.ip, summary=f"{provider} account linked by verified email")
     if user is None:
         if not (ident.email_verified and email):
             raise AppError("Your account with this provider has no confirmed email address.",
@@ -1196,7 +1196,7 @@ def sso_sign_in(
                        status_code=403)
     if user.email_verified_at is None and ident.email_verified and email == user.email:
         user.email_verified_at = utcnow()
-    outcome = _finish_sign_in(db, user, f"sso:{provider}", ip, ua)
+    outcome = _finish_sign_in(db, user, f"sso:{provider}", client.ip, client.user_agent)
     db.commit()
     return outcome
 
