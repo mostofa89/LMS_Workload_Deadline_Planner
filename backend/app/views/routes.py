@@ -133,7 +133,7 @@ def _login_out(response: Response, out: controls.LoginOutcome) -> schemas.LoginO
     return schemas.LoginOut(status="mfa_required", mfa_token=out.mfa_token, methods=out.mfa_methods)
 
 
-def _signup_profile(body: schemas.SignupIn) -> controls.SignupProfile:
+def _signup_profile(body: schemas.SignupIn | schemas.SsoSignupIn) -> controls.SignupProfile:
     return controls.SignupProfile(
         account_type=body.account_type,
         full_name=body.full_name,
@@ -419,14 +419,8 @@ def signup_sso(
     """Creates the account for a Google/Apple identity (after `signup_required`), then signs in."""
     out = controls.sso_signup(
         db,
+        _signup_profile(body),
         signup_token=body.signup_token,
-        account_type=body.account_type,
-        full_name=body.full_name,
-        timezone=body.timezone,
-        institution_id=body.institution_id,
-        registration_key=body.registration_key,
-        role_key=body.role_key,
-        guardian_code=body.guardian_code,
         ip=client_ip(request),
         ua=_ua(request),
     )

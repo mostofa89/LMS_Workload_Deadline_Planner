@@ -1204,18 +1204,7 @@ def sso_sign_in(
 
 
 def sso_signup(
-    db: Session,
-    *,
-    signup_token: str,
-    account_type: str,
-    full_name: str,
-    timezone: str,
-    institution_id: uuid.UUID | None,
-    registration_key: str | None,
-    role_key: str | None,
-    guardian_code: str | None,
-    ip: str | None,
-    ua: str | None,
+    db: Session, profile: SignupProfile, *, signup_token: str, ip: str | None, ua: str | None
 ) -> LoginOutcome:
     """Creates the account for a Google/Apple identity, then signs in. The email comes from the
     provider (inside the signed token), never from the form."""
@@ -1228,7 +1217,7 @@ def sso_signup(
         raise Conflict("This account is already set up. Sign in instead.", code="ACCOUNT_EXISTS")
     user = signup(
         db,
-        SignupProfile(account_type, full_name, timezone, institution_id, registration_key, role_key, guardian_code),
+        profile,
         email=str(claims["email"]),
         password=None,
         ip=ip,
