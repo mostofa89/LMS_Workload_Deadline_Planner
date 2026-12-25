@@ -686,12 +686,12 @@ def login(db: Session, email: str, password: str, client: ClientInfo) -> LoginOu
             code="EMAIL_NOT_VERIFIED",
             status_code=403,
         )
-    outcome = _finish_sign_in(db, user, "password", client.ip, client.user_agent)
+    outcome = _finish_sign_in(db, user, "password", client)
     db.commit()
     return outcome
 
 
-def _finish_sign_in(db: Session, user: User, method: str, ip: str | None, ua: str | None) -> LoginOutcome:
+def _finish_sign_in(db: Session, user: User, method: str, client: ClientInfo) -> LoginOutcome:
     """After the first factor (password or Google/Apple): ask for the second factor, require 2FA
     setup, or start the session. The caller commits."""
     s = get_settings()
@@ -702,7 +702,9 @@ def _finish_sign_in(db: Session, user: User, method: str, ip: str | None, ua: st
     if mfa_required_for(user):
         token = create_jwt_token(user.id, "mfa_enroll", timedelta(minutes=s.mfa_token_minutes * 2), {"amr": method})
         return LoginOutcome(mfa_token=token, enrollment_required=True)
-    return LoginOutcome(tokens=create_session(db, user, method=method, mfa_verified=False, ip=ip, ua=ua))
+    return LoginOutcome(
+        tokens=create_session(db, user, method=method, mfa_verified=False, ip=client.ip, ua=client.user_agent)
+    )
 
 
 #=============================================================================================
@@ -1196,7 +1198,7 @@ def sso_sign_in(
                        status_code=403)
     if user.email_verified_at is None and ident.email_verified and email == user.email:
         user.email_verified_at = utcnow()
-    outcome = _finish_sign_in(db, user, f"sso:{provider}", client.ip, client.user_agent)
+    outcome = _finish_sign_in(db, user, f"sso:{provider}", client)
     db.commit()
     return outcome
 
@@ -1221,7 +1223,7 @@ def sso_signup(db: Session, profile: SignupProfile, *, signup_token: str, client
         sso_provider=provider,
     )
     assert user is not None  # with an SSO identity, signup either creates the user or raises
-    outcome = _finish_sign_in(db, user, f"sso:{provider}", client.ip, client.user_agent)
+    outcome = _finish_sign_in(db, user, f"sso:{provider}", client)
     db.commit()
     return outcome
 
