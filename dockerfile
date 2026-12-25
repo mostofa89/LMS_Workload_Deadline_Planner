@@ -25,6 +25,10 @@ RUN python -m pip install --upgrade pip \
 # Copy the application package.
 COPY backend/app/ ./app/
 
+# Copy Alembic configuration and database migrations.
+COPY backend/alembic.ini ./alembic.ini
+COPY backend/migrations/ ./migrations/
+
 # Run the API as an unprivileged user.
 RUN groupadd --system app \
     && useradd --system --gid app --home-dir /app app \
@@ -34,6 +38,6 @@ USER app
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080S/api/health', timeout=4)"
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4)"
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]

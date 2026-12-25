@@ -3,6 +3,10 @@
 from app.database import Base, Timestamps, UUIDPk
 from app.models.model import (
     AdvisorAssignment,
+    Assessment,
+    Course,
+    Enrollment,
+    Section,
     AuthSession,
     EmailVerificationToken,
     GuardianInvite,
@@ -23,6 +27,13 @@ from app.models.model import (
     User,
     UserPreferences,
     UserRole,
+    DueDateOverride,
+    ExtensionRequest,
+    LatePolicy,
+    Submission,
+    Announcement,
+    DiscussionReply,
+    DiscussionThread
 )
 
 __all__ = [
@@ -30,6 +41,10 @@ __all__ = [
     "Timestamps",
     "UUIDPk",
     "AdvisorAssignment",
+    "Assessment",
+    "Course",
+    "Enrollment",
+    "Section",
     "AuthSession",
     "EmailVerificationToken",
     "GuardianInvite",

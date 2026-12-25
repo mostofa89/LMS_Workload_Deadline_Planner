@@ -33,7 +33,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5433/lms_workload_planner
+      - DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/lms_workload_planner
       - PUBLIC_APP_URL=http://localhost:8000
       - API_PUBLIC_URL=http://localhost:8080
     depends_on:
