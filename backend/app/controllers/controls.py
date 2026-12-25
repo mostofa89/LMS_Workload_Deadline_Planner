@@ -1922,19 +1922,10 @@ def _load_level(ratio: float, settings: dict) -> str:
     return "light"
 
 
-def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self_only: bool) -> list[dict]:
-    if not days:
-        return []
-    user = db.get(User, p.id)
-    if user is None:
-        raise PermissionDenied()
-    tz = _zone(user)
-    first, last = days[0], days[-1]
-    institution = db.get(Institution, p.institution_id) if p.institution_id else None
-    settings = institution.settings if institution and institution.settings else {}
-    spread = _spread_days(settings)
-    heavy_max = _heavy_limit(settings)
-
+def _active_students(
+    db: Session, p: Any, user: User, sections: set[uuid.UUID], self_only: bool
+) -> tuple[dict[uuid.UUID, tuple[User, UserPreferences | None]], dict[uuid.UUID, set[uuid.UUID]]]:
+    """The enrolled students with their preferences, and the student IDs of each section."""
     enrol_rows = list(
         db.execute(
             select(Enrollment.student_id, Enrollment.section_id, User, UserPreferences)
@@ -1953,6 +1944,23 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
         section_students[section_id].add(sid)
     if self_only and user.id not in students:
         students[user.id] = (user, user.preferences)
+    return students, section_students
+
+
+def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self_only: bool) -> list[dict]:
+    if not days:
+        return []
+    user = db.get(User, p.id)
+    if user is None:
+        raise PermissionDenied()
+    tz = _zone(user)
+    first, last = days[0], days[-1]
+    institution = db.get(Institution, p.institution_id) if p.institution_id else None
+    settings = institution.settings if institution and institution.settings else {}
+    spread = _spread_days(settings)
+    heavy_max = _heavy_limit(settings)
+
+    students, section_students = _active_students(db, p, user, sections, self_only)
 
     local_start = datetime.combine(first, time.min, tzinfo=tz).astimezone(timezone.utc)
     # Effort spreads backward, so later deadlines can contribute to the visible days.
