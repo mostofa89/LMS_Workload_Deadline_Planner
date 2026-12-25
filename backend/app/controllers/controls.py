@@ -3387,6 +3387,15 @@ def _grant_share(db, p, body, now):
            institution_id=p.institution_id, target_type="user_role", target_id=grant.id)
 
 
+def _revoke_share(db, p, owned, grant_id):
+    row = db.scalar(owned.where(WarningShare.grant_id == grant_id))
+    if row is None:
+        raise NotFound("Share not found.")
+    db.delete(row)
+    record(db, "advising.share_revoked", category="access", actor_id=p.id,
+           institution_id=p.institution_id, target_type="user_role", target_id=grant_id)
+
+
 def warning_shares(db, p, *, body=None, revoke=None):
     """Only the student can grant, inspect or withdraw their optional staff shares."""
     if not p.institution_id or "student" not in p.roles or "workload.self" not in p.capabilities:
@@ -3397,12 +3406,7 @@ def warning_shares(db, p, *, body=None, revoke=None):
     if body:
         _grant_share(db, p, body, now)
     elif revoke:
-        row = db.scalar(owned.where(WarningShare.grant_id == revoke))
-        if row is None:
-            raise NotFound("Share not found.")
-        db.delete(row)
-        record(db, "advising.share_revoked", category="access", actor_id=p.id,
-               institution_id=p.institution_id, target_type="user_role", target_id=revoke)
+        _revoke_share(db, p, owned, revoke)
     db.flush()
     rows = db.execute(owned.join(UserRole, UserRole.id == WarningShare.grant_id)
                       .join(Role, Role.id == UserRole.role_id).join(User, User.id == UserRole.user_id)
