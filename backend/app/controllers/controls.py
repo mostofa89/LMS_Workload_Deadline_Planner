@@ -1157,6 +1157,25 @@ def _check_state(state: str | None, binder: str | None, provider: str) -> str:
     return str(claims["nonce"])
 
 
+def _user_for_identity(db: Session, provider: str, ident: sso.Identity, email: str, ip: str | None) -> User | None:
+    """The account this identity signs in to, if any. An account with the same address is linked to it
+    when the provider has confirmed that address."""
+    link = db.scalar(select(SsoIdentity).where(SsoIdentity.provider == provider, SsoIdentity.subject == ident.subject))
+    user = db.get(User, link.user_id) if link is not None else None
+    if user is None and ident.email_verified and email:
+        user = db.scalar(select(User).where(User.email == email))
+        if user is not None:
+            if user.email_verified_at is None:
+                # Whoever created this account never proved they own the address; the provider just
+                # did. Their password must not keep working on the real owner's account.
+                user.password_hash = None
+                revoke_all_sessions(db, user.id, "unverified_account_claimed")
+            db.add(SsoIdentity(user_id=user.id, provider=provider, subject=ident.subject, email=email))
+            record(db, "auth.sso_linked", category="security", actor_id=user.id, institution_id=user.institution_id,
+                   ip=ip, summary=f"{provider} account linked by verified email")
+    return user
+
+
 def sso_sign_in(
     db: Session, provider: str, code: str, state: str | None, binder: str | None, client: ClientInfo
 ) -> LoginOutcome:
@@ -1170,19 +1189,7 @@ def sso_sign_in(
         db.commit()
         raise AppError("That sign-in couldn't be completed. Start again.", code="SSO_FAILED", status_code=400) from exc
     email = normalize_email(ident.email)
-    link = db.scalar(select(SsoIdentity).where(SsoIdentity.provider == provider, SsoIdentity.subject == ident.subject))
-    user = db.get(User, link.user_id) if link is not None else None
-    if user is None and ident.email_verified and email:
-        user = db.scalar(select(User).where(User.email == email))
-        if user is not None:
-            if user.email_verified_at is None:
-                # Whoever created this account never proved they own the address; the provider just
-                # did. Their password must not keep working on the real owner's account.
-                user.password_hash = None
-                revoke_all_sessions(db, user.id, "unverified_account_claimed")
-            db.add(SsoIdentity(user_id=user.id, provider=provider, subject=ident.subject, email=email))
-            record(db, "auth.sso_linked", category="security", actor_id=user.id, institution_id=user.institution_id,
-                   ip=client.ip, summary=f"{provider} account linked by verified email")
+    user = _user_for_identity(db, provider, ident, email, client.ip)
     if user is None:
         if not (ident.email_verified and email):
             raise AppError("Your account with this provider has no confirmed email address.",
