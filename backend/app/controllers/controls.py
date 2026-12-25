@@ -2847,6 +2847,23 @@ def _card_values(db, board, body, partial):
     return values
 
 
+def _apply_card_changes(db, p, board, card, body, values):
+    changes = {}
+    encoded = body.model_dump(mode="json")
+    for key, value in values.items():
+        previous = getattr(card, key)
+        if key == "due_at":
+            previous = as_utc(previous)
+        if previous != value:
+            if isinstance(previous, (uuid.UUID, datetime)):
+                previous = str(previous)
+            changes[key] = {"from": previous, "to": encoded[key]}
+            setattr(card, key, value)
+    if changes:
+        action = "card_moved" if "column_id" in changes else "card_updated"
+        _activity(db, p, board, action, card, changes=changes)
+
+
 def save_card(db, p, board_id, body, card_id=None):
     board = _board(db, p, board_id, edit=True)
     values = _card_values(db, board, body, partial=card_id is not None)
@@ -2857,20 +2874,7 @@ def save_card(db, p, board_id, body, card_id=None):
         _activity(db, p, board, "card_created", card, column_id=card.column_id)
     else:
         card = _card(db, board, card_id)
-        changes = {}
-        encoded = body.model_dump(mode="json")
-        for key, value in values.items():
-            previous = getattr(card, key)
-            if key == "due_at":
-                previous = as_utc(previous)
-            if previous != value:
-                if isinstance(previous, (uuid.UUID, datetime)):
-                    previous = str(previous)
-                changes[key] = {"from": previous, "to": encoded[key]}
-                setattr(card, key, value)
-        if changes:
-            action = "card_moved" if "column_id" in changes else "card_updated"
-            _activity(db, p, board, action, card, changes=changes)
+        _apply_card_changes(db, p, board, card, body, values)
     return _card_data(card)
 
 
