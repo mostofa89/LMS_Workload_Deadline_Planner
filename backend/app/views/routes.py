@@ -109,6 +109,10 @@ def _ua(request: Request) -> str | None:
     return request.headers.get("user-agent")
 
 
+def _client(request: Request) -> controls.ClientInfo:
+    return controls.ClientInfo(client_ip(request), _ua(request))
+
+
 def _user(db: Session, p: Principal) -> User:
     user = db.get(User, p.id)
     if user is None:
@@ -160,7 +164,7 @@ def signup_view(body: schemas.SignupIn, request: Request, db: Session = Depends(
 @identity_router.post("/login", response_model=schemas.LoginOut)
 def login(
     body: schemas.LoginIn, request: Request, response: Response, db: Session = Depends(get_db)) -> schemas.LoginOut:
-    return _login_out(response, controls.login(db, body.email, body.password, client_ip(request), _ua(request)))
+    return _login_out(response, controls.login(db, body.email, body.password, _client(request)))
 
 
 @identity_router.post("/refresh", response_model=schemas.TokenOut)

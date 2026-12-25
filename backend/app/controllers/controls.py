@@ -137,6 +137,14 @@ class SignupProfile:
     guardian_code: str | None
 
 
+@dataclass(frozen=True)
+class ClientInfo:
+    """Where a sign-in request comes from. Kept with the session and in the audit log."""
+
+    ip: str | None
+    user_agent: str | None
+
+
 def _expired(value: datetime | None, now: datetime) -> bool:
     value = as_utc(value)
     return value is not None and value <= now
@@ -648,10 +656,10 @@ def mfa_required_for(user: User) -> bool:
     return bool(user_role_keys(user) & set(get_settings().mfa_required_roles))
 
 
-def login(db: Session, email: str, password: str, ip: str | None, ua: str | None) -> LoginOutcome:
+def login(db: Session, email: str, password: str, client: ClientInfo) -> LoginOutcome:
     s = get_settings()
     now = utcnow()
-    keys = throttle.login_keys(email, ip)
+    keys = throttle.login_keys(email, client.ip)
     throttle.check(db, keys, now)
     user = db.scalar(select(User).where(User.email == normalize_email(email)))
     ok = verify_password(password, user.password_hash if user else None)
@@ -663,7 +671,7 @@ def login(db: Session, email: str, password: str, ip: str | None, ua: str | None
             category="security",
             actor_id=user.id if user else None,
             institution_id=user.institution_id if user else None,
-            ip=ip,
+            ip=client.ip,
             summary="Failed sign-in attempt",
         )
         db.commit()
@@ -678,7 +686,7 @@ def login(db: Session, email: str, password: str, ip: str | None, ua: str | None
             code="EMAIL_NOT_VERIFIED",
             status_code=403,
         )
-    outcome = _finish_sign_in(db, user, "password", ip, ua)
+    outcome = _finish_sign_in(db, user, "password", client.ip, client.user_agent)
     db.commit()
     return outcome
 
