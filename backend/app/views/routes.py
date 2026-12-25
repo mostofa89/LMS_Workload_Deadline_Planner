@@ -610,6 +610,24 @@ _roles_write = require_capability("roles.write")
 _inst_manage = require_capability("institution.manage")
 
 
+@identity_router.get("/admin/users", response_model=list[schemas.AdminUserOut])
+def admin_list_users_view(
+    p: Principal = Depends(_users_write), db: Session = Depends(get_db)
+) -> list[schemas.AdminUserOut]:
+    return [
+        schemas.AdminUserOut(
+            id=user.id,
+            email=user.email,
+            full_name=user.full_name,
+            status=user.status,
+            timezone=user.timezone,
+            last_login_at=user.last_login_at,
+            roles=sorted(user_role_keys(user)),
+        )
+        for user in controls.list_users(db, p.institution_id)
+    ]
+
+
 @identity_router.post("/admin/users", response_model=schemas.AdminUserOut, status_code=201)
 def admin_create_user_view(
     body: schemas.UserCreateIn, p: Principal = Depends(_users_write), db: Session = Depends(get_db)
@@ -727,6 +745,14 @@ def admin_update_role_caps_view(
 @identity_router.get("/admin/capabilities", response_model=list[schemas.CapabilityOut])
 def admin_list_capabilities_view(p: Principal = Depends(_roles_read)) -> list[schemas.CapabilityOut]:
     return [schemas.CapabilityOut(key=k, name=v) for k, v in sorted(CAPABILITY_CATALOG.items())]
+
+
+@identity_router.get("/admin/permissions", response_model=dict[str, dict[str, bool]])
+def admin_list_permissions_view(
+    p: Principal = Depends(_roles_read), db: Session = Depends(get_db)
+) -> dict[str, dict[str, bool]]:
+    """This institution's overrides by role key; a role without any is left out."""
+    return controls.list_permission_overrides(db, p.institution_id)
 
 
 @identity_router.put("/admin/permissions/{role_key}", response_model=schemas.MessageOut)

@@ -47,7 +47,7 @@ def login_keys(email: str, ip: str | None) -> ThrottleKeys:
     return keys
 
 
-def check(db: Session, keys: ThrottleKeys, now: datetime) -> None:
+def check(db: Session, keys: ThrottleKeys, now: datetime, advice: str = " and try again, or reset your password.") -> None:
     for key, _ in keys:
         row = db.get(LoginThrottle, key)
         if row is None:
@@ -61,7 +61,7 @@ def check(db: Session, keys: ThrottleKeys, now: datetime) -> None:
         raise TooManyRequests(
             "Too many attempts. Wait "
             + (f"{max(1, wait // 60)} minutes" if locked else f"{wait} seconds")
-            + " and try again, or reset your password.",
+            + advice,
             code="ACCOUNT_TEMPORARILY_LOCKED" if locked else "SLOW_DOWN",
             headers={"Retry-After": str(wait)},
         )

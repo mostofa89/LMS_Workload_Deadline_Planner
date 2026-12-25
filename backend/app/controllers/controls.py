@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pyotp
 from sqlalchemy import and_, delete, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import get_settings
 from app.controllers import risk_model, sso, throttle
@@ -923,13 +923,10 @@ def issue_email_verification(db: Session, user: User) -> None:
 
 
 def resend_email_verification(db: Session, email: str) -> None:
-    """Public. Always looks successful to the caller (no account enumeration); throttled per email."""
+    """Public. Doesn't reveal whether the account exists: unknown emails are throttled the same way."""
     now = utcnow()
     keys = [("verify:" + token_digest(normalize_email(email))[:60], 5)]
-    try:
-        throttle.check(db, keys, now)
-    except TooManyRequests:
-        return
+    throttle.check(db, keys, now, advice=" before asking for another email.")
     throttle.register_failure(db, keys, now)  # counts requests
     user = db.scalar(select(User).where(User.email == normalize_email(email)))
     if user is not None and user.status == "active" and user.email_verified_at is None:
@@ -1003,14 +1000,11 @@ def confirm_email_verification_code(db: Session, email: str, code: str, ip: str 
 #=============================================================================================
 
 def request_password_reset(db: Session, email: str, ip: str | None) -> None:
-    """Public. Always looks successful to the caller (no account enumeration)."""
+    """Public. Doesn't reveal whether the account exists: unknown emails are throttled the same way."""
     s = get_settings()
     now = utcnow()
     keys = [("reset:" + token_digest(normalize_email(email))[:60], 5)]
-    try:
-        throttle.check(db, keys, now)
-    except TooManyRequests:
-        return
+    throttle.check(db, keys, now, advice=" before asking for another email.")
     throttle.register_failure(db, keys, now)  # counts requests, not failures
     user = db.scalar(select(User).where(User.email == normalize_email(email)))
     if user is None or user.status != "active":
@@ -1422,6 +1416,11 @@ def update_role_capabilities(db: Session, actor: Any, role_id: uuid.UUID, caps: 
     return role
 
 
+def list_permission_overrides(db: Session, institution_id: uuid.UUID | None) -> dict[str, dict[str, bool]]:
+    rows = db.scalars(select(PermissionOverride).where(PermissionOverride.institution_id == institution_id))
+    return {row.role_key: dict(row.overrides or {}) for row in rows}
+
+
 def update_permission_override(
     db: Session,
     actor: Any,
@@ -1515,6 +1514,19 @@ def revoke_role(db: Session, actor: Any, user_id: uuid.UUID, grant_id: uuid.UUID
         meta={"role": role_key, "grant_id": str(grant_id)},
     )
     db.commit()
+
+
+def list_users(db: Session, institution_id: uuid.UUID | None) -> list[User]:
+    if institution_id is None:
+        return []
+    return list(
+        db.scalars(
+            select(User)
+            .where(User.institution_id == institution_id)
+            .options(selectinload(User.roles))
+            .order_by(User.full_name, User.email)
+        ).all()
+    )
 
 
 def create_user(
@@ -1861,7 +1873,9 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
     if self_only and user.id not in students:
         students[user.id] = (user, user.preferences)
 
-    local_start = datetime.combine(first - timedelta(days=spread), time.min, tzinfo=tz).astimezone(timezone.utc)
+    local_start = datetime.combine(first, time.min, tzinfo=tz).astimezone(timezone.utc)
+    # Effort spreads backward, so later deadlines can contribute to the visible days.
+    effort_end = datetime.combine(last + timedelta(days=spread), time.min, tzinfo=tz).astimezone(timezone.utc)
     local_end = datetime.combine(last + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc)
     rows = db.execute(
         select(Assessment, Course, AssessmentSection.section_id)
@@ -1872,7 +1886,7 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
             Course.institution_id == p.institution_id,
             Assessment.state == "published",
             Assessment.due_at >= local_start,
-            Assessment.due_at < local_end,
+            Assessment.due_at < effort_end,
         )
         .order_by(Assessment.due_at)
     ).all()
@@ -1911,8 +1925,7 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
 
     # Cards contribute once on their deadline. Other team members see the milestone
     # without inheriting the assignee's estimated hours.
-    card_start = datetime.combine(first, time.min, tzinfo=tz).astimezone(timezone.utc)
-    for card, board, course, done in _scheduled_cards(db, p, card_start, local_end):
+    for card, board, course, done in _scheduled_cards(db, p, local_start, local_end):
         if board.section_id not in sections or done:
             continue
         due = as_utc(card.due_at)
@@ -2096,6 +2109,10 @@ def _deadline_analysis(
         return (abs(a - b) <= timedelta(hours=window)
                 or a.astimezone(institution_tz).date() == b.astimezone(institution_tz).date())
 
+    def described(items):
+        return [{"id": t["id"], "title": t["title"], "course_code": t["course_code"], "due_at": t["due_at"].isoformat()}
+                for t in sorted({t["id"]: t for t in items}.values(), key=lambda t: (t["due_at"], t["title"]))]
+
     major = [task for task in tasks if task["type"].casefold() in major_types]
     alerts: list[dict] = []
     for index, left in enumerate(major):
@@ -2110,6 +2127,7 @@ def _deadline_analysis(
                     "titles": [left["title"], right["title"]], "course_codes": [left["course_code"], right["course_code"]],
                     "due_at": [left["due_at"].isoformat(), right["due_at"].isoformat()],
                     "affected_students": len(shared), "within_hours": round(delta_hours, 2),
+                    "assessments": described([left, right]),
                 })
 
     # Spread estimated effort over the configured study days preceding each deadline.
@@ -2140,6 +2158,7 @@ def _deadline_analysis(
             "threshold_hours": round(sum(limit for _, _, limit in students), 2),
             "assessment_ids": sorted({task["id"] for task in contributing}),
             "titles": sorted({task["title"] for task in contributing}),
+            "assessments": described(contributing),
         })
 
     weekly: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
@@ -2162,6 +2181,7 @@ def _deadline_analysis(
             "affected_students": len(students), "hours": round(sum(value for _, value, _ in students), 2),
             "threshold_hours": round(sum(limit for _, _, limit in students), 2),
             "assessment_ids": sorted(ids), "titles": sorted({task["title"] for task in involved}),
+            "assessments": described(involved),
         })
 
     # Give clashes and overloaded tasks concrete lower-load dates within the configured window.

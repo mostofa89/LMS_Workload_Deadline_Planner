@@ -41,10 +41,10 @@ pip install -r backend/requirements-dev.txt
 alembic upgrade head
 
 # 5. Start the API
-cd backend && uvicorn app.main:app --reload --port 3030
+cd backend && uvicorn app.main:app --reload --port 8080
 ```
 
-The local Uvicorn command serves [Swagger UI on port 3030](http://localhost:3030/docs). To run the nightly worker locally, open another terminal in the repository root, activate the same virtual environment and run `python -m app.worker` from `backend/`.
+The local Uvicorn command serves [Swagger UI on port 8080](http://localhost:8080/docs). To run the nightly worker locally, open another terminal in the repository root, activate the same virtual environment and run `python -m app.worker` from `backend/`.
 
 **Docker alternative** — After steps 1–4, run `docker compose up -d --build` from the repository root. Compose starts the API and deadline worker alongside PostgreSQL and Redis. Open [Swagger UI on port 8080](http://localhost:8080/docs) or check [API health](http://localhost:8080/api/health).
 
@@ -202,14 +202,14 @@ Signing out, revoking a session, disabling an account and changing or resetting 
 | `POST /signup` | Create an account (see above) |
 | `POST /email-verification/confirm-code` | Confirm the email with `{email, code}` (the 6-digit code from the email) |
 | `POST /email-verification/confirm` | Confirm the email with the link's `token` |
-| `POST /email-verification/resend` | Send a new code and link |
+| `POST /email-verification/resend` | Send a new code and link (up to 5 in 15 minutes, then `429`) |
 | `POST /login`, `/refresh`, `/logout`, `/logout-all` | Sign in and out |
 | `GET /me` | The signed-in user, with roles |
 | `GET /sessions`, `DELETE /sessions/{id}` | See and sign out your devices |
 | `POST /mfa/verify`, `/mfa/send-code` | Second sign-in step |
 | `POST /mfa/enrollment/start`, `/mfa/enrollment/confirm` | Required 2FA setup during sign-in |
 | `GET /mfa`, `POST /mfa/totp/start`, `/mfa/totp/confirm`, `/mfa/totp/remove`, `/mfa/recovery-codes` | Manage your authenticator app and recovery codes |
-| `POST /password-reset/request`, `/password-reset/confirm` | Forgotten password (signs out every session) |
+| `POST /password-reset/request`, `/password-reset/confirm` | Forgotten password (signs out every session). Requests are limited like `resend` |
 | `POST /password/change` | Change password (signs out your other sessions) |
 | `GET /sso/providers` | Which of Google / Apple are set up |
 | `GET /sso/{provider}/start` | Where to send the browser to sign in with Google or Apple |
@@ -245,7 +245,7 @@ No email provider is connected yet. Outside production, emails (confirmation cod
 | `LOGIN_FREE_ATTEMPTS`, `LOGIN_LOCKOUT_THRESHOLD`, `LOGIN_LOCKOUT_MINUTES`, `LOGIN_MAX_DELAY_SECONDS` | `3`, `10`, `15`, `30` | Throttling |
 | `EMAIL_VERIFICATION_HOURS`, `PASSWORD_RESET_MINUTES`, `MFA_TOKEN_MINUTES` | `48`, `30`, `5` | Link and code lifetimes |
 | `ENV` | `development` | Set to `production` in production (stops printing emails, hides the simulated provider) |
-| `API_PUBLIC_URL` | `http://localhost:3030` | This API's address as browsers reach it (for Apple's return URL) |
+| `API_PUBLIC_URL` | `http://localhost:8080` | This API's address as browsers reach it (for Apple's return URL) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | empty | Google sign-in credentials |
 | `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | empty | Apple sign-in: Services ID, team, key id, and the `.p8` key's contents |
 
@@ -298,7 +298,7 @@ All paths below are relative to `/api/v1`. Send an `Authorization: Bearer <acces
 
 ### Retrieve and interpret alerts
 
-Set `ACCESS_TOKEN` to your access token. For local Uvicorn, change the port to `3030`.
+Set `ACCESS_TOKEN` to your access token.
 
 ```bash
 API_BASE=http://localhost:8080/api/v1
@@ -313,7 +313,7 @@ Each entry in `terms` contains an `id`, a term `code` and an `alerts` array. Use
 | `daily_overload` | A student’s estimated effort exceeds their daily limit. | `date`, `hours`, `threshold_hours` |
 | `weekly_overload` | A student’s estimated effort exceeds their limit for a week starting Monday. | `week_start`, `hours`, `threshold_hours` |
 
-Each alert includes `affected_students` and `assessment_ids`. For group overloads, `hours` and `threshold_hours` are totals across the affected students. The `suggestions` object maps each assessment ID to a proposed due timestamp or `null` when no better date was found. Suggestions never change a deadline automatically.
+Each alert includes `affected_students`, `assessment_ids` and `assessments` (each one's `id`, `title`, `course_code` and `due_at`). For group overloads, `hours` and `threshold_hours` are totals across the affected students. The `suggestions` object maps each assessment ID to a proposed due timestamp or `null` when no better date was found. Suggestions never change a deadline automatically.
 
 ### Configure the rules
 
