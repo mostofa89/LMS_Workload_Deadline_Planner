@@ -2402,21 +2402,9 @@ def _upsert_term(db: Session, p: Any, data: Any) -> Term:
     return term
 
 
-def import_workload(db: Session, p: Any, batch: Any) -> dict:
-    """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
-    if (
-        p.institution_id is None
-        or "courses.write" not in p.capabilities
-        or not (set(p.roles) & {"admin", "superadmin"})
-    ):
-        raise PermissionDenied()
+def _upsert_program(db: Session, p: Any, batch: Any) -> Program:
     department_code = batch.department_code.strip().upper()
     program_code = batch.program_code.strip().upper()
-    course_codes = [course.code.strip().upper() for course in batch.courses]
-    if len(course_codes) != len(set(course_codes)):
-        raise ValidationFailed("Course codes must be unique within an import batch.", code="DUPLICATE_COURSE")
-
-    term = _upsert_term(db, p, batch.term)
     department = db.scalar(
         select(Department).where(Department.institution_id == p.institution_id, Department.code == department_code)
     )
@@ -2437,7 +2425,23 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
         db.flush()
     else:
         program.department_id, program.name = department.id, batch.program_name
+    return program
 
+
+def import_workload(db: Session, p: Any, batch: Any) -> dict:
+    """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
+    if (
+        p.institution_id is None
+        or "courses.write" not in p.capabilities
+        or not (set(p.roles) & {"admin", "superadmin"})
+    ):
+        raise PermissionDenied()
+    course_codes = [course.code.strip().upper() for course in batch.courses]
+    if len(course_codes) != len(set(course_codes)):
+        raise ValidationFailed("Course codes must be unique within an import batch.", code="DUPLICATE_COURSE")
+
+    term = _upsert_term(db, p, batch.term)
+    program = _upsert_program(db, p, batch)
     emails = {
         normalize_email(str(email))
         for course in batch.courses
