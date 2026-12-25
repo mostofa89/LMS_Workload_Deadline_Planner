@@ -781,26 +781,28 @@ def _verify_otp(db: Session, user_id: uuid.UUID, code: str, now: datetime) -> bo
     return False
 
 
+def _check_second_factor(db: Session, user: User, method: str, code: str, now: datetime, ip: str | None) -> bool:
+    if method not in mfa_methods(db, user):
+        return False
+    c = normalize_code(code)
+    if method == "totp":
+        factor = _totp_factor(db, user.id)
+        return factor is not None and _verify_totp(factor, c, now)
+    if method == "email":
+        return _verify_otp(db, user.id, c, now)
+    ok = _verify_recovery(db, user.id, c, now)  # "recovery_code", the only other method
+    if ok:
+        record(db, "auth.recovery_code_used", category="security", actor_id=user.id,
+               institution_id=user.institution_id, ip=ip, summary="Recovery code used")
+    return ok
+
+
 def verify_mfa(db: Session, mfa_token: str, method: str, code: str, client: ClientInfo) -> TokenPair:
     now = utcnow()
     user = _user_from_mfa_token(db, mfa_token, "mfa")
     keys = [(throttle.mfa_key(user.id), get_settings().login_lockout_threshold)]
     throttle.check(db, keys, now)
-    c = normalize_code(code)
-    ok = False
-    if method not in mfa_methods(db, user):
-        ok = False
-    elif method == "totp":
-        factor = _totp_factor(db, user.id)
-        ok = factor is not None and _verify_totp(factor, c, now)
-    elif method == "email":
-        ok = _verify_otp(db, user.id, c, now)
-    elif method == "recovery_code":
-        ok = _verify_recovery(db, user.id, c, now)
-        if ok:
-            record(db, "auth.recovery_code_used", category="security", actor_id=user.id,
-                   institution_id=user.institution_id, ip=client.ip, summary="Recovery code used")
-    if not ok:
+    if not _check_second_factor(db, user, method, code, now, client.ip):
         throttle.register_failure(db, keys, now)
         record(db, "auth.mfa_failed", category="security", actor_id=user.id, institution_id=user.institution_id,
                ip=client.ip, summary=f"2FA failed ({method})")
