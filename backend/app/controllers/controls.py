@@ -2177,18 +2177,14 @@ class ClashRules:
                 or a.astimezone(self.tz).date() == b.astimezone(self.tz).date())
 
 
-def _deadline_analysis(
+def _load_tasks(
     db: Session,
     institution_id: uuid.UUID,
     term: Term,
-    section_scope: set[uuid.UUID] | None = None,
-    self_id: uuid.UUID | None = None,
-) -> list[dict]:
-    """Rule-based clash and overload analysis for one term and its enrolled students."""
-    institution = db.get(Institution, institution_id)
-    settings = institution.settings if institution and institution.settings else {}
-    rules = ClashRules.from_settings(settings)
-
+    section_scope: set[uuid.UUID] | None,
+    self_id: uuid.UUID | None,
+) -> tuple[list[dict], dict[uuid.UUID, UserPreferences | None]]:
+    """The published assessments that have students, and those students' preferences."""
     stmt = (
         select(Assessment, Course, AssessmentSection.section_id)
         .join(Course, Course.id == Assessment.course_id)
@@ -2200,7 +2196,7 @@ def _deadline_analysis(
         stmt = stmt.where(AssessmentSection.section_id.in_(section_scope))
     rows = db.execute(stmt).all()
     if not rows:
-        return []
+        return [], {}
 
     section_ids = {section_id for _, _, section_id in rows}
     enrollments = db.execute(
@@ -2228,7 +2224,22 @@ def _deadline_analysis(
         })
         entry["members"].update(members_by_section.get(section_id, set()))
 
-    tasks = [t for t in task_data.values() if t["members"]]
+    return [t for t in task_data.values() if t["members"]], prefs_by_student
+
+
+def _deadline_analysis(
+    db: Session,
+    institution_id: uuid.UUID,
+    term: Term,
+    section_scope: set[uuid.UUID] | None = None,
+    self_id: uuid.UUID | None = None,
+) -> list[dict]:
+    """Rule-based clash and overload analysis for one term and its enrolled students."""
+    institution = db.get(Institution, institution_id)
+    settings = institution.settings if institution and institution.settings else {}
+    rules = ClashRules.from_settings(settings)
+
+    tasks, prefs_by_student = _load_tasks(db, institution_id, term, section_scope, self_id)
 
     def described(items):
         return [{"id": t["id"], "title": t["title"], "course_code": t["course_code"], "due_at": t["due_at"].isoformat()}
