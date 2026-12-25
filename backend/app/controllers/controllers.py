@@ -1221,21 +1221,43 @@ def revoke_admin(db: Session, p: Principal, user_id: uuid.UUID, role_key: str) -
 
 
 def me(db: Session, p: Principal) -> dict[str, Any]:
-    """The signed-in user, their permission flags and their sidebar. Marks the user active (at most every 5 min)."""
+    """Return the signed-in user, permission flags and sidebar."""
+
     now = utcnow()
-    if p.user.last_active_at is None or now - p.user.last_active_at > timedelta(minutes=5):
+
+    if (
+        p.user.last_active_at is None
+        or now - p.user.last_active_at > timedelta(minutes=5)
+    ):
         p.user.last_active_at = now
-    return {"user": h.users_public(db, [p.user], p)[0], "permissions": ui_flags(p), "nav": nav_for(p)}
 
+    user = h.users_public(db, [p.user], p)[0]
+    user["phone"] = p.user.phone
 
-def update_profile(db: Session, p: Principal, changes: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "user": user,
+        "permissions": ui_flags(p),
+        "nav": nav_for(p),
+    }
+
+def update_profile(
+    db: Session,
+    p: Principal,
+    changes: dict[str, Any],
+) -> dict[str, Any]:
+
     for key, value in changes.items():
         setattr(p.user, key, value)
-    if "full_name" in changes:
-        p.user.avatar_initials = ""  # recomputed from the new name
-    db.flush()
-    return h.users_public(db, [p.user], p)[0]
 
+    if "full_name" in changes:
+        p.user.avatar_initials = ""
+
+    db.flush()
+
+    user = h.users_public(db, [p.user], p)[0]
+    user["phone"] = p.user.phone
+
+    return user
 
 def get_preferences(db: Session, p: Principal) -> Any:
     return h.preferences_for(db, p.id)

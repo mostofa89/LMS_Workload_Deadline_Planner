@@ -550,6 +550,43 @@ def test_profile_allows_partial_update_and_clear_phone(client, world, db):
     assert world.student.timezone == original_timezone
 
 
+
+
+def test_profile_phone_is_returned_after_save_and_clear(client, world):
+    h = {**world.h(world.student), **ORIGIN}
+
+    phone = "01712345678"
+
+    saved = client.patch(
+        f"{API}/me",
+        headers=h,
+        json={"phone": phone},
+    )
+
+    assert saved.status_code == 200
+    assert saved.json()["phone"] == phone
+
+    profile = client.get(f"{API}/app/me", headers=h)
+
+    assert profile.status_code == 200
+    assert profile.json()["user"]["phone"] == phone
+
+    cleared = client.patch(
+        f"{API}/me",
+        headers=h,
+        json={"phone": None},
+    )
+
+    assert cleared.status_code == 200
+    assert cleared.json()["phone"] is None
+
+    profile = client.get(f"{API}/app/me", headers=h)
+
+    assert profile.json()["user"]["phone"] is None
+
+
+
+
 # ============================================================
 # FEATURE 31: SELF SIGN-UP
 # ============================================================

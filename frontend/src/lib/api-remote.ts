@@ -670,7 +670,11 @@ export const remoteApi = {
   syncCalendar: (id: string) => post<CalendarSyncResult>(`/calendar-connections/${id}/sync`),
   revokeCalendar: (id: string) => post<CalendarConnection>(`/calendar-connections/${id}/revoke`),
 
-  updateProfile: (p: { full_name?: string; phone?: string; timezone?: string }) => patch<unknown>("/me", p),
+  updateProfile: (p: {
+  full_name?: string;
+  phone?: string | null;
+  timezone?: string;
+}) => patch<unknown>("/me", p),
 
   // personal preferences (notifications, study time)
   getPreferences: () => get<Preferences>("/me/preferences"),
