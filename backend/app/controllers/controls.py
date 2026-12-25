@@ -97,9 +97,6 @@ from app.models import (
     UserRole,
 )
 
-from app.controllers.exceptions import NotFound, PermissionDenied, ValidationFailed
-from app.controllers.roles import get_role, user_role_keys, user_capabilities
-
 RECOVERY_CODE_COUNT = 10
 
 
