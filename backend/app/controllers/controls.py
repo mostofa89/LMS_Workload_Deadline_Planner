@@ -2251,6 +2251,25 @@ def _find_clashes(major: list[dict], rules: ClashRules) -> list[dict]:
     return alerts
 
 
+def _daily_load(
+    tasks: list[dict], term: Term, rules: ClashRules
+) -> tuple[dict[tuple[uuid.UUID, date], float], dict[date, list[dict]]]:
+    """Hours per student and day, and the tasks of each day."""
+    # Spread estimated effort over the configured study days preceding each deadline.
+    daily_load: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
+    tasks_by_day: dict[date, list[dict]] = defaultdict(list)
+    for task in tasks:
+        due_day = task["due_at"].astimezone(rules.tz).date()
+        daily_hours = task["hours"] / rules.spread_days
+        for offset in range(rules.spread_days):
+            day = due_day - timedelta(days=offset)
+            if term.start_date <= day <= term.end_date:
+                tasks_by_day[day].append(task)
+                for student_id in task["members"]:
+                    daily_load[(student_id, day)] += daily_hours
+    return daily_load, tasks_by_day
+
+
 def _deadline_analysis(
     db: Session,
     institution_id: uuid.UUID,
@@ -2268,18 +2287,7 @@ def _deadline_analysis(
     major = [task for task in tasks if task["type"].casefold() in rules.major_types]
     alerts = _find_clashes(major, rules)
 
-    # Spread estimated effort over the configured study days preceding each deadline.
-    daily_load: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
-    tasks_by_day: dict[date, list[dict]] = defaultdict(list)
-    for task in tasks:
-        due_day = task["due_at"].astimezone(rules.tz).date()
-        daily_hours = task["hours"] / rules.spread_days
-        for offset in range(rules.spread_days):
-            day = due_day - timedelta(days=offset)
-            if term.start_date <= day <= term.end_date:
-                tasks_by_day[day].append(task)
-                for student_id in task["members"]:
-                    daily_load[(student_id, day)] += daily_hours
+    daily_load, tasks_by_day = _daily_load(tasks, term, rules)
 
     over_daily: dict[date, list[tuple[uuid.UUID, float, float]]] = defaultdict(list)
     for (student_id, day), hours in daily_load.items():
