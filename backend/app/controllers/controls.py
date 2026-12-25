@@ -1259,10 +1259,15 @@ def unlink_identity(db: Session, user: User, identity_id: uuid.UUID, ip: str | N
 #=============================================================================================
 
 
-def _recovery_target(db: Session, actor: Any, user_id: uuid.UUID) -> User:
+def user_in_institution(db: Session, actor: Any, user_id: uuid.UUID) -> User:
     target = db.get(User, user_id)
     if target is None or target.institution_id != actor.institution_id:
         raise NotFound("We couldn't find that user.")
+    return target
+
+
+def _recovery_target(db: Session, actor: Any, user_id: uuid.UUID) -> User:
+    target = user_in_institution(db, actor, user_id)
     if target.id == actor.id:
         raise PermissionDenied("You can't do this to your own account. Ask another administrator.",
                                code="SELF_ACTION_DENIED")
