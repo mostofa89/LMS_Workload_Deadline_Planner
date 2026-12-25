@@ -521,19 +521,7 @@ def issue_registration_key_view(
         actor=p,
     )
     db.commit()
-    return schemas.RegistrationKeyIssuedOut(
-        id=k.id,
-        role_key=k.role_key,
-        scope_type=k.scope_type,
-        scope_id=k.scope_id,
-        label=k.label,
-        key_hint=k.key_hint,
-        max_uses=k.max_uses,
-        uses=k.uses,
-        expires_at=k.expires_at,
-        revoked_at=k.revoked_at,
-        raw_key=raw,
-    )
+    return schemas.RegistrationKeyIssuedOut(**_key_fields(k), raw_key=raw)
 
 
 @identity_router.get("/registration-keys", response_model=list[schemas.RegistrationKeyOut])
