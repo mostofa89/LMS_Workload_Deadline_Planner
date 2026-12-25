@@ -1903,6 +1903,14 @@ def _visible_sections(db: Session, p: Any) -> tuple[set[uuid.UUID], bool]:
     return section_ids, False
 
 
+def _spread_days(settings: dict) -> int:
+    return max(1, min(int(settings.get("workload.spread_days", 7)), 30))
+
+
+def _heavy_limit(settings: dict) -> float:
+    return float(settings.get("workload.daily_thresholds", {}).get("heavy_max", 1.0)) or 1.0
+
+
 def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self_only: bool) -> list[dict]:
     if not days:
         return []
@@ -1913,9 +1921,9 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
     first, last = days[0], days[-1]
     institution = db.get(Institution, p.institution_id) if p.institution_id else None
     settings = institution.settings if institution and institution.settings else {}
-    spread = max(1, min(int(settings.get("workload.spread_days", 7)), 30))
+    spread = _spread_days(settings)
     thresholds = settings.get("workload.daily_thresholds", {})
-    heavy_max = float(thresholds.get("heavy_max", 1.0)) or 1.0
+    heavy_max = _heavy_limit(settings)
     moderate_max = float(thresholds.get("moderate_max", 0.8))
     light_max = float(thresholds.get("light_max", 0.5))
 
