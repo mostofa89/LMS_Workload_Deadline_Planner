@@ -129,6 +129,12 @@ def _expired(value: datetime | None, now: datetime) -> bool:
     return value is not None and value <= now
 
 
+def _require_strong_password(password: str, email: str) -> None:
+    problems = password_problems(password, email)
+    if problems:
+        raise ValidationFailed(" ".join(problems), code="WEAK_PASSWORD")
+
+
 # ==================================================================================================
 # SIGN-UP                                                                                         ||
 # ==================================================================================================
@@ -234,9 +240,7 @@ def signup(
     if not full_name:
         raise ValidationFailed("Enter your name.", code="NAME_REQUIRED")
     if sso_identity is None:
-        problems = password_problems(password or "", email)
-        if problems:
-            raise ValidationFailed(" ".join(problems), code="WEAK_PASSWORD")
+        _require_strong_password(password or "", email)
 
     guess_keys = [("signupcode:" + (ip or "unknown")[:60], 50)]
     throttle.check(db, guess_keys, now)
