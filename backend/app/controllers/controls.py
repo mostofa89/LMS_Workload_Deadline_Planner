@@ -2428,23 +2428,10 @@ def _upsert_program(db: Session, p: Any, batch: Any) -> Program:
     return program
 
 
-def import_workload(db: Session, p: Any, batch: Any) -> dict:
-    """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
-    if (
-        p.institution_id is None
-        or "courses.write" not in p.capabilities
-        or not (set(p.roles) & {"admin", "superadmin"})
-    ):
-        raise PermissionDenied()
-    course_codes = [course.code.strip().upper() for course in batch.courses]
-    if len(course_codes) != len(set(course_codes)):
-        raise ValidationFailed("Course codes must be unique within an import batch.", code="DUPLICATE_COURSE")
-
-    term = _upsert_term(db, p, batch.term)
-    program = _upsert_program(db, p, batch)
+def _students_by_email(db: Session, p: Any, courses: list) -> dict[str, User]:
     emails = {
         normalize_email(str(email))
-        for course in batch.courses
+        for course in courses
         for section in course.sections
         for email in section.student_emails
     }
@@ -2461,6 +2448,24 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
             code="UNKNOWN_STUDENTS",
             details={"emails": missing_emails[:20]},
         )
+    return users
+
+
+def import_workload(db: Session, p: Any, batch: Any) -> dict:
+    """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
+    if (
+        p.institution_id is None
+        or "courses.write" not in p.capabilities
+        or not (set(p.roles) & {"admin", "superadmin"})
+    ):
+        raise PermissionDenied()
+    course_codes = [course.code.strip().upper() for course in batch.courses]
+    if len(course_codes) != len(set(course_codes)):
+        raise ValidationFailed("Course codes must be unique within an import batch.", code="DUPLICATE_COURSE")
+
+    term = _upsert_term(db, p, batch.term)
+    program = _upsert_program(db, p, batch)
+    users = _students_by_email(db, p, batch.courses)
 
     course_count = section_count = enrollment_count = assessment_count = 0
     for course_data in batch.courses:
