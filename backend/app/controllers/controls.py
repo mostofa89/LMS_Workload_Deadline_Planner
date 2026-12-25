@@ -1986,6 +1986,37 @@ def _spread_effort(
     return hours_by_day, task_days
 
 
+def _day_summary(
+    day: date,
+    tasks: Any,
+    total: float,
+    students: dict[uuid.UUID, tuple[User, UserPreferences | None]],
+    settings: dict,
+    self_only: bool,
+) -> dict:
+    tasks = sorted(tasks, key=lambda task: (task["course_code"], task["title"]))
+    available = sum(
+        max(0.0, float(prefs.daily_available_hours or 0.0)) if prefs else 4.0
+        for _, prefs in students.values()
+    ) or (4.0 if self_only else 0.0)
+    ratio = total / available if available else 0.0
+    mean = total / max(1, len(students))
+    return {
+        "date": day.isoformat(),
+        "day": day.strftime("%A"),
+        "hours": round(mean if not self_only else total, 2),
+        "combined_hours": round(total, 2),
+        "assignments": len(tasks),
+        "deadlines": [task["title"] for task in tasks],
+        "courses": sorted({task["course_code"] for task in tasks}),
+        "tasks": tasks,
+        "students": len(students),
+        "ratio": round(ratio, 3),
+        "intensity": round(min(ratio / _heavy_limit(settings), 1.5), 3),
+        "level": _load_level(ratio, settings),
+    }
+
+
 def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self_only: bool) -> list[dict]:
     if not days:
         return []
@@ -1997,7 +2028,6 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
     institution = db.get(Institution, p.institution_id) if p.institution_id else None
     settings = institution.settings if institution and institution.settings else {}
     spread = _spread_days(settings)
-    heavy_max = _heavy_limit(settings)
 
     students, section_students = _active_students(db, p, user, sections, self_only)
 
@@ -2038,33 +2068,8 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
             "hours": hours, "hours_per_student": hours, "due_at": due.isoformat(),
         }
 
-    result = []
-    for day in days:
-        tasks = sorted(task_days[day].values(), key=lambda task: (task["course_code"], task["title"]))
-        total = sum(hours_by_day[day].values())
-        available = sum(
-            max(0.0, float(prefs.daily_available_hours or 0.0)) if prefs else 4.0
-            for _, prefs in students.values()
-        ) or (4.0 if self_only else 0.0)
-        ratio = total / available if available else 0.0
-        mean = total / max(1, len(students))
-        result.append(
-            {
-                "date": day.isoformat(),
-                "day": day.strftime("%A"),
-                "hours": round(mean if not self_only else total, 2),
-                "combined_hours": round(total, 2),
-                "assignments": len(tasks),
-                "deadlines": [task["title"] for task in tasks],
-                "courses": sorted({task["course_code"] for task in tasks}),
-                "tasks": tasks,
-                "students": len(students),
-                "ratio": round(ratio, 3),
-                "intensity": round(min(ratio / heavy_max, 1.5), 3),
-                "level": _load_level(ratio, settings),
-            }
-        )
-    return result
+    return [_day_summary(day, task_days[day].values(), sum(hours_by_day[day].values()), students, settings, self_only)
+            for day in days]
 
 
 def heatmap_cells(db: Session, p: Any, weeks: int = 4, start: date | None = None) -> dict:
