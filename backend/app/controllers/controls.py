@@ -850,7 +850,7 @@ def totp_confirm(db: Session, user: User, code: str, ip: str | None) -> list[str
 
 
 def regenerate_recovery_codes(db: Session, user: User, totp_code: str, ip: str | None) -> list[str]:
-    f = next((f for f in confirmed_factors(db, user.id) if f.kind == "totp"), None)
+    f = _totp_factor(db, user.id)
     if f is None or not _verify_totp(f, normalize_code(totp_code), utcnow()):
         db.commit()  # keep the replay-protection step
         raise invalid_code()
