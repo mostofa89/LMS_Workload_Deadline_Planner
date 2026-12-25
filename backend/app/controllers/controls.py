@@ -2653,6 +2653,9 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
 
 # FEATURE 19: GROUP PROJECT TASK BOARD
 
+MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
+
+
 def _team_sections(p: Any):
     return select(Enrollment.section_id).where(
         Enrollment.student_id == p.id, Enrollment.status == "active"
@@ -2901,9 +2904,8 @@ def attach_file(db, p, board_id, card_id, upload):
     name = (upload.filename or "").strip()
     if not name or len(name) > 255 or not name.isprintable() or "/" in name or "\\" in name:
         raise ValidationFailed("Invalid filename.")
-    limit = 5 * 1024 * 1024
-    data = upload.file.read(limit + 1)
-    if not data or len(data) > limit:
+    data = upload.file.read(MAX_ATTACHMENT_BYTES + 1)
+    if not data or len(data) > MAX_ATTACHMENT_BYTES:
         raise ValidationFailed("Upload a nonempty file of at most 5 MiB.")
     file = CardAttachment(card_id=card.id, filename=name, content=data)
     db.add(file)
