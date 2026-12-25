@@ -608,22 +608,23 @@ _roles_write = require_capability("roles.write")
 _inst_manage = require_capability("institution.manage")
 
 
+def _user_out(user: User) -> schemas.AdminUserOut:
+    return schemas.AdminUserOut(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        status=user.status,
+        timezone=user.timezone,
+        last_login_at=user.last_login_at,
+        roles=sorted(user_role_keys(user)),
+    )
+
+
 @identity_router.get("/admin/users", response_model=list[schemas.AdminUserOut])
 def admin_list_users_view(
     p: Principal = Depends(_users_write), db: Session = Depends(get_db)
 ) -> list[schemas.AdminUserOut]:
-    return [
-        schemas.AdminUserOut(
-            id=user.id,
-            email=user.email,
-            full_name=user.full_name,
-            status=user.status,
-            timezone=user.timezone,
-            last_login_at=user.last_login_at,
-            roles=sorted(user_role_keys(user)),
-        )
-        for user in controls.list_users(db, p.institution_id)
-    ]
+    return [_user_out(user) for user in controls.list_users(db, p.institution_id)]
 
 
 @identity_router.post("/admin/users", response_model=schemas.AdminUserOut, status_code=201)
