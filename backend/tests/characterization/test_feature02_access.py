@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-import pytest
+from types import SimpleNamespace
 
-from app.controllers.roles import SYSTEM_ROLES
-from app.models import Institution, PermissionOverride, RegistrationKey, UserRole
+import pytest
+from sqlalchemy import delete, func, select
+
+from app.controllers import notifications
+from app.controllers.roles import SYSTEM_ROLES, grant_role
+from app.models import Institution, PermissionOverride, Record, RegistrationKey, Role, User, UserRole
 from tests.characterization.conftest import answer
 
 ADMIN = "/auth/admin"
@@ -108,6 +112,41 @@ def test_a_registrar_cannot_give_more_than_they_have(api, account):
     assert answer(api(registrar, "POST", f"{ADMIN}/users", json=new)) == (403, "PRIVILEGE_ESCALATION")
     assert answer(api(registrar, "POST", "/auth/registration-keys", json={"role_key": "admin"})) == (403, "PRIVILEGE_ESCALATION")
     assert len(api(registrar, "GET", f"{ADMIN}/users").json()) == 1  # the refused account was not saved
+
+
+@pytest.mark.parametrize("route", ["grant", "create user"])
+def test_an_unknown_role_is_refused_and_saves_nothing(api, account, db_factory, route):
+    admin, registrar, sam = account("admin", "admin"), account("rita", "registrar"), account("sam", "student")
+
+    def saved():
+        with db_factory() as db:
+            return [db.scalar(select(func.count()).select_from(model)) for model in (Role, User, UserRole, Record)]
+
+    before = saved()
+    if route == "grant":
+        response = api(admin, "POST", f"{ADMIN}/users/{sam.id}/roles", json={"role_key": "techer", "scope_type": "self"})
+    else:
+        new = {"email": "new@example.com", "full_name": "New User", "role_key": "studnet"}
+        response = api(registrar, "POST", f"{ADMIN}/users", json=new)
+    assert response.status_code == 404
+    assert response.json() == {"error": "We couldn't find that role.", "code": "ROLE_NOT_FOUND"}
+    assert saved() == before
+    assert not notifications.DEV_OUTBOX
+
+
+def test_built_in_roles_are_created_on_first_use(institution, db):
+    """`client` is not used, so start-up has not created the roles."""
+    root = User(institution_id=institution.id, email="root@example.com", full_name="Root")
+    db.add(root)
+    db.flush()
+    assert db.scalars(select(Role)).all() == []
+    actor = SimpleNamespace(id=root.id, institution_id=institution.id, roles=["superadmin"])
+    for _ in range(2):  # the second time, the role is found and not created again
+        for key in SYSTEM_ROLES:
+            assert grant_role(db, actor, root, key, "institution", None).role.key == key
+        made = db.scalars(select(Role)).all()
+        assert sorted((r.key, r.is_system, r.institution_id) for r in made) == [(key, True, None) for key in sorted(SYSTEM_ROLES)]
+        db.execute(delete(UserRole))
 
 
 def test_roles_and_permissions(api, account):

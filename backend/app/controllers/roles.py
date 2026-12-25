@@ -124,7 +124,7 @@ def institution_setting(db: Session, institution_id: uuid.UUID | None, key: str)
 
 
 def get_role(db: Session, institution_id: uuid.UUID | None, role_key: str) -> Role:
-    """The institution's role for `role_key` (or the system-wide one), created on first use."""
+    """The institution's role for `role_key` (or the system-wide one). Built-in roles are created on first use."""
     stmt = select(Role).where(Role.key == role_key)
     if institution_id:
         stmt = stmt.where((Role.institution_id == institution_id) | (Role.institution_id.is_(None)))
@@ -132,6 +132,8 @@ def get_role(db: Session, institution_id: uuid.UUID | None, role_key: str) -> Ro
         stmt = stmt.where(Role.institution_id.is_(None))
     role = db.scalars(stmt.order_by(Role.institution_id.is_(None))).first()
     if role is None:
+        if role_key not in SYSTEM_ROLES:
+            raise NotFound("We couldn't find that role.", code="ROLE_NOT_FOUND")
         role = Role(key=role_key, name=role_key.replace("_", " ").title(), is_system=True, institution_id=None)
         db.add(role)
         db.flush()

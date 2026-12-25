@@ -7,30 +7,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from sqlalchemy import select
-
-from app.models import Institution, Role, Term, User
+from app.models import Term, User
 from tests.characterization.conftest import PASSWORD, answer
-
-
-def test_granting_a_role_that_does_not_exist_creates_it_for_every_institution(api, account, db, db_factory):
-    admin, sam = account("admin", "admin"), account("sam", "student")
-    grant = api(admin, "POST", f"/auth/admin/users/{sam.id}/roles", json={"role_key": "techer", "scope_type": "self"})
-    assert grant.status_code == 201 and grant.json()["role_name"] == "Techer"
-
-    # Creating a user has the same hole, and a registrar may do that.
-    new = {"email": "new@example.com", "full_name": "New User", "role_key": "studnet"}
-    assert api(account("rita", "registrar"), "POST", "/auth/admin/users", json=new).status_code == 201
-
-    with db_factory() as fresh:
-        made = fresh.scalars(select(Role).where(Role.key.in_(["techer", "studnet"]))).unique().all()
-        assert [(r.is_system, r.institution_id) for r in made] == [(True, None), (True, None)]
-
-    other = Institution(name="Other University")
-    db.add(other)
-    db.commit()
-    elsewhere = api(account("far", "admin", tenant=other.id), "GET", "/auth/admin/roles").json()
-    assert {"techer", "studnet"} <= {r["key"] for r in elsewhere}
 
 
 def test_a_refused_refresh_leaves_the_dead_cookies(api, clock, person):
