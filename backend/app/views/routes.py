@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.controllers import controls, sso
-from app.controllers.exceptions import NotAuthenticated, NotFound, PermissionDenied
+from app.controllers.exceptions import NotAuthenticated, PermissionDenied
 from app.controllers.roles import CAPABILITY_CATALOG, SYSTEM_ROLE_CAPABILITIES, user_role_keys
 from app.database import get_db
 from app.models import User
@@ -662,9 +662,7 @@ def admin_set_user_status_view(
 def admin_grant_role_view(
     user_id: uuid.UUID, body: schemas.GrantIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
 ) -> schemas.GrantOut:
-    target = db.get(User, user_id)
-    if target is None or target.institution_id != p.institution_id:
-        raise NotFound("We couldn't find that user.")
+    target = controls.user_in_institution(db, p, user_id)
     grant = controls.grant_role(
         db, p, target, body.role_key, body.scope_type, body.scope_id, body.granted_capabilities
     )
