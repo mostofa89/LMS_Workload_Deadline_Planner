@@ -3345,6 +3345,16 @@ def _personal_result(role, row, now):
     return result
 
 
+def _save_snapshot(db, p, role, body, now):
+    row = db.get(RoleWorkload, (p.id, role.id))
+    if row is None:
+        row = RoleWorkload(user_id=p.id, role_id=role.id)
+        db.add(row)
+    row.institution_id, row.snapshot, row.updated_at = p.institution_id, body.model_dump(), now
+    db.flush()
+    return row
+
+
 def personal_warnings(db, p, role_key=None, body=None):
     now = utcnow()
     roles = select(Role).join(UserRole, UserRole.role_id == Role.id).where(
@@ -3358,13 +3368,7 @@ def personal_warnings(db, p, role_key=None, body=None):
         RoleWorkload.user_id == p.id, RoleWorkload.institution_id == p.institution_id))}
     if body is not None:
         role = assigned[0]
-        row = db.get(RoleWorkload, (p.id, role.id))
-        if row is None:
-            row = RoleWorkload(user_id=p.id, role_id=role.id)
-            db.add(row)
-        row.institution_id, row.snapshot, row.updated_at = p.institution_id, body.model_dump(), now
-        db.flush()
-        return _personal_result(role.key, row, now)
+        return _personal_result(role.key, _save_snapshot(db, p, role, body, now), now)
     return [_personal_result(role.key, snapshots.get(role.id), now) for role in assigned]
 
 
