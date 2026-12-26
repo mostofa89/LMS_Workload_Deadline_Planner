@@ -2659,26 +2659,45 @@ def _monitor_sections(db: Session, actor: Any) -> set[uuid.UUID]:
     return set(db.scalars(stmt))
 
 
-def _boards(db: Session, actor: Any, edit: bool = False):
+def _institution_boards(actor):
     if not actor.institution_id:
         raise PermissionDenied()
-    stmt = (select(ProjectBoard).join(Section, Section.id == ProjectBoard.section_id)
+    return (select(ProjectBoard).join(Section, Section.id == ProjectBoard.section_id)
             .join(Course, Course.id == Section.course_id).where(Course.institution_id == actor.institution_id))
-    if edit and "student" not in actor.roles:
-        raise PermissionDenied()
-    scope = ProjectBoard.section_id.in_(_monitor_sections(db, actor) if not edit else set())
+
+
+def _on_team(actor):
+    """The SQL condition for boards the caller is a member of, while still enrolled in the section."""
+    membership = select(BoardMember.board_id).where(BoardMember.user_id == actor.id)
+    return ProjectBoard.id.in_(membership) & ProjectBoard.section_id.in_(_enrolled_sections(actor))
+
+
+def _visible_boards(db, actor):
+    """The caller's own boards, and those of the sections they teach."""
+    stmt = _institution_boards(actor)
+    scope = ProjectBoard.section_id.in_(_monitor_sections(db, actor))
     if "student" in actor.roles:
-        membership = select(BoardMember.board_id).where(BoardMember.user_id == actor.id)
-        scope = scope | (ProjectBoard.id.in_(membership) & ProjectBoard.section_id.in_(_enrolled_sections(actor)))
+        scope = scope | _on_team(actor)
     return stmt.where(scope)
 
 
-def _board(db, actor, board_id, edit=False):
-    stmt = _boards(db, actor, edit).where(ProjectBoard.id == board_id)
-    board = db.scalar(stmt.with_for_update(of=ProjectBoard) if edit else stmt)
+def _one_board(db, stmt):
+    board = db.scalar(stmt)
     if board is None:
         raise NotFound("Board not found.")
     return board
+
+
+def _board(db, actor, board_id):
+    return _one_board(db, _visible_boards(db, actor).where(ProjectBoard.id == board_id))
+
+
+def _editable_board(db, actor, board_id):
+    """One of the caller's own boards, locked. Teaching staff can look at a board but not change it."""
+    stmt = _institution_boards(actor)
+    if "student" not in actor.roles:
+        raise PermissionDenied()
+    return _one_board(db, stmt.where(_on_team(actor), ProjectBoard.id == board_id).with_for_update(of=ProjectBoard))
 
 
 def _members(db, board):
@@ -2740,11 +2759,11 @@ def create_board(db, actor, body):
 
 
 def list_boards(db, actor):
-    return [_board_summary(b) for b in db.scalars(_boards(db, actor).order_by(ProjectBoard.updated_at.desc()))]
+    return [_board_summary(b) for b in db.scalars(_visible_boards(db, actor).order_by(ProjectBoard.updated_at.desc()))]
 
 
 def update_columns(db, actor, board_id, body):
-    board = _board(db, actor, board_id, edit=True)
+    board = _editable_board(db, actor, board_id)
     existing = {c["id"] for c in board.columns}
     columns = []
     for col in body.columns:
@@ -2840,7 +2859,7 @@ def _apply_card_changes(db, actor, board, card, body, values):
 
 
 def save_card(db, actor, board_id, body, card_id=None):
-    board = _board(db, actor, board_id, edit=True)
+    board = _editable_board(db, actor, board_id)
     values = _card_values(db, board, body, partial=card_id is not None)
     if card_id is None:
         card = ProjectCard(board_id=board.id, **values)
@@ -2853,26 +2872,26 @@ def save_card(db, actor, board_id, body, card_id=None):
     return _card_data(card)
 
 
-def _board_and_card(db, actor, board_id, card_id, edit=False):
-    board = _board(db, actor, board_id, edit)
+def _editable_card(db, actor, board_id, card_id):
+    board = _editable_board(db, actor, board_id)
     return board, _card(db, board, card_id)
 
 
 def delete_card(db, actor, board_id, card_id):
-    board, card = _board_and_card(db, actor, board_id, card_id, edit=True)
+    board, card = _editable_card(db, actor, board_id, card_id)
     _activity(db, actor, board, "card_deleted", card)
     db.execute(delete(CardAttachment).where(CardAttachment.card_id == card.id))
     db.delete(card)
 
 
 def comment_card(db, actor, board_id, card_id, body):
-    board, card = _board_and_card(db, actor, board_id, card_id, edit=True)
+    board, card = _editable_card(db, actor, board_id, card_id)
     event = _activity(db, actor, board, "comment_added", card, text=body.text)
     return {"id": event.id, "actor_id": actor.id, "text": body.text, "created_at": event.created_at}
 
 
 def attach_file(db, actor, board_id, card_id, upload):
-    board, card = _board_and_card(db, actor, board_id, card_id, edit=True)
+    board, card = _editable_card(db, actor, board_id, card_id)
     name = (upload.filename or "").strip()
     if not name or len(name) > 255 or not name.isprintable() or "/" in name or "\\" in name:
         raise ValidationFailed("Invalid filename.")
@@ -2896,19 +2915,19 @@ def _attachment(db, card, attachment_id):
 
 
 def card_file(db, actor, board_id, card_id, attachment_id):
-    _, card = _board_and_card(db, actor, board_id, card_id)
+    card = _card(db, _board(db, actor, board_id), card_id)
     return _attachment(db, card, attachment_id)
 
 
 def remove_card_file(db, actor, board_id, card_id, attachment_id):
-    board, card = _board_and_card(db, actor, board_id, card_id, edit=True)
+    board, card = _editable_card(db, actor, board_id, card_id)
     file = _attachment(db, card, attachment_id)
     _activity(db, actor, board, "file_removed", card, filename=file.filename, attachment_id=str(file.id))
     db.delete(file)
 
 
 def _scheduled_cards(db, actor, start, end):
-    visible = _boards(db, actor).with_only_columns(ProjectBoard.id)
+    visible = _visible_boards(db, actor).with_only_columns(ProjectBoard.id)
     stmt = (select(ProjectCard, ProjectBoard, Course).select_from(ProjectCard)
             .join(ProjectBoard, ProjectBoard.id == ProjectCard.board_id)
             .join(Section, Section.id == ProjectBoard.section_id).join(Course, Course.id == Section.course_id)
