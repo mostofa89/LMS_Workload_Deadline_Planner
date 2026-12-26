@@ -256,6 +256,17 @@ class GrantOut(BaseModel):
     granted_capabilities: list[str] | None
 
 
+class ScopeOut(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class ScopesOut(BaseModel):
+    departments: list[ScopeOut]
+    programs: list[ScopeOut]
+    sections: list[ScopeOut]
+
+
 class UserCreateIn(BaseModel):
     email: EmailStr
     full_name: str = Field(min_length=1, max_length=200)
@@ -358,6 +369,15 @@ class GuardianLinkOut(BaseModel):
     status: str
     permitted_fields: list[str]
     notify: bool
+    created_at: datetime
+
+
+class FamilyLinkOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    person_is: Literal["guardian", "student"]
+    relation: str
+    permitted_fields: list[str]
     created_at: datetime
 
 

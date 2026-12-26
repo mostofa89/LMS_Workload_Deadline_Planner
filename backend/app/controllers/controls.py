@@ -1590,6 +1590,31 @@ def update_permission_override(db: Session, actor: Any, role_key: str, overrides
     db.commit()
 
 
+def list_role_grants(db: Session, actor: Any, user_id: uuid.UUID) -> list[UserRole]:
+    target = user_in_institution(db, actor, user_id)
+    return sorted(target.roles, key=lambda grant: (grant.role.key, grant.created_at))
+
+
+def list_scopes(db: Session, institution_id: uuid.UUID | None) -> dict[str, list[dict[str, Any]]]:
+    """The departments, programs and sections that a role or registration key can be limited to."""
+    departments = db.execute(select(Department.id, Department.code, Department.name)
+                             .where(Department.institution_id == institution_id).order_by(Department.code))
+    programs = db.execute(select(Program.id, Program.code, Program.name)
+                          .where(Program.institution_id == institution_id).order_by(Program.code))
+    sections = db.execute(
+        select(Section.id, Section.code, Course.code, Term.code).select_from(Section)
+        .join(Course, Course.id == Section.course_id).join(Term, Term.id == Course.term_id)
+        .where(Course.institution_id == institution_id)
+        .order_by(Term.start_date.desc(), Course.code, Section.code)
+    )
+    return {
+        "departments": [{"id": row_id, "name": f"{code} · {name}"} for row_id, code, name in departments],
+        "programs": [{"id": row_id, "name": f"{code} · {name}"} for row_id, code, name in programs],
+        "sections": [{"id": row_id, "name": f"{course} · section {code} · {term}"}
+                     for row_id, code, course, term in sections],
+    }
+
+
 def revoke_role(db: Session, actor: Any, user_id: uuid.UUID, grant_id: uuid.UUID) -> None:
     target = user_in_institution(db, actor, user_id)
     grant = db.get(UserRole, grant_id)
@@ -1729,6 +1754,23 @@ def list_guardian_links(db: Session, student_id: uuid.UUID) -> list[GuardianLink
     )
 
 
+def list_family(db: Session, user: User) -> list[dict[str, Any]]:
+    """The user's active guardian links, from either side, with the other person's name."""
+    rows = db.execute(
+        select(GuardianLink, User.full_name, GuardianInvite.relation)
+        .join(User, or_(
+            and_(GuardianLink.student_id == user.id, User.id == GuardianLink.guardian_id),
+            and_(GuardianLink.guardian_id == user.id, User.id == GuardianLink.student_id),
+        ))
+        .outerjoin(GuardianInvite, GuardianInvite.id == GuardianLink.invite_id)
+        .where(GuardianLink.status == "active", GuardianLink.revoked_at.is_(None))
+        .order_by(User.full_name)
+    )
+    return [{"id": link.id, "name": name, "person_is": "guardian" if link.student_id == user.id else "student",
+             "relation": relation or "", "permitted_fields": list(link.permitted_fields or []),
+             "created_at": link.created_at} for link, name, relation in rows]
+
+
 def revoke_guardian_link(db: Session, actor_user: User, link_id: uuid.UUID, ip: str | None = None) -> None:
     link = db.get(GuardianLink, link_id)
     if link is None or (link.student_id != actor_user.id and link.guardian_id != actor_user.id):
@@ -1789,6 +1831,11 @@ def _check_settings(settings_patch: dict[str, Any]) -> None:
     unknown = set(settings_patch) - set(INSTITUTION_SETTING_DEFAULTS) - {"timezone"}
     if unknown:
         raise ValidationFailed("Unknown setting(s): " + ", ".join(sorted(unknown)), code="UNKNOWN_SETTING")
+
+
+def read_institution_settings(db: Session, institution_id: uuid.UUID | None) -> dict[str, Any]:
+    """Every setting with the value in use: the stored one, or else the default."""
+    return {"timezone": "UTC", **INSTITUTION_SETTING_DEFAULTS, **institution_settings(db, institution_id)}
 
 
 def update_institution_settings(db: Session, actor: Any, settings_patch: dict[str, Any]) -> Institution:
@@ -3018,6 +3065,15 @@ def set_advisor_link(db: Session, actor: Any, body: Any) -> dict:
            institution_id=actor.institution_id, target_type="advisor_assignment", target_id=link.id,
            meta={"active": body.active})
     return {"id": link.id, "active": link.active}
+
+
+def list_advisor_links(db: Session, actor: Any) -> list[dict[str, Any]]:
+    _require_admin(actor, "roles.write")
+    links = db.scalars(
+        select(AdvisorAssignment).join(User, User.id == AdvisorAssignment.student_id)
+        .where(AdvisorAssignment.active, User.institution_id == actor.institution_id)
+    )
+    return [{"advisor_id": link.advisor_id, "student_id": link.student_id} for link in links]
 
 
 def _warning_roster(institution_id: uuid.UUID, term_id: uuid.UUID | None) -> Select:

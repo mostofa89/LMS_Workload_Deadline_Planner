@@ -30,7 +30,7 @@ from app.controllers import controls, sso
 from app.controllers.exceptions import NotAuthenticated, PermissionDenied
 from app.controllers.roles import CAPABILITY_CATALOG, is_admin, role_capabilities, user_role_keys
 from app.database import get_db
-from app.models import RegistrationKey, Role, User
+from app.models import RegistrationKey, Role, User, UserRole
 from app.views import schemas
 from app.views.helpers import (
     OAUTH_COOKIE,
@@ -582,6 +582,14 @@ def list_guardian_links_view(
     ]
 
 
+@identity_router.get("/family", response_model=list[schemas.FamilyLinkOut])
+def list_family_view(
+    p: Principal = Depends(get_principal), db: Session = Depends(get_db)
+) -> list[schemas.FamilyLinkOut]:
+    """The caller's guardians and, for a guardian, the students they are linked to."""
+    return [schemas.FamilyLinkOut(**link) for link in controls.list_family(db, _user(db, p))]
+
+
 @identity_router.delete("/guardian-links/{link_id}", status_code=204)
 def revoke_guardian_link_view(
     link_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
@@ -634,6 +642,30 @@ def admin_set_user_status_view(
     return _user_out(user)
 
 
+def _grant_out(grant: UserRole) -> schemas.GrantOut:
+    return schemas.GrantOut(
+        id=grant.id,
+        role_key=grant.role.key,
+        role_name=grant.role.name,
+        scope_type=grant.scope_type,
+        scope_id=grant.scope_id,
+        granted_capabilities=grant.granted_capabilities,
+    )
+
+
+@identity_router.get("/admin/users/{user_id}/roles", response_model=list[schemas.GrantOut])
+def admin_list_grants_view(
+    user_id: uuid.UUID, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
+) -> list[schemas.GrantOut]:
+    return [_grant_out(grant) for grant in controls.list_role_grants(db, p, user_id)]
+
+
+@identity_router.get("/admin/scopes", response_model=schemas.ScopesOut)
+def admin_list_scopes_view(p: Principal = Depends(_regkeys), db: Session = Depends(get_db)) -> schemas.ScopesOut:
+    """What a role or a registration key can be limited to."""
+    return schemas.ScopesOut(**controls.list_scopes(db, p.institution_id))
+
+
 @identity_router.post("/admin/users/{user_id}/roles", response_model=schemas.GrantOut, status_code=201)
 def admin_grant_role_view(
     user_id: uuid.UUID, body: schemas.GrantIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
@@ -643,14 +675,7 @@ def admin_grant_role_view(
         db, p, target, body.role_key, body.scope_type, body.scope_id, body.granted_capabilities
     )
     db.commit()
-    return schemas.GrantOut(
-        id=grant.id,
-        role_key=grant.role.key,
-        role_name=grant.role.name,
-        scope_type=grant.scope_type,
-        scope_id=grant.scope_id,
-        granted_capabilities=grant.granted_capabilities,
-    )
+    return _grant_out(grant)
 
 
 @identity_router.delete("/admin/users/{user_id}/roles/{grant_id}", status_code=204)
@@ -718,6 +743,13 @@ def admin_update_permissions_view(
     else:
         controls.update_permission_override(db, p, role_key, body.overrides)
     return schemas.MessageOut(message="Permission overrides updated.")
+
+
+@identity_router.get("/admin/institution/settings")
+def admin_institution_settings_view(
+    p: Principal = Depends(_inst_manage), db: Session = Depends(get_db)
+) -> dict[str, object]:
+    return controls.read_institution_settings(db, p.institution_id)
 
 
 @identity_router.patch("/admin/institution/settings", response_model=schemas.MessageOut)
@@ -845,6 +877,12 @@ warnings_router = APIRouter(prefix="/early-warning", tags=["early warning"])
 
 def _keep_private(response: Response) -> None:
     response.headers["Cache-Control"] = "private, no-store"
+
+
+@warnings_router.get("/assignments")
+def list_advisor_assignments(p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
+    """The institution's active advisor/student assignments."""
+    return controls.list_advisor_links(db, p)
 
 
 @warnings_router.put("/assignments")
