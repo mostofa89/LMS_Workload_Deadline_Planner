@@ -174,6 +174,15 @@ def ensure_no_escalation(actor: Any, capabilities: set[str]) -> None:
         raise PermissionDenied("You can't grant capabilities you don't hold.", code="PRIVILEGE_ESCALATION")
 
 
+def _grant_scope_id(scope_type: str, scope_id: uuid.UUID | None) -> uuid.UUID | None:
+    """The checked scope ID; None for a grant on the whole institution or on oneself."""
+    if scope_type not in ("institution", "department", "program", "section", "self"):
+        raise ValidationFailed("Choose a valid scope.", code="INVALID_SCOPE")
+    if scope_type in ("department", "program", "section") and scope_id is None:
+        raise ValidationFailed("Choose the department, program or section for this grant.", code="SCOPE_ID_REQUIRED")
+    return None if scope_type in ("institution", "self") else scope_id
+
+
 def grant_role(
     db: Session,
     actor: Any,
@@ -185,12 +194,7 @@ def grant_role(
 ) -> UserRole:
     if target.institution_id != actor.institution_id:
         raise NotFound("We couldn't find that user.")
-    if scope_type not in ("institution", "department", "program", "section", "self"):
-        raise ValidationFailed("Choose a valid scope.", code="INVALID_SCOPE")
-    if scope_type in ("department", "program", "section") and scope_id is None:
-        raise ValidationFailed("Choose the department, program or section for this grant.", code="SCOPE_ID_REQUIRED")
-    if scope_type in ("institution", "self"):
-        scope_id = None
+    scope_id = _grant_scope_id(scope_type, scope_id)
 
     role = get_role(db, actor.institution_id, role_key)
     role_caps = {c.capability for c in role.capabilities} | set(SYSTEM_ROLES.get(role.key, {}).get("caps", ()))
