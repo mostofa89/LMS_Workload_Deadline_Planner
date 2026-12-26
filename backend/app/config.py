@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -96,6 +97,15 @@ class Settings(BaseSettings):
     # Files that people upload; served only through the API, never directly.
     upload_dir: str = str(_REPO_ROOT / ".uploads")
     max_upload_mb: int = 10
+
+    # Trained prediction models (feature 32). Each file is checked against its SHA-256 before it is loaded.
+    model_dir: str = str(_REPO_ROOT / ".models")
+    # Questions about a prediction: a model on this computer ("ollama serve"), or "none" for the built-in answers.
+    chat_provider: Literal["ollama", "none"] = "ollama"
+    chat_ollama_url: str = "http://localhost:11434"
+    chat_model: str = "qwen2.5:3b"
+    chat_timeout_seconds: float = 60.0
+    chat_per_minute: int = 20
 
     @field_validator("jwt_secret", "encryption_key")
     @classmethod

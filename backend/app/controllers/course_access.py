@@ -6,6 +6,7 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Select, false, or_, select
 from sqlalchemy.orm import Session
@@ -21,7 +22,9 @@ from app.models import (
     Term,
     User,
 )
-from app.views.schemas import Principal as Identity
+
+if TYPE_CHECKING:
+    from app.views.schemas import Principal as Identity
 
 STUDENT = {"self.read", "submission.create", "extension.request", "studyplan.manage", "timelog.manage",
            "deadline_swap.request"}

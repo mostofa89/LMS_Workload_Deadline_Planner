@@ -41,6 +41,7 @@ from app.views.message_routes import router as message_router
 from app.views.milestone_routes import router as milestone_router
 from app.views.parent_summary_routes import router as parent_summary_router
 from app.views.planner_routes import router as planner_router
+from app.views.prediction_routes import router as prediction_router
 from app.views.profile_routes import router as profile_router
 from app.views.project_group_routes import router as project_group_router
 from app.views.reminder_routes import router as reminder_router
@@ -130,6 +131,7 @@ app.include_router(ticket_router, prefix="/api/v1")
 app.include_router(advising_router, prefix="/api/v1")
 app.include_router(role_permission_router, prefix="/api/v1")
 app.include_router(signup_code_router, prefix="/api/v1")
+app.include_router(prediction_router, prefix="/api/v1")
 
 
 @app.exception_handler(AppError)

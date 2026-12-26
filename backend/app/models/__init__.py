@@ -29,6 +29,7 @@ from app.models.course_results import Assessment, AttendanceRecord, Grade, Submi
 from app.models.early_warning import AdvisorIntervention, EscalationAlert, ReportExport, StudentRiskScore
 from app.models.effort import EffortLog, StudentEstimate, TimeEntry, WorkloadEstimate
 from app.models.files import StoredFile
+from app.models.machine_learning import ModelVersion
 from app.models.messages import Conversation, ConversationMember, DiscussionLike, Message
 from app.models.model import (
     AdvisorAssignment,
@@ -154,4 +155,5 @@ __all__ = [
     "JobRun",
     "SupportTicket",
     "TicketEvent",
+    "ModelVersion",
 ]
