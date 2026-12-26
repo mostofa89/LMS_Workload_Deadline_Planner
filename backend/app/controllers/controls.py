@@ -1876,6 +1876,12 @@ def _spread_days(settings: dict) -> int:
     return max(1, min(int(setting_value(settings, "workload.spread_days")), 30))
 
 
+def _study_days(due_day: date, spread_days: int, first: date, last: date) -> list[date]:
+    """The days a task's hours are spread over: its due day and those before it, from `first` to `last`."""
+    days = (due_day - timedelta(days=offset) for offset in range(spread_days))
+    return [day for day in days if first <= day <= last]
+
+
 def _daily_ratio(settings: dict, name: str) -> float:
     """One of the daily workload ratios. An institution may have stored only some of them."""
     default = INSTITUTION_SETTING_DEFAULTS["workload.daily_thresholds"][name]
@@ -1921,7 +1927,6 @@ def _spread_effort(
     rows: Any, section_students: dict[uuid.UUID, set[uuid.UUID]], days: list[date], spread: int, tz: Any
 ) -> tuple[dict[date, dict[uuid.UUID, float]], dict[date, dict[uuid.UUID, dict]]]:
     """Hours per day and student, and the tasks of each day."""
-    first, last = days[0], days[-1]
     hours_by_day: dict[date, dict[uuid.UUID, float]] = defaultdict(lambda: defaultdict(float))
     task_days: dict[date, dict[uuid.UUID, dict]] = defaultdict(dict)
     task_students: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
@@ -1936,8 +1941,7 @@ def _spread_effort(
         due = as_utc(assessment.due_at)
         assert due is not None
         due_day = due.astimezone(tz).date()
-        effort_each = max(0.0, float(assessment.estimated_hours or 0.0))
-        daily_each = effort_each / spread
+        daily_each = max(0.0, float(assessment.estimated_hours or 0.0)) / spread
         task = {
             "id": str(assessment.id),
             "title": assessment.title,
@@ -1947,12 +1951,10 @@ def _spread_effort(
             "hours_per_student": round(daily_each, 2),
             "due_at": due.isoformat(),
         }
-        for offset in range(spread):
-            day = due_day - timedelta(days=offset)
-            if first <= day <= last:
-                for student_id in members:
-                    hours_by_day[day][student_id] += daily_each
-                task_days[day][assessment_id] = task
+        for day in _study_days(due_day, spread, days[0], days[-1]):
+            for student_id in members:
+                hours_by_day[day][student_id] += daily_each
+            task_days[day][assessment_id] = task
     return hours_by_day, task_days
 
 
@@ -2208,12 +2210,10 @@ def _daily_load(
     for task in tasks:
         due_day = task["due_at"].astimezone(rules.tz).date()
         daily_hours = task["hours"] / rules.spread_days
-        for offset in range(rules.spread_days):
-            day = due_day - timedelta(days=offset)
-            if term.start_date <= day <= term.end_date:
-                tasks_by_day[day].append(task)
-                for student_id in task["members"]:
-                    daily_load[(student_id, day)] += daily_hours
+        for day in _study_days(due_day, rules.spread_days, term.start_date, term.end_date):
+            tasks_by_day[day].append(task)
+            for student_id in task["members"]:
+                daily_load[(student_id, day)] += daily_hours
     return daily_load, tasks_by_day
 
 
@@ -2250,6 +2250,10 @@ def _date_score(task: dict, candidate_at: datetime, load: TermLoad) -> float:
     candidate_day = candidate_at.astimezone(load.rules.tz).date()
     original_day = task["due_at"].astimezone(load.rules.tz).date()
     daily_hours = task["hours"] / load.rules.spread_days
+    current_days, proposed_days = (
+        _study_days(due_day, load.rules.spread_days, load.term.start_date, load.term.end_date)
+        for due_day in (original_day, candidate_day)
+    )
     clashes = sum(
         1 for other in load.major if task["type"].casefold() in load.rules.major_types and other["id"] != task["id"]
         and bool(task["members"] & other["members"])
@@ -2261,18 +2265,12 @@ def _date_score(task: dict, candidate_at: datetime, load: TermLoad) -> float:
         prefs = load.prefs.get(student_id)
         capacity, weekly_capacity = load.rules.limits_for(prefs)
         weekly_delta: dict[date, float] = defaultdict(float)
-        for offset in range(load.rules.spread_days):
-            previous_day = original_day - timedelta(days=offset)
-            if not load.term.start_date <= previous_day <= load.term.end_date:
-                continue
-            weekly_delta[_monday(previous_day)] -= daily_hours
-        for offset in range(load.rules.spread_days):
-            day = candidate_day - timedelta(days=offset)
-            if not load.term.start_date <= day <= load.term.end_date:
-                continue
+        for day in current_days:
+            weekly_delta[_monday(day)] -= daily_hours
+        for day in proposed_days:
             projected = load.daily.get((student_id, day), 0.0)
             # Remove this task's current contribution before placing its proposed date.
-            if 0 <= (original_day - day).days < load.rules.spread_days:
+            if day in current_days:
                 projected -= daily_hours
             projected += daily_hours
             if capacity > 0:
