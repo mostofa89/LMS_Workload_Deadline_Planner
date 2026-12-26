@@ -49,6 +49,22 @@ def test_a_failing_mail_server_is_tried_again_and_then_given_up(world, db, monke
     assert (mail.status, mail.next_attempt_at) == ("failed", None) and process_deliveries(db, now) == 0
 
 
+def test_retry_waits_for_backoff_then_stops_after_success(world, db, monkeypatch):
+    outcomes = iter([False, True])
+    monkeypatch.setattr("app.controllers.reminders.deliver_email", lambda *a, **k: next(outcomes))
+    now = utcnow()
+    note = notify(db, world.student, "grade_posted", ESSAY, now=now)
+    mail = db.scalar(select(NotificationDelivery).where(NotificationDelivery.notification_id == note.id))
+    assert process_deliveries(db, now) == 1
+    retry = now + timedelta(seconds=60)
+    assert (mail.attempts, mail.status, mail.next_attempt_at) == (1, "queued", retry)
+    assert process_deliveries(db, retry - timedelta(seconds=1)) == 0
+    assert process_deliveries(db, retry) == 1
+    db.refresh(mail)
+    assert (mail.attempts, mail.status, mail.last_error, mail.next_attempt_at) == (2, "simulated", None, None)
+    assert process_deliveries(db, retry + timedelta(days=1)) == 0
+
+
 def test_quiet_hours_and_switched_off_channels(world, db):
     pref = db.get(UserPreferences, world.student.id)
     pref.quiet_hours_start, pref.quiet_hours_end = "00:00", "23:59"

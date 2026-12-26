@@ -111,7 +111,29 @@ def test_file_upload_and_download_permissions(client, world, db):
     client.post(f"{API}/app/assignments/{a.id}/submit", headers=h, json={"note": "", "fileId": fid})
     download = client.get(f"{API}/files/{fid}", headers=world.h(world.instructor))
     assert download.status_code == 200 and download.content == b"%PDF-1.4 hello"
+    assert download.headers["content-disposition"] == 'attachment; filename="work.pdf"'
+    assert download.headers["content-type"] == "application/pdf"
     assert client.get(f"{API}/files/{fid}", headers=world.h(world.instructor2)).status_code == 404
+
+
+def test_upload_limits_keep_their_endpoint_specific_errors(client, world, monkeypatch):
+    monkeypatch.setattr(get_settings(), "max_upload_mb", 1)
+    limit = 1024 * 1024
+    roster = f"{API}/sections/{world.s1.id}/enrollments/import"
+    instructor = world.h(world.instructor)
+    student = world.h(world.student)
+    pdf = b"%PDF-1.4".ljust(limit)
+    csv = b"email\nstudent.00@campus-test.edu\n".ljust(limit, b"\n")
+    for url, headers, data, name, content, mime, status, message in (
+        (roster, instructor, {}, "roster.csv", csv, "text/csv", 200, "Keep roster files under 1 MB."),
+        (f"{API}/files", student, {"purpose": "submission"}, "work.pdf", pdf, "application/pdf", 201,
+         "Files must be under 1 MB."),
+    ):
+        allowed = client.post(url, headers=headers, data=data, files={"file": (name, content, mime)})
+        assert allowed.status_code == status
+        refused = client.post(url, headers=headers, data=data, files={"file": (name, content + b"x", mime)})
+        assert refused.status_code == 400
+        assert refused.json() == {"code": "FILE_TOO_LARGE", "error": message}
 
 
 def test_both_addresses_follow_the_policy(client, world, db):
