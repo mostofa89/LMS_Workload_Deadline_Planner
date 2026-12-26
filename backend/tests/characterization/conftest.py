@@ -118,7 +118,7 @@ def clock(monkeypatch):
 def repeatable(monkeypatch):
     """Default settings whatever `.env` says, and ids that sort in creation order."""
     defaults = Settings.model_construct()
-    for name in Settings.model_fields:
+    for name in [n for n, field in Settings.model_fields.items() if not field.is_required()]:
         monkeypatch.setattr(get_settings(), name, getattr(defaults, name))
     numbers = count(1)
     monkeypatch.setattr(uuid, "os", SimpleNamespace(urandom=lambda size: (next(numbers) << 80).to_bytes(size, "big")))

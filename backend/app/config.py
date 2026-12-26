@@ -7,10 +7,11 @@ import secrets
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+_PUBLISHED_JWT_SECRET = "insecure-dev-secret-key-for-jwt-signing-minimum-32-bytes!!"  # an old default: never use it
 
 
 def _generate_default_fernet_key() -> str:
@@ -23,6 +24,7 @@ class Settings(BaseSettings):
         env_file=(_REPO_ROOT / ".env", _REPO_ROOT / "backend" / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,  # a start-up error must not print the other settings
     )
 
     env: str = "development"  # development | test | production
@@ -38,8 +40,8 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_starttls: bool = True
     email_from: str = "noreply@example.com"
-    # ---- secrets
-    jwt_secret: SecretStr = SecretStr("insecure-dev-secret-key-for-jwt-signing-minimum-32-bytes!!")
+    # ---- secrets: no defaults, only from the environment or .env
+    jwt_secret: SecretStr
     jwt_audience: str = "lms-workload-planner"
     jwt_issuer: str = "lms-api"
     encryption_key: SecretStr = SecretStr(_generate_default_fernet_key())
@@ -96,6 +98,16 @@ class Settings(BaseSettings):
     apple_key_id: str = ""
     apple_private_key: SecretStr = SecretStr("")  # contents of the .p8 key file
     sso_signup_minutes: int = 20
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def require_own_secret(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
+        """The app doesn't start with a missing, short or published secret."""
+        secret = value.get_secret_value()
+        if len(secret) < 32 or secret == _PUBLISHED_JWT_SECRET:
+            raise ValueError(f"Set {str(info.field_name).upper()} in .env to your own random value of at least "
+                             "32 characters. See .env.example.")
+        return value
 
     @field_validator("DATABASE_URL", mode="after")
     @classmethod

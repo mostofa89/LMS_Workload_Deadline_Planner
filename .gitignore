@@ -1,7 +1,6 @@
 # Environment variables (contains database passwords & secrets)
 .env
 .env.*
-.env.example
 
 # Python virtual environment
 venv/
@@ -32,3 +31,6 @@ __pycache__/
 backend/scripts/seed_keys.py
 
 *.env
+
+# The template has names only, no secrets
+!.env.example

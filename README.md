@@ -27,15 +27,16 @@ The application code is organized into three layers under `backend/app/`. `main.
 ## Quick start
 
 ```bash
-# 1. Start Postgres and Redis
+# 1. Create .env in the repo root and fill in the secrets (see "Environment variables" below)
+cp .env.example .env
+
+# 2. Start Postgres and Redis
 docker compose up -d db redis
 
-# 2. Create a virtualenv and install dependencies
+# 3. Create a virtualenv and install dependencies
 python -m venv .venv
 source .venv/bin/activate
 pip install -r backend/requirements-dev.txt
-
-# 3. Create .env in the repo root (see "Environment variables" below)
 
 # 4. Run migrations (from the repo root)
 alembic upgrade head
@@ -50,12 +51,12 @@ The local Uvicorn command serves [Swagger UI on port 8080](http://localhost:8080
 
 ### Environment variables
 
-Put these in `.env` at the repo root. Run commands from the repo root, or the app won't find `.env` and will use the defaults.
+Put these in `.env` at the repo root. The app doesn't start while a required secret is missing, too short or the old default.
 
 | Variable | Example |
 | --- | --- |
 | `DATABASE_URL` | `postgresql+psycopg://postgres:postgres@localhost:5433/lms_workload_planner` |
-| `JWT_SECRET` | a random string of at least 32 bytes |
+| `JWT_SECRET` | **required:** your own random string of at least 32 characters |
 | `JWT_AUDIENCE` | `lms-workload-planner` |
 | `JWT_ISSUER` | `lms-api` |
 | `TOKEN_PEPPER` | a random secret. **If you change it, every existing registration key stops working.** |
