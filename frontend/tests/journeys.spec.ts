@@ -15,6 +15,8 @@ async function changePassword(page: Page, from: string, to: string) {
 }
 
 test("the chosen account type is readable on the sign-up page", async ({ page }) => {
+  // Measure the final colors, not the partially transparent entrance animation.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/signup");
   for (const type of [/^Parent/, /^Staff/, /^Student/]) {
     await page.getByRole("radio", { name: type }).check();

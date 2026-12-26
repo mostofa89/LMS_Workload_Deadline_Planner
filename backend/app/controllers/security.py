@@ -11,6 +11,7 @@ import base64
 import hashlib
 import hmac
 import logging
+import os
 import re
 import secrets
 import smtplib
@@ -934,9 +935,29 @@ def _send_by_smtp(settings: Any, message: EmailMessage, domain: str) -> bool:
 
 
 def deliver_email(to: str, subject: str, body: str, html: str) -> bool:
-    """Send one message. True when handed to an SMTP server (or queued in the dev outbox),
-    False when delivery failed — the caller decides whether that matters."""
+    """Return whether the provider accepted the message, without retrying via SMTP."""
     settings = get_settings()
+    key = settings.resend_api_key.get_secret_value()
+    if key:
+        if to.lower().endswith("@example.com"):
+            return False  # Reserved faculty accounts have no mailbox.
+        try:
+            response = httpx.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {key}"},
+                json={"from": settings.email_from, "to": [to], "subject": subject,
+                      "text": body, "html": html},
+                timeout=4.0,
+            )
+        except (httpx.HTTPError, ValueError):
+            email_log.warning("resend_delivery_failed")
+            return False
+        if not response.is_success:
+            email_log.warning("resend_delivery_failed status=%d", response.status_code)
+        return response.is_success
+    if settings.env == "production" and os.getenv("RENDER") == "true":
+        email_log.warning("email_not_sent_no_provider")
+        return False
     message = EmailMessage()
     message["From"] = settings.email_from
     message["To"] = to
@@ -953,7 +974,7 @@ def deliver_email(to: str, subject: str, body: str, html: str) -> bool:
         return False
 
     if settings.env == "production":
-        email_log.warning("email_not_sent_no_provider to_domain=%s subject=%s", domain, subject)
+        email_log.warning("email_not_sent_no_provider")
         return False
     DEV_OUTBOX.append({"to": to, "subject": subject, "body": body})
     email_log.info("simulated email to=%s subject=%s\n%s", to, subject, body)

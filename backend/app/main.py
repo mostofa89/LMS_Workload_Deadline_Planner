@@ -90,6 +90,7 @@ async def protect(request: Request, call_next: Callable[[Request], Awaitable[Res
     if request.url.path.startswith("/api/"):
         response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
     if settings.env == "production":
+        response.headers["Cache-Control"] = "private, no-store"
         response.headers.setdefault("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
     return response
 

@@ -1,0 +1,105 @@
+"""Render startup, run from backend/. No HTTP endpoint can invoke this setup."""
+import json
+import os
+import uuid
+from collections.abc import Mapping
+from datetime import timedelta
+
+from alembic import command
+from alembic.config import Config
+from email_validator import validate_email
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from app import models as m
+from app.config import settings
+from app.controllers import controls, security
+from app.database import engine, utcnow
+
+FACULTY = ("student", "parent", "advisor", "instructor", "teaching_assistant", "coordinator",
+           "department_head", "exam_controller", "registrar", "support", "superadmin")
+
+
+def bootstrap(db: Session, env: Mapping[str, str]) -> None:
+    """Create accounts only in a new installation. Never update or promote a user."""
+    if db.scalar(select(m.User.id).limit(1)) or db.scalar(select(m.Institution.id).limit(1)):
+        return
+    email = validate_email(env["BOOTSTRAP_ADMIN_EMAIL"], check_deliverability=False).normalized
+    samples = json.loads(env.get("FACULTY_PASSWORDS") or "{}")
+    if not isinstance(samples, dict) or (samples and set(samples) != set(FACULTY)):
+        raise ValueError("Invalid faculty role list")
+    passwords = {"admin": env["BOOTSTRAP_ADMIN_PASSWORD"], **samples}
+    addresses = {"admin": security.normalize_email(email), **{r: f"{r}1@example.com" for r in samples}}
+    if len(set(passwords.values())) != len(passwords) or len(set(addresses.values())) != len(addresses):
+        raise ValueError("Duplicate account details")
+    for key, password in passwords.items():
+        if (not isinstance(password, str) or len(password) < 20 or len(set(password)) < 10
+                or security.password_problems(password, addresses[key])):
+            raise ValueError("Invalid bootstrap password")
+
+    def add(row):
+        db.add(row)
+        db.flush()
+        return row.id
+
+    now = utcnow()
+    org = add(m.Institution(name="DeadlineX"))
+    roles = controls.ensure_system_roles(db)
+    users = {}
+    for key, password in passwords.items():
+        users[key] = add(m.User(institution_id=org, email=addresses[key],
+                                full_name=roles[key].name, password_hash=security.hash_password(password),
+                                email_verified_at=now, password_changed_at=now))
+    scopes = {}
+    if samples:
+        dept = add(m.Department(institution_id=org, code="CS", name="Computer Science"))
+        program = add(m.Program(institution_id=org, department_id=dept, code="BSC", name="BSc Computing"))
+        term = add(m.Term(institution_id=org, code="T1", name="Faculty presentation", status="active",
+                          start_date=now.date()-timedelta(days=30), end_date=now.date()+timedelta(days=90)))
+        course = add(m.Course(institution_id=org, department_id=dept, program_id=program, term_id=term,
+                              code="CS301", title="Software Engineering"))
+        section = add(m.Section(course_id=course, code="A", instructor_id=users["instructor"]))
+        scopes = {"department": dept, "program": program, "section": section}
+        student = users["student"]
+        db.add(m.Enrollment(section_id=section, student_id=student, status="active"))
+        db.add(m.AdvisorAssignment(advisor_id=users["advisor"], student_id=student))
+        db.add(m.GuardianLink(guardian_id=users["parent"], student_id=student, status="active",
+                              student_consented_at=now, verified_at=now, permitted_fields=["early_warning"]))
+        for title, hours in [("Requirements", -120), ("Design", -48), ("Midterm", 72), ("Prototype", 76)]:
+            item = add(m.Assessment(section_id=section, title=title, state="published", weight=25,
+                                    kind="exam" if title == "Midterm" else "project", estimated_effort_hours=8,
+                                    release_at=now-timedelta(days=14), due_at=now+timedelta(hours=hours)))
+            if hours < 0:
+                db.add(m.AssessmentProgress(student_id=student, assessment_id=item, observed_at=now,
+                                            submission_status="not_submitted", extension_requests=2, tracked_hours=0))
+        columns = [{"id": str(uuid.uuid4()), "name": name, "done": name == "Done"}
+                   for name in ("To Do", "In Progress", "Review", "Done")]
+        board = add(m.ProjectBoard(section_id=section, title="Prototype", columns=columns, created_by=student))
+        db.add(m.BoardMember(board_id=board, user_id=student))
+        db.add(m.ProjectCard(board_id=board, column_id=columns[0]["id"], title="Sketch the login flow",
+                             assignee_id=student, estimated_hours=2, labels=[], checklist=[], due_at=now+timedelta(days=1)))
+    for key, user in users.items():
+        scope = roles[key].default_scope
+        db.add(m.UserRole(user_id=user, role_id=roles[key].id, scope_type=scope, scope_id=scopes.get(scope)))
+
+
+def deploy() -> None:
+    if (settings.env != "production" or settings.demo_mode or not os.environ.get("DATABASE_URL")
+            or engine.dialect.name != "postgresql"):
+        raise SystemExit("Expected production PostgreSQL with demo mode off")
+    with engine.begin() as connection:
+        # Serialize overlapping starts. The lock releases on commit or rollback.
+        connection.execute(text("SELECT pg_advisory_xact_lock(17482316)"))
+        config = Config("alembic.ini")
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+        with Session(bind=connection) as db, db.begin():
+            bootstrap(db, os.environ)
+
+
+if __name__ == "__main__":
+    try:
+        deploy()
+    except Exception as exc:
+        # SQL errors and validation details can include private input.
+        raise SystemExit(f"Startup failed ({type(exc).__name__}). Check migrations and bootstrap settings.") from None
