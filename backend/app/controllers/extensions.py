@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
-from app.controllers.academics import get_assessment
+from app.controllers.academics import get_assessment, section_teachers
 from app.controllers.exceptions import Conflict, NotFound, PermissionDenied, ValidationFailed
 from app.models import (
     Assessment,
@@ -17,7 +17,6 @@ from app.models import (
     ExtensionRequest,
     Grade,
     LatePolicy,
-    Section,
     Submission,
 )
 from app.views.extension_schemas import (
@@ -30,7 +29,7 @@ from app.views.extension_schemas import (
 )
 from app.views.schemas import Principal
 
-STAFF_ROLES = {"instructor", "coordinator", "admin", "super_admin", "advisor"}
+STAFF_ROLES = {"coordinator", "admin", "super_admin", "advisor"}  # besides the teachers of the section
 
 
 def _now() -> datetime:
@@ -62,11 +61,8 @@ def _role_keys(p: Principal) -> set[str]:
 
 
 def _require_staff_for_assessment(db: Session, assessment: Assessment, p: Principal) -> None:
-    keys = _role_keys(p)
-    if not (keys & STAFF_ROLES):
-        section = db.get(Section, assessment.section_id)
-        if not section or section.instructor_id != p.id:
-            raise PermissionDenied("Only assigned staff can manage this assessment.")
+    if not _role_keys(p) & STAFF_ROLES and p.id not in section_teachers(db, assessment.section, {"instructor"}):
+        raise PermissionDenied("Only assigned staff can manage this assessment.")
 
 
 def effective_due_at(db: Session, assessment: Assessment, student_id: uuid.UUID) -> datetime:

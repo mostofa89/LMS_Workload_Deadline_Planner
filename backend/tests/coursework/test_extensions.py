@@ -68,7 +68,7 @@ def test_reject_an_extension(campus, call):
 
 
 @pytest.mark.parametrize("role,expected", [
-    ("instructor", 200), ("coordinator", 200), ("admin", 200), ("advisor", 200),
+    ("coordinator", 200), ("admin", 200), ("advisor", 200), ("instructor", 403),
     ("teaching_assistant", 403), ("department_head", 403), ("registrar", 403), ("support", 403), ("parent", 403),
 ])
 def test_who_manages_extensions(campus, call, account, role, expected):

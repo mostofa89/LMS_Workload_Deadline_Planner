@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.controllers.audit import record as audit_record
 from app.controllers.exceptions import Conflict, NotFound, PermissionDenied, ValidationFailed
-from app.models import Assessment, Course, Department, Enrollment, Section, Term, User
+from app.models import Assessment, Course, Department, Enrollment, Role, Section, Term, User, UserRole
 from app.controllers.roles import user_role_keys
 from app.views.academic_schemas import AssessmentCreate, AssessmentUpdate, CourseCreate, SectionCreate
 from app.views.schemas import Principal
@@ -28,6 +28,13 @@ def _assessment_values(data: AssessmentCreate | AssessmentUpdate, **options: boo
 
 def _staff(principal: Principal) -> bool:
     return bool(set(principal.roles) & {"instructor", "teaching_assistant", "coordinator", "department_head", "registrar", "admin", "superadmin"})
+
+
+def section_teachers(db: Session, section: Section, roles: set[str]) -> set[uuid.UUID]:
+    """The section's instructor and everyone who has one of these roles for this section."""
+    by_role = select(UserRole.user_id).join(Role).where(
+        UserRole.scope_type == "section", UserRole.scope_id == section.id, Role.key.in_(roles))
+    return {section.instructor_id, *db.scalars(by_role)} - {None}
 
 
 def get_assessment(

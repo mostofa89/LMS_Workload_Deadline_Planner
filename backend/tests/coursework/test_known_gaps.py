@@ -7,12 +7,8 @@ from app.models import GuardianLink
 from tests.coursework.conftest import COMMUNITY, COURSES, DASHBOARD, REPORTS, WORK, ahead
 
 
-def test_an_instructor_of_another_section_grades_and_deletes(campus, call):
-    from tests.coursework.test_extensions import submit
-
+def test_an_instructor_of_another_section_deletes(campus, call):
     essay = campus.assessment()
-    work = submit(call, campus.sam, essay)
-    call(campus.omar, "PATCH", f"{WORK}/submissions/{work['id']}/grade", 200, json={"raw_score": 1})
     call(campus.omar, "DELETE", f"{COURSES}/assessments/{essay['id']}", 200)
 
 

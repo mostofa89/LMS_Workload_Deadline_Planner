@@ -82,3 +82,18 @@ def test_the_section_report_of_another_institution(campus, call, outsider):
 def test_the_dashboard_of_another_institution(campus, call, outsider):
     refused(call, outsider, *(("GET", f"{path}?student_id={campus.sam.id}", None)
                               for path in (DASHBOARD, f"{REPORTS}/workload.xlsx", f"{REPORTS}/workload.pdf")))
+
+
+# ---------------------------------------------------------------- another section
+
+
+def test_an_instructor_of_another_section(campus, call):
+    """Omar teaches at the same institution, but not this section."""
+    essay = campus.assessment()
+    request, work = ask(call, campus.sam, essay), submit(call, campus.sam, essay)
+    refused(call, campus.omar, ("GET", f"{WORK}/assessments/{essay['id']}/extensions", None),
+            ("PATCH", f"{WORK}/extensions/{request['id']}/review", {"decision": "approved"}),
+            ("PUT", f"{WORK}/assessments/{essay['id']}/late-policy", {}),
+            ("PATCH", f"{WORK}/submissions/{work['id']}/grade", {"raw_score": 1}),
+            ("PATCH", f"{WORK}/submissions/{work['id']}/waive-penalty", {"reason": "Why not"}),
+            status=403, code="PERMISSION_DENIED")
