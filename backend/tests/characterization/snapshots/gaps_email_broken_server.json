@@ -1,0 +1,58 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/password-reset/request",
+   "status": 202,
+   "body": {
+    "message": "If an account exists for that email, we've sent a reset link."
+   }
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 3>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "email.failed",
+   "category": "notification",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "password_reset email to sam@example.com",
+   "ip": null,
+   "meta": {
+    "template": "password_reset",
+    "key": "reset:<id 4>",
+    "delivered": false
+   }
+  },
+  {
+   "action": "auth.password_reset_requested",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Password reset requested",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": [
+  {
+   "to": "sam@example.com",
+   "subject": "Reset your password",
+   "body": "Use this link to reset your password. It expires in 30 minutes and works once: http://localhost:3000/reset-password#token=<token>\nIf you didn't ask for this, ignore this email.",
+   "error": "delivery_failed"
+  }
+ ]
+}

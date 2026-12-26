@@ -1,0 +1,52 @@
+{
+ "calls": [],
+ "message": [
+  {
+   "from": "noreply@example.com",
+   "to": "sam@example.com",
+   "subject": "Reset your password",
+   "text": "Use this link to reset your password. It expires in 30 minutes and works once: http://localhost:3000/reset-password#token=<token>\nIf you didn't ask for this, ignore this email.\n",
+   "html": "<!doctype html><html><body style=\"background:#f4f6fb;margin:0\"><div class=\"card\"><div class=\"brand\">Deadline X</div><h2 style=\"margin:0 0 12px;font-size:18px\">Reset your password</h2><pre>Use this link to reset your password. It expires in 30 minutes and works once: http://localhost:3000/reset-password#token=<token>\nIf you didn't ask for this, ignore this email.</pre><div class=\"footer\">Sent by Deadline X. You can manage notification channels in your profile preferences.</div></div></body></html>\n"
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 3>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "email.sent",
+   "category": "notification",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "password_reset email to sam@example.com",
+   "ip": null,
+   "meta": {
+    "template": "password_reset",
+    "key": "reset:<id 4>",
+    "delivered": true
+   }
+  },
+  {
+   "action": "auth.password_reset_requested",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Password reset requested",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": []
+}
