@@ -67,7 +67,7 @@ _HTML_STYLE = (
 
 def _html_wrapper(subject: str, text: str) -> str:
     safe_subject = escape(subject)
-    body = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    body = escape(text, quote=False)
     return (
         f"<!doctype html><html><body style=\"background:#f4f6fb;margin:0\">"
         f"<div class=\"card\"><div class=\"brand\">{get_settings().app_name}</div>"
