@@ -40,3 +40,15 @@ def test_grades_of_another_institution(campus, call, outsider):
             ("PATCH", f"{WORK}/submissions/{work['id']}/waive-penalty", {"reason": "Why not"}))
     graded = call(campus.ines, "PATCH", f"{WORK}/submissions/{work['id']}/grade", 200, json={"raw_score": 80})
     assert (graded["penalty_waived"], graded["final_score"]) == (False, 80)
+
+
+def test_discussions_of_another_institution(campus, call, outsider):
+    threads = f"{COMMUNITY}/assessments/{campus.assessment()['id']}/threads"
+    thread = call(campus.sam, "POST", threads, 201, json={"title": "Question", "body": "What counts?"})
+    replies = f"{COMMUNITY}/threads/{thread['id']}/replies"
+    reply = call(campus.ines, "POST", replies, 201, json={"body": "All of it"})
+    refused(call, outsider, ("GET", threads, None), ("POST", threads, {"title": "Hello", "body": "Hi"}),
+            ("GET", replies, None), ("POST", replies, {"body": "Hi"}),
+            ("PATCH", f"{COMMUNITY}/replies/{reply['id']}/accept", None),
+            ("PATCH", f"{COMMUNITY}/replies/{reply['id']}/moderate", {"is_moderated": True}))
+    assert call(campus.sam, "GET", replies, 200) == [reply]

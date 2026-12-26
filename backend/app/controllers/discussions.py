@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app.controllers.academics import get_assessment
 from app.controllers.exceptions import Conflict, NotFound, PermissionDenied
 from app.models import (
     Announcement,
@@ -163,12 +164,19 @@ def update_announcement(
 
 # ---- Discussion Threads & Replies ----
 
+def _get_thread(
+    db: Session, thread_id: uuid.UUID, p: Principal, missing: str = "Discussion thread not found."
+) -> tuple[DiscussionThread, Assessment]:
+    thread = db.get(DiscussionThread, thread_id)
+    if not thread:
+        raise NotFound(missing)
+    return thread, get_assessment(db, thread.assessment_id, p, missing)
+
+
 def create_thread(
     db: Session, assessment_id: uuid.UUID, data: ThreadCreate, p: Principal
 ) -> DiscussionThread:
-    assessment = db.get(Assessment, assessment_id)
-    if not assessment:
-        raise NotFound("Assessment not found.")
+    assessment = get_assessment(db, assessment_id, p)
     _can_access_assessment(db, assessment, p)
 
     thread = DiscussionThread(
@@ -186,9 +194,7 @@ def create_thread(
 def list_threads(
     db: Session, assessment_id: uuid.UUID, p: Principal
 ) -> list[DiscussionThread]:
-    assessment = db.get(Assessment, assessment_id)
-    if not assessment:
-        raise NotFound("Assessment not found.")
+    assessment = get_assessment(db, assessment_id, p)
     _can_access_assessment(db, assessment, p)
 
     return (
@@ -202,16 +208,10 @@ def list_threads(
 def create_reply(
     db: Session, thread_id: uuid.UUID, data: ReplyCreate, p: Principal
 ) -> DiscussionReply:
-    thread = db.get(DiscussionThread, thread_id)
-    if not thread:
-        raise NotFound("Discussion thread not found.")
+    thread, assessment = _get_thread(db, thread_id, p)
+    _can_access_assessment(db, assessment, p)
     if thread.is_locked:
         raise Conflict("This discussion thread is locked.")
-
-    assessment = db.get(Assessment, thread.assessment_id)
-    if not assessment:
-        raise NotFound("Assessment not found.")
-    _can_access_assessment(db, assessment, p)
 
     if data.parent_reply_id is not None:
         parent = db.get(DiscussionReply, data.parent_reply_id)
@@ -231,12 +231,7 @@ def create_reply(
 
 
 def list_replies(db: Session, thread_id: uuid.UUID, p: Principal) -> list[DiscussionReply]:
-    thread = db.get(DiscussionThread, thread_id)
-    if not thread:
-        raise NotFound("Discussion thread not found.")
-    assessment = db.get(Assessment, thread.assessment_id)
-    if not assessment:
-        raise NotFound("Assessment not found.")
+    _, assessment = _get_thread(db, thread_id, p)
     _can_access_assessment(db, assessment, p)
 
     return (
@@ -253,12 +248,7 @@ def accept_answer(
     reply = db.get(DiscussionReply, reply_id)
     if not reply:
         raise NotFound("Reply not found.")
-    thread = db.get(DiscussionThread, reply.thread_id)
-    if not thread:
-        raise NotFound("Discussion thread not found.")
-    assessment = db.get(Assessment, thread.assessment_id)
-    if not assessment:
-        raise NotFound("Assessment not found.")
+    thread, assessment = _get_thread(db, reply.thread_id, p, "Reply not found.")
 
     if p.id != thread.author_id:
         _require_moderator(db, assessment, p)
@@ -278,12 +268,7 @@ def moderate_reply(
     reply = db.get(DiscussionReply, reply_id)
     if not reply:
         raise NotFound("Reply not found.")
-    thread = db.get(DiscussionThread, reply.thread_id)
-    if not thread:
-        raise NotFound("Discussion thread not found.")
-    assessment = db.get(Assessment, thread.assessment_id)
-    if not assessment:
-        raise NotFound("Assessment not found.")
+    _, assessment = _get_thread(db, reply.thread_id, p, "Reply not found.")
 
     _require_moderator(db, assessment, p)
     reply.is_moderated = data.is_moderated
