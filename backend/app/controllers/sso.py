@@ -95,7 +95,46 @@ def _truthy(value: Any) -> bool:
 # Providers                                                                                              ||
 #==========================================================================================================
 
-class Google:
+class OidcProvider:
+    """What Google and Apple have in common: trading the code for an ID token and checking it."""
+
+    key: str
+    TOKEN_URL: str
+    JWKS_URL: str
+    ISSUERS: tuple[str, ...]
+
+    def configured(self) -> bool:
+        raise NotImplementedError
+
+    def redirect_uri(self) -> str:
+        raise NotImplementedError
+
+    def _credentials(self) -> tuple[str, str]:
+        """The client ID and the client secret."""
+        raise NotImplementedError
+
+    def _name(self, claims: dict[str, Any]) -> str:
+        """Apple sends the person's name only to the browser, on first consent (see the /return route)."""
+        return ""
+
+    def exchange(self, code: str, nonce: str) -> Identity:
+        if not self.configured():
+            raise SsoNotConfigured(self.key)
+        client_id, client_secret = self._credentials()
+        tokens = _post_token(self.TOKEN_URL, {
+            "code": code,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": self.redirect_uri(),
+            "grant_type": "authorization_code",
+        })
+        claims = _verify_id_token(str(tokens.get("id_token", "")), jwks_url=self.JWKS_URL,
+                                  audience=client_id, issuers=self.ISSUERS, nonce=nonce)
+        return Identity(self.key, str(claims["sub"]), str(claims.get("email", "")),
+                        _truthy(claims.get("email_verified")), self._name(claims))
+
+
+class Google(OidcProvider):
     key, label = "google", "Google"
     AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
     TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -123,24 +162,15 @@ class Google:
         }
         return f"{self.AUTH_URL}?{urlencode(params)}"
 
-    def exchange(self, code: str, nonce: str) -> Identity:
-        if not self.configured():
-            raise SsoNotConfigured(self.key)
-        s = get_settings()
-        tokens = _post_token(self.TOKEN_URL, {
-            "code": code,
-            "client_id": s.google_client_id,
-            "client_secret": s.google_client_secret.get_secret_value(),
-            "redirect_uri": self.redirect_uri(),
-            "grant_type": "authorization_code",
-        })
-        claims = _verify_id_token(str(tokens.get("id_token", "")), jwks_url=self.JWKS_URL,
-                                  audience=s.google_client_id, issuers=self.ISSUERS, nonce=nonce)
-        return Identity(self.key, str(claims["sub"]), str(claims.get("email", "")), _truthy(claims.get("email_verified")),
-                        str(claims.get("name", "")))
+    def _credentials(self) -> tuple[str, str]:
+        settings = get_settings()
+        return settings.google_client_id, settings.google_client_secret.get_secret_value()
+
+    def _name(self, claims: dict[str, Any]) -> str:
+        return str(claims.get("name", ""))
 
 
-class Apple:
+class Apple(OidcProvider):
     key, label = "apple", "Apple"
     AUTH_URL = "https://appleid.apple.com/auth/authorize"
     TOKEN_URL = "https://appleid.apple.com/auth/token"
@@ -182,21 +212,8 @@ class Apple:
             headers={"kid": settings.apple_key_id},
         )
 
-    def exchange(self, code: str, nonce: str) -> Identity:
-        if not self.configured():
-            raise SsoNotConfigured(self.key)
-        s = get_settings()
-        tokens = _post_token(self.TOKEN_URL, {
-            "code": code,
-            "client_id": s.apple_client_id,
-            "client_secret": self._client_secret(),
-            "redirect_uri": self.redirect_uri(),
-            "grant_type": "authorization_code",
-        })
-        claims = _verify_id_token(str(tokens.get("id_token", "")), jwks_url=self.JWKS_URL,
-                                  audience=s.apple_client_id, issuers=self.ISSUERS, nonce=nonce)
-        # Apple sends the person's name only to the browser, on first consent (see the /return route).
-        return Identity(self.key, str(claims["sub"]), str(claims.get("email", "")), _truthy(claims.get("email_verified")))
+    def _credentials(self) -> tuple[str, str]:
+        return get_settings().apple_client_id, self._client_secret()
 
 
 class Simulated:
