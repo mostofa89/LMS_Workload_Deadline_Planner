@@ -92,15 +92,14 @@ def me(db: Session, p: Principal) -> dict[str, Any]:
     profile = _own_profile(db, p, user)
     flags = ui_flags(p.capabilities)
     if user.institution_id:
-        # Derive course and calendar flags from scoped grants. Scope checks still happen on each course request.
+        # What each role allows, with its scope. The checks still happen on each request.
         caller = academic_principal(db, p)
-        flags["courses.access"] = caller.has_self("self.read") or bool(caller.scopes("course.read"))
+        flags = ui_flags(caller.caps)
         flags["calendar.access"] = (
             caller.has_self("self.read") or bool(caller.scopes("assessment.read"))
             or caller.has("exam.read") or caller.has("guardian.read_linked")
         )
         flags["terms.access"] = caller.has("term.manage")
-        flags["courses.manage"] = bool(caller.scopes("course.manage") or caller.scopes("enrollment.manage"))
     return {
         "user": profile,
         "permissions": flags,
