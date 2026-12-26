@@ -41,19 +41,6 @@ function LoginInner() {
     if (params.get("expired")) toast.info("Your session ended", { description: "Sign in again to continue." });
   }, [params]);
 
-  const forgot = async () => {
-    if (!isEmail(email)) {
-      setErrors({ email: "Enter your email first, then choose “Forgot password?”." });
-      return;
-    }
-    try {
-      const r = await authApi.requestPasswordReset(email.trim().toLowerCase());
-      toast.success("Check your inbox", { description: r.message });
-    } catch (e) {
-      toast.error(errorMessage(e, "Couldn't send a reset link."));
-    }
-  };
-
   const validate = (): boolean => {
     const next: typeof errors = {};
     if (!isEmail(email)) next.email = "Enter a valid email address.";
@@ -136,7 +123,7 @@ function LoginInner() {
         />
         <div className={a.row}>
           <Link className={a.rowNote} href="/verify-email">Have a confirmation code?</Link>
-          <button type="button" className={a.linkStrong} onClick={() => void forgot()}>Forgot password?</button>
+          <Link className={a.linkStrong} href="/reset-password">Forgot password?</Link>
         </div>
         <AuthCta busy={loading}>Sign in</AuthCta>
       </form>
@@ -154,7 +141,7 @@ function LoginInner() {
         </div>
       )}
 
-      <p className={a.switch}>New to WorkloadHub? <Link href="/register">Create an account</Link></p>
+      <p className={a.switch}>New to WorkloadHub? <Link href="/signup">Create an account</Link></p>
     </AuthShell>
   );
 }

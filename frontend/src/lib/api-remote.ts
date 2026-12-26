@@ -141,7 +141,7 @@ export function refreshSession(): Promise<boolean> {
   return refreshing;
 }
 
-async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res = await rawFetch(path, init);
   if (res.status === 401 && (await refreshSession())) res = await rawFetch(path, init);
   if (res.status === 401) listeners.forEach((fn) => fn());

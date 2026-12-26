@@ -76,6 +76,8 @@ export default function Layout({
     path.startsWith(url)
   );
 
+  const restoring = loading && !isPublic;
+
   const locked =
     !loading && !failure && !me && !isPublic;
 
@@ -92,6 +94,8 @@ export default function Layout({
   }, [client, router]);
 
   useEffect(() => {
+    // Public forms share the root AuthProvider, which already restores the session.
+    if (isPublic) return;
     let live = true;
 
     window.addEventListener(
@@ -138,7 +142,7 @@ export default function Layout({
         clear
       );
     };
-  }, [clear, router]);
+  }, [clear, router, isPublic]);
 
   useEffect(() => {
     if (path === "/login") {
@@ -196,7 +200,7 @@ export default function Layout({
     }
   }
 
-  if (loading || locked) {
+  if (restoring || locked) {
     return <p style={{ padding: 32 }}>Loading account…</p>;
   }
 

@@ -69,10 +69,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(u);
     setPermissions(me.permissions);
     // The API falls back to the student dashboard for exam controllers.
-    setNav(u.role === "exam_controller" ? me.nav.map(group => ({
+    const groups = u.role === "exam_controller" ? me.nav.map(group => ({
       ...group,
       items: group.items.filter(item => item.href !== "/dashboard"),
-    })) : me.nav);
+    })) : me.nav;
+    const items: NavGroup["items"] = [];
+    if (me.permissions["courses.access"] && u.role !== "parent") {
+      items.push({ label: "Alerts", href: "/alerts", icon: "FileClock", permission: "courses.access" });
+    }
+    if (u.role !== "student" && u.role !== "parent") {
+      items.push({ label: "Early warning", href: "/early-warning", icon: "ChartColumnBig", permission: "dashboard.access" });
+    }
+    setNav(items.length ? [...groups, { title: "Workload alerts", items }] : groups);
     return u;
   }, []);
 

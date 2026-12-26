@@ -1,3 +1,4 @@
+@scope (.lms) {
 /* Workload, alerts, projects and early warning. Loaded after account.css. */
 
 /* ---------- Shared ---------- */
@@ -165,3 +166,5 @@
   .score > i { width: 46px; }
 }
 @media (prefers-reduced-motion: reduce) { .heat-wrap { transition: none; } }
+
+}

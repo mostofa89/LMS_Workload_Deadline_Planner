@@ -1,5 +1,7 @@
 "use client";
 
+import { hasAccessToken, req } from "@/lib/api-remote";
+
 let token = "";
 
 let refreshing: Promise<number> | null = null;
@@ -75,6 +77,10 @@ export async function api<T = { message: string }>(
   method = "GET",
   body?: unknown
 ): Promise<T> {
+  // Inside the shared app shell, use its access token and single refresh queue.
+  if (hasAccessToken()) {
+    return req<T>(path, { method, body: JSON.stringify(body) });
+  }
   const before = token;
 
   let response = await send(path, method, body);
