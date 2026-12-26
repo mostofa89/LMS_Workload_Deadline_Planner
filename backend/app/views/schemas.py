@@ -79,9 +79,6 @@ class OAuthStartOut(BaseModel):
     url: str
 
 
-class MFAResetIn(BaseModel):
-    reason : str = Field(min_length = 5, max_length = 300)
-
 class LinkedIdentityOut(BaseModel):
     id: uuid.UUID
     provider: str
