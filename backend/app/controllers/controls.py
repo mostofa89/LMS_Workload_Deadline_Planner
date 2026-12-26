@@ -872,9 +872,14 @@ def complete_enrollment(db: Session, mfa_token: str, code: str, client: ClientIn
     return codes, pair
 
 
+def _authenticator_row(db: Session, user_id: uuid.UUID) -> MfaFactor | None:
+    """The user's authenticator app, whether or not its setup is confirmed."""
+    return db.scalar(select(MfaFactor).where(MfaFactor.user_id == user_id, MfaFactor.kind == "totp"))
+
+
 def totp_begin(db: Session, user: User) -> dict[str, str]:
     """Starts authenticator setup: returns the secret and an otpauth:// URI for a QR code."""
-    factor = db.scalar(select(MfaFactor).where(MfaFactor.user_id == user.id, MfaFactor.kind == "totp"))
+    factor = _authenticator_row(db, user.id)
     if factor is not None and factor.confirmed_at is not None:
         raise Conflict("An authenticator app is already set up. Remove it before adding a new one.",
                        code="MFA_ALREADY_ENROLLED")
@@ -902,7 +907,7 @@ def _new_recovery_codes(db: Session, user_id: uuid.UUID) -> list[str]:
 
 def totp_confirm(db: Session, user: User, code: str, ip: str | None) -> list[str]:
     """Finishes setup with a code from the app. Returns fresh recovery codes."""
-    factor = db.scalar(select(MfaFactor).where(MfaFactor.user_id == user.id, MfaFactor.kind == "totp"))
+    factor = _authenticator_row(db, user.id)
     if factor is None or factor.confirmed_at is not None:
         raise ValidationFailed("Start authenticator setup first.", code="MFA_SETUP_NOT_STARTED")
     if not _verify_totp(factor, normalize_code(code), utcnow()):
