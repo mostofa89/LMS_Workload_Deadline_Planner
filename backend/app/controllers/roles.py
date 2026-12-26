@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.controllers.audit import record
-from app.controllers.exceptions import Conflict, NotFound, PermissionDenied, ValidationFailed
+from app.controllers.exceptions import Conflict, NotFound, PermissionDenied, ValidationFailed, user_not_found
 from app.models import Institution, PermissionOverride, Role, User, UserRole
 
 STAFF_SIGNUP_ROLES = (
@@ -209,7 +209,7 @@ def grant_role(
     granted_capabilities: list[str] | None = None,
 ) -> UserRole:
     if target.institution_id != actor.institution_id:
-        raise NotFound("We couldn't find that user.")
+        raise user_not_found()
     scope_id = _grant_scope_id(scope_type, scope_id)
 
     role = get_role(db, actor.institution_id, role_key)

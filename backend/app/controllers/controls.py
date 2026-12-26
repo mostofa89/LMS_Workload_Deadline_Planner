@@ -27,6 +27,8 @@ from app.controllers.exceptions import (
     invalid_credentials,
     session_ended,
     signup_rejected,
+    term_not_found,
+    user_not_found,
 )
 from app.controllers.formatting import KEY_ALPHABET, human_code, normalize_code, normalize_email
 from app.controllers.notifications import send_transactional_email
@@ -1333,7 +1335,7 @@ def unlink_identity(db: Session, user: User, identity_id: uuid.UUID, ip: str | N
 def user_in_institution(db: Session, actor: Any, user_id: uuid.UUID) -> User:
     target = db.get(User, user_id)
     if target is None or target.institution_id != actor.institution_id:
-        raise NotFound("We couldn't find that user.")
+        raise user_not_found()
     return target
 
 
@@ -1365,7 +1367,7 @@ def admin_account_status(db: Session, actor: Any, email: str) -> dict[str, Any]:
     user = db.scalar(select(User).where(User.email == normalize_email(email),
                                         User.institution_id == actor.institution_id))
     if user is None:
-        raise NotFound("We couldn't find that user.")
+        raise user_not_found()
     now = utcnow()
     return {
         "user_id": user.id,
@@ -2056,7 +2058,7 @@ def _current_term(db: Session, institution_id: uuid.UUID) -> Term:
     current = next((term for term in terms if term.start_date <= today <= term.end_date), None)
     term = current or next((term for term in terms if term.start_date > today), None)
     if term is None:
-        raise NotFound("No active or upcoming term is available.", code="TERM_NOT_FOUND")
+        raise term_not_found()
     return term
 
 
@@ -2387,7 +2389,7 @@ def workload_deadline_checks(db: Session, actor: Any, term_id: uuid.UUID | None 
         terms = _open_terms(actor.institution_id, utcnow().date())
     selected = list(db.scalars(terms))
     if not selected:
-        raise NotFound("No active or upcoming term is available.", code="TERM_NOT_FOUND")
+        raise term_not_found()
     return {"terms": [{"id": str(term.id), "code": term.code, "alerts": _deadline_analysis(
         db, actor.institution_id, term, sections, actor.id if self_only else None
     )} for term in selected]}

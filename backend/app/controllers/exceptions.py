@@ -79,6 +79,14 @@ def session_ended() -> NotAuthenticated:
     return NotAuthenticated("Your session has ended. Sign in again.", code="SESSION_EXPIRED")
 
 
+def user_not_found() -> NotFound:
+    return NotFound("We couldn't find that user.")
+
+
+def term_not_found() -> NotFound:
+    return NotFound("No active or upcoming term is available.", code="TERM_NOT_FOUND")
+
+
 def invalid_code() -> AppError:
     return AppError(
         "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
