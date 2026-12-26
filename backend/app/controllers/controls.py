@@ -2111,7 +2111,8 @@ def term_heatmap(db: Session, actor: Any) -> dict:
     weeks = [_week_summary(monday, by_week[monday]) for monday in mondays]
     peak = max(range(len(weeks)), key=lambda index: weeks[index]["hours"]) if weeks else None
     return {
-        "term": {"id": str(term.id), "code": term.code, "name": term.name, "start_date": term.start_date.isoformat(), "end_date": term.end_date.isoformat()},
+        "term": {"id": str(term.id), "code": term.code, "name": term.name,
+                 "start_date": term.start_date.isoformat(), "end_date": term.end_date.isoformat()},
         "students": cells[0]["students"] if cells else 0,
         "weeks": weeks,
         "peak_week_start": weeks[peak]["week_start"] if peak is not None else None,
@@ -2391,9 +2392,12 @@ def workload_deadline_checks(db: Session, actor: Any, term_id: uuid.UUID | None 
     selected = list(db.scalars(terms))
     if not selected:
         raise term_not_found()
-    return {"terms": [{"id": str(term.id), "code": term.code, "alerts": _deadline_analysis(
-        db, actor.institution_id, term, sections, actor.id if self_only else None
-    )} for term in selected]}
+    self_id = actor.id if self_only else None
+    return {"terms": [
+        {"id": str(term.id), "code": term.code,
+         "alerts": _deadline_analysis(db, actor.institution_id, term, sections, self_id)}
+        for term in selected
+    ]}
 
 
 def scan_institution_deadlines(db: Session, institution_id: uuid.UUID) -> dict:
