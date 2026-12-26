@@ -72,6 +72,14 @@ def _login_out(response: Response, out: controls.LoginOutcome) -> schemas.LoginO
     return schemas.LoginOut(status="mfa_required", mfa_token=out.mfa_token, methods=out.mfa_methods)
 
 
+
+@identity_router.get("/signup/options")
+def signup_options_view(
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    return controls.signup_options(db)
+
+
 @identity_router.post("/signup", response_model=schemas.MessageOut, status_code=202)
 def signup_view(body: schemas.SignupIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
     controls.signup(

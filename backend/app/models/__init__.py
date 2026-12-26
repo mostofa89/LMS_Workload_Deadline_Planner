@@ -1,6 +1,28 @@
 """Public model exports."""
 
 from app.database import Base, Timestamps, UUIDPk
+from app.models.academic import (
+    Cohort,
+    Course,
+    CourseLesson,
+    CourseModule,
+    Department,
+    Enrollment,
+    Holiday,
+    LessonProgress,
+    Program,
+    Section,
+    Term,
+)
+from app.models.calendar import (
+    DueDateOverride,
+    ExamSession,
+    Milestone,
+    MilestoneDependency,
+    StudyBlock,
+)
+from app.models.course_results import Assessment, AttendanceRecord, Grade, Submission
+from app.models.effort import EffortLog, StudentEstimate, TimeEntry
 from app.models.model import (
     AdvisorAssignment,
     AuthSession,
@@ -26,6 +48,29 @@ from app.models.model import (
 )
 
 __all__ = [
+    "EffortLog",
+    "StudentEstimate",
+    "TimeEntry",
+    "DueDateOverride",
+    "ExamSession",
+    "Milestone",
+    "MilestoneDependency",
+    "StudyBlock",
+    "Assessment",
+    "AttendanceRecord",
+    "Grade",
+    "Submission",
+    "CourseLesson",
+    "LessonProgress",
+    "Department",
+    "Program",
+    "Cohort",
+    "Term",
+    "Holiday",
+    "Course",
+    "Section",
+    "Enrollment",
+    "CourseModule",
     "Base",
     "Timestamps",
     "UUIDPk",

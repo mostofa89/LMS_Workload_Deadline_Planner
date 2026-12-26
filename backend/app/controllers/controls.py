@@ -79,6 +79,7 @@ from app.models import (
     User,
     UserPreferences,
     UserRole,
+    Institution
 )
 
 RECOVERY_CODE_COUNT = 10
@@ -132,6 +133,43 @@ def registration_key_digest(raw: str) -> str:
 
 def guardian_code_digest(raw: str) -> str:
     return token_digest("guardian:" + normalize_code(raw))
+
+
+
+
+def signup_options(db: Session) -> dict[str, Any]:
+    institutions = db.scalars(
+        select(Institution)
+        .where(Institution.status == "active")
+        .order_by(Institution.name)
+        .limit(100)
+    ).all()
+
+    return {
+        "institutions": [
+            {
+                "id": str(inst.id),
+                "name": inst.name,
+                "students_open": bool(
+                    institution_setting(db, inst.id, "signup.student_open")
+                ),
+                "guardians_open": bool(
+                    institution_setting(db, inst.id, "signup.parent_open")
+                ),
+                "email_domains": list(
+                    institution_setting(
+                        db, inst.id, "signup.student_email_domains"
+                    ) or []
+                ),
+            }
+            for inst in institutions
+        ],
+        "staff_roles": sorted(
+            role for role in SIGNUP_KEY_ROLES if role != "student"
+        ),
+    }
+
+
 
 
 def issue_registration_key(
