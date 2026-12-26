@@ -4,7 +4,7 @@ import secrets
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -1801,6 +1801,11 @@ def _zone(user: User):
         return timezone.utc
 
 
+def _day_start(day: date, tz: tzinfo) -> datetime:
+    """Local midnight, in UTC."""
+    return datetime.combine(day, time.min, tzinfo=tz).astimezone(timezone.utc)
+
+
 def _monday(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
@@ -2002,10 +2007,9 @@ def _cells(db: Session, actor: Any, days: list[date], sections: set[uuid.UUID], 
     if self_only and user.id not in students:
         students[user.id] = user.preferences
 
-    local_start = datetime.combine(first, time.min, tzinfo=tz).astimezone(timezone.utc)
+    local_start, local_end = _day_start(first, tz), _day_start(last + timedelta(days=1), tz)
     # Effort spreads backward, so later deadlines can contribute to the visible days.
-    effort_end = datetime.combine(last + timedelta(days=spread), time.min, tzinfo=tz).astimezone(timezone.utc)
-    local_end = datetime.combine(last + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc)
+    effort_end = _day_start(last + timedelta(days=spread), tz)
     rows = db.execute(
         _published_assessments(actor.institution_id).where(
             AssessmentSection.section_id.in_(sections), Assessment.due_at >= local_start, Assessment.due_at < effort_end
