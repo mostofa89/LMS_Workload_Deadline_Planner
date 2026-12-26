@@ -26,7 +26,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app import database
 from app.config import Settings, get_settings
-from app.controllers import notifications
+from app.controllers import security
 from app.controllers.security import hash_password
 from app.main import app
 from app.models import Record, User
@@ -63,7 +63,7 @@ def db_factory(postgres, monkeypatch):
 
     monkeypatch.setattr(database, "SessionLocal", factory)  # app start-up seeds the built-in roles
     monkeypatch.setitem(app.dependency_overrides, database.get_db, override)
-    notifications.DEV_OUTBOX.clear()
+    security.DEV_OUTBOX.clear()
     return factory
 
 
@@ -181,7 +181,7 @@ class Recorder:
         """Compares everything recorded with `snapshots/<name>.json`."""
         self.rows(Record, "action", "category", "actor_id", "institution_id", "target_type", "target_id", "summary",
                   "ip", "meta")
-        found = {"calls": self.calls, **self.state, "emails": list(notifications.DEV_OUTBOX)}
+        found = {"calls": self.calls, **self.state, "emails": list(security.DEV_OUTBOX)}
         found = _clean(json.loads(json.dumps(found, default=str)))
         ids: dict[str, str] = {}
         content = UUID.sub(lambda m: ids.setdefault(m[0], f"<id {len(ids) + 1}>"),

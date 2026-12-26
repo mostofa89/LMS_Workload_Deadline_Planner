@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from app.controllers.clashes import term_clash_pass
+from app.controllers.balancing import term_clash_pass
 from app.database import utcnow
 from tests.features.conftest import API, make_assessment
 

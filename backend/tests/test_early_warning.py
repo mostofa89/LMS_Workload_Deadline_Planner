@@ -4,8 +4,8 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from app.controllers import controls, risk_model
-from app.controllers.roles import SYSTEM_ROLES
+from app.controllers import controls
+from app.controllers.security import SYSTEM_ROLES
 from app.database import utcnow
 from app.models import GuardianLink, Institution, RoleWorkload, UserPreferences
 
@@ -26,7 +26,7 @@ def test_private_workload_for_each_role(client, account, role):
     data = result.json()
     assert data["role"] == role and data["scoring_method"] == "xgboost_policy"
     assert data["level"] == "High" and 95 <= data["score"] <= 100
-    assert {r["signal"] for r in data["reasons"]} == set(risk_model.WORKLOAD_SIGNALS)
+    assert {r["signal"] for r in data["reasons"]} == set(controls.WORKLOAD_SIGNALS)
     assert client.get(path, headers=actor.headers).json()[0]["snapshot"] == SNAPSHOT
     assert client.get(path, headers=peer.headers).json()[0]["snapshot"] is None
 
@@ -50,10 +50,10 @@ def test_level_boundaries(score, level):
 
 
 def test_model_fallback(monkeypatch):
-    monkeypatch.setattr(risk_model, "_load", lambda *args: None)
-    assert risk_model.predict((2, 1, 1, 1, 2), None, 42, complete=True) == (
+    monkeypatch.setattr(controls, "_load_risk_model", lambda *args: None)
+    assert controls.predict_risk((2, 1, 1, 1, 2), None, 42, complete=True) == (
         100, "rules", (30, 20, 15, 20, 15))
-    assert risk_model.predict_workload((0, 0, 0, 0, 0))[:2] == (0, "rules")
+    assert controls.predict_workload_risk((0, 0, 0, 0, 0))[:2] == (0, "rules")
 
 
 def test_progress_import_scoring_and_stale_updates(client, course):
@@ -76,7 +76,7 @@ def test_progress_import_scoring_and_stale_updates(client, course):
     warning = response.json()["students"][0]
     assert warning["scoring_method"] == "xgboost_policy"
     assert warning["score"] >= 95 and warning["suggested_actions"]
-    assert {r["signal"] for r in warning["reasons"]} == set(risk_model.SIGNALS)
+    assert {r["signal"] for r in warning["reasons"]} == set(controls.RISK_SIGNALS)
     assert "grade_percent" not in response.text and "tracked_hours" not in response.text
     rows[0]["observed_at"] = (now - timedelta(hours=2)).isoformat()
     assert client.post(path, headers=course.admin.headers, json=body).status_code == 409
@@ -165,14 +165,14 @@ def test_cross_institution_sharing_denied(client, account, course, db):
 def test_outcome_model_is_tenant_and_window_specific(tmp_path, monkeypatch):
     """Exercise training and inference with synthetic labels, without touching bundled files."""
     source = tmp_path / "history.csv"
-    source.write_text(",".join((*risk_model.SIGNALS, "missed_next_14d")) + "\n"
+    source.write_text(",".join((*controls.RISK_SIGNALS, "missed_next_14d")) + "\n"
                       + "0,0,0,0,0,0\n3,1,1,1,2,1\n" * 16, encoding="utf-8")
     monkeypatch.setenv("RISK_MODEL_DIR", str(tmp_path))
-    risk_model.train(source, tmp_path / "local.ubj")
+    controls.train_risk_policy(source, tmp_path / "local.ubj")
     high = (3, 1, 1, 1, 2)
     low = (0, 0, 0, 0, 0)
-    score, method, _ = risk_model.predict(high, "local", 42, complete=True)
+    score, method, _ = controls.predict_risk(high, "local", 42, complete=True)
     assert method == "xgboost_outcomes"
-    assert score > risk_model.predict(low, "local", 42, complete=True)[0]
+    assert score > controls.predict_risk(low, "local", 42, complete=True)[0]
     for tenant, days, complete in [("remote", 42, True), ("local", 14, True), ("local", 42, False)]:
-        assert risk_model.predict(high, tenant, days, complete=complete)[1] == "xgboost_policy"
+        assert controls.predict_risk(high, tenant, days, complete=complete)[1] == "xgboost_policy"

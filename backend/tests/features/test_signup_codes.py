@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from app.controllers.notifications import DEV_OUTBOX
+from app.controllers.security import DEV_OUTBOX
 from app.models import EmailVerificationToken, RegistrationKey, User
 from tests.features.conftest import API
 

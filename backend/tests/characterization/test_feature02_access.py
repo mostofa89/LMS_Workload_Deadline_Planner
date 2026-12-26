@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import delete, func, select
 
-from app.controllers import notifications
-from app.controllers.roles import SYSTEM_ROLES, grant_role
+from app.controllers import security
+from app.controllers.security import SYSTEM_ROLES, grant_role
 from app.models import Institution, PermissionOverride, Record, RegistrationKey, Role, User, UserRole
 from tests.characterization.conftest import answer
 
@@ -131,7 +131,7 @@ def test_an_unknown_role_is_refused_and_saves_nothing(api, account, db_factory, 
     assert response.status_code == 404
     assert response.json() == {"error": "We couldn't find that role.", "code": "ROLE_NOT_FOUND"}
     assert saved() == before
-    assert not notifications.DEV_OUTBOX
+    assert not security.DEV_OUTBOX
 
 
 def test_built_in_roles_are_created_on_first_use(institution, db):

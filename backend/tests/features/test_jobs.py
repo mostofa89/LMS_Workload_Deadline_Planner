@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app import database, jobs
 from app.config import get_settings
-from app.controllers import ml, ml_models
+from app.controllers import predictions
 from app.controllers.security import hash_password
 from app.database import utcnow
 from app.models import AuthSession, JobRun, ModelVersion, NotificationDelivery, ReportExport, UserRole
@@ -70,9 +70,9 @@ def test_a_scheduled_assessment_is_published_and_a_waiting_report_is_built(clien
 
 def test_queued_training_is_done_once(client, world, db, monkeypatch, tmp_path):
     monkeypatch.setattr(get_settings(), "model_dir", str(tmp_path))
-    monkeypatch.setattr(ml, "TRAINERS", {task: ml.TRAINERS[task] for task in ("deadline_miss", "grading")})
-    real = ml_models.train_model
-    monkeypatch.setattr(ml_models, "train_model", lambda db, task, by: real(db, task, by, rows=300, fast=True))
+    monkeypatch.setattr(predictions, "TRAINERS", {task: predictions.TRAINERS[task] for task in ("deadline_miss", "grading")})
+    real = predictions.train_model
+    monkeypatch.setattr(predictions, "train_model", lambda db, task, by: real(db, task, by, rows=300, fast=True))
     assert client.post(f"{API}/app/ml/retrain", headers=world.h(world.admin)).status_code == 200
     assert jobs.train_queued_models() == 2
     assert jobs.train_queued_models() == 0

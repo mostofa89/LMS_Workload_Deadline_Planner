@@ -8,7 +8,7 @@ import pyotp
 import pytest
 from sqlalchemy import select
 
-from app.controllers import notifications
+from app.controllers import security
 from app.models import AuthSession, LoginThrottle, Role, User
 from tests.characterization.conftest import PASSWORD, answer
 
@@ -17,7 +17,7 @@ NEW_PASSWORD = "Battery-Staple-77"
 
 def emailed(pattern: str) -> str:
     """The code or link in the newest email."""
-    return re.search(pattern, notifications.DEV_OUTBOX[-1]["body"])[1]
+    return re.search(pattern, security.DEV_OUTBOX[-1]["body"])[1]
 
 
 def login(api, name, password=PASSWORD):

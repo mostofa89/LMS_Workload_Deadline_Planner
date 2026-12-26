@@ -8,7 +8,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from app.controllers.roles import SYSTEM_ROLES
+from app.controllers.security import SYSTEM_ROLES
 from app.models import Assessment, Course, Enrollment, Section, Term, User, UserPreferences
 from tests.characterization.conftest import answer
 

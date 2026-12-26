@@ -12,9 +12,7 @@ from sqlalchemy import select
 
 from app import database
 from app.config import get_settings
-from app.controllers.escalations import run_escalations
-from app.controllers.report_exports import to_xlsx
-from app.controllers.risk import advisor_risk_review
+from app.controllers.analytics import advisor_risk_review, run_escalations, to_xlsx
 from app.database import utcnow
 from app.models import EscalationAlert, Record, Submission, UserPreferences
 from tests.features.conftest import API, make_assessment, make_user

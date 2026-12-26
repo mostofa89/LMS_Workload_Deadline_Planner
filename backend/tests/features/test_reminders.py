@@ -7,8 +7,8 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from app.controllers import notifications
-from app.controllers.reminders import notify, process_deliveries
+from app.controllers import security
+from app.controllers.dashboard import notify, process_deliveries
 from app.database import utcnow
 from app.models import Notification, NotificationDelivery, UserPreferences
 from tests.features.conftest import API
@@ -18,8 +18,8 @@ ESSAY = {"title": "Essay", "course": "CSE470"}
 
 @pytest.fixture(autouse=True)
 def outbox():
-    notifications.DEV_OUTBOX.clear()
-    return notifications.DEV_OUTBOX
+    security.DEV_OUTBOX.clear()
+    return security.DEV_OUTBOX
 
 
 def test_a_notification_is_sent_once_and_only_its_owner_changes_it(client, world, db, outbox):
@@ -40,7 +40,7 @@ def test_a_notification_is_sent_once_and_only_its_owner_changes_it(client, world
 
 
 def test_a_failing_mail_server_is_tried_again_and_then_given_up(world, db, monkeypatch):
-    monkeypatch.setattr("app.controllers.reminders.deliver_email", lambda *a, **k: False)
+    monkeypatch.setattr("app.controllers.dashboard.deliver_email", lambda *a, **k: False)
     notify(db, world.student, "grade_posted", ESSAY)
     mail, now = db.scalar(select(NotificationDelivery)), utcnow()
     for attempt in range(1, 6):
@@ -51,7 +51,7 @@ def test_a_failing_mail_server_is_tried_again_and_then_given_up(world, db, monke
 
 def test_retry_waits_for_backoff_then_stops_after_success(world, db, monkeypatch):
     outcomes = iter([False, True])
-    monkeypatch.setattr("app.controllers.reminders.deliver_email", lambda *a, **k: next(outcomes))
+    monkeypatch.setattr("app.controllers.dashboard.deliver_email", lambda *a, **k: next(outcomes))
     now = utcnow()
     note = notify(db, world.student, "grade_posted", ESSAY, now=now)
     mail = db.scalar(select(NotificationDelivery).where(NotificationDelivery.notification_id == note.id))

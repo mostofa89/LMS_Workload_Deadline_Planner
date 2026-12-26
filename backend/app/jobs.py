@@ -19,15 +19,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import database
-from app.controllers import ml_models
+from app.controllers import predictions
 from app.controllers.administration import retention_cleanup
+from app.controllers.analytics import advisor_risk_review, build_report_in_background, run_escalations
 from app.controllers.assessments import publish_scheduled
-from app.controllers.clashes import term_clash_pass
+from app.controllers.balancing import term_clash_pass
 from app.controllers.community import send_scheduled_announcements
-from app.controllers.escalations import run_escalations
-from app.controllers.reminders import process_deliveries, send_deadline_reminders, send_digests
-from app.controllers.report_exports import build_report_in_background
-from app.controllers.risk import advisor_risk_review
+from app.controllers.dashboard import process_deliveries, send_deadline_reminders, send_digests
 from app.database import utcnow
 from app.models import Institution, JobRun, ReportExport
 
@@ -93,7 +91,7 @@ def train_queued_models() -> int:
             run.status, run.started_at = "running", utcnow()
             db.commit()
             try:
-                version = ml_models.train_model(db, run.detail["task"], uuid.UUID(run.detail["actor_id"]))
+                version = predictions.train_model(db, run.detail["task"], uuid.UUID(run.detail["actor_id"]))
                 run.status, run.detail = "succeeded", {**run.detail, "version": version.version}
             except Exception as exc:
                 db.rollback()

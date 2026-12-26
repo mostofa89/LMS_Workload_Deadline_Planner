@@ -7,7 +7,7 @@ import smtplib
 import pytest
 
 from app.config import get_settings
-from app.controllers import notifications
+from app.controllers import security
 from app.models import Record
 
 
@@ -72,7 +72,7 @@ def test_how_the_server_is_reached(api, person, server, monkeypatch, settings, e
         monkeypatch.setattr(get_settings(), name, value)
     ask_for_a_reset(api, person)
     assert server.log[:-2] == expected and server.log[-1] == "quit"
-    assert not notifications.DEV_OUTBOX
+    assert not security.DEV_OUTBOX
 
 
 def test_a_message(api, person, server):
@@ -96,5 +96,5 @@ def test_a_failure_in_production_keeps_nothing(api, person, server, monkeypatch,
     monkeypatch.setattr(get_settings(), "env", "production")
     monkeypatch.setattr(get_settings(), "smtp_host", host)
     ask_for_a_reset(api, person)
-    assert not notifications.DEV_OUTBOX
+    assert not security.DEV_OUTBOX
     assert [r.meta["delivered"] for r in db.query(Record).filter_by(action="email.failed")] == [False]

@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app import worker
-from app.controllers import controls, risk_model
+from app.controllers import controls
 from app.models import (
     Assessment,
     Course,
@@ -206,14 +206,14 @@ def test_a_workload_without_any_role(api, account, db):
 
 
 def test_training_data(tmp_path):
-    rows, labels = risk_model._training_data(None)
+    rows, labels = controls._risk_training_data(None)
     assert (len(rows), min(labels), max(labels)) == (6464, 0, 100)
     source = tmp_path / "history.csv"
 
     def read(*lines):
         with source.open("w", newline="") as stream:
-            csv.writer(stream).writerows([(*risk_model.SIGNALS, "missed_next_14d"), *lines])
-        return risk_model._training_data(source)
+            csv.writer(stream).writerows([(*controls.RISK_SIGNALS, "missed_next_14d"), *lines])
+        return controls._risk_training_data(source)
 
     good, bad = (1, 0.5, 0, 1, 2, 1), (0, 0, 0, 0, 0, 0)
     assert read(good, bad) == ([[1, 0.5, 0, 1, 2], [0, 0, 0, 0, 0]], [1, 0])

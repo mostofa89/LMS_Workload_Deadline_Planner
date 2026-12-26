@@ -7,8 +7,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
-from app.controllers import risk_model
-from app.controllers.roles import SYSTEM_ROLES
+from app.controllers import controls
+from app.controllers.security import SYSTEM_ROLES
 from app.models import AdvisorAssignment, AssessmentProgress, Role, RoleWorkload, UserRole, WarningShare
 from tests.characterization.conftest import answer
 
@@ -76,7 +76,7 @@ def test_wording_when_a_trained_model_gives_the_score(api, course, monkeypatch):
         observe(course, course.alice, "A1", -10, submitted=-1, extension_requests=1)]})
 
     def reasons(*impacts):
-        monkeypatch.setattr(risk_model, "predict", lambda *_, **__: (12, "xgboost_outcomes", impacts))
+        monkeypatch.setattr(controls, "predict_risk", lambda *_, **__: (12, "xgboost_outcomes", impacts))
         return api(course.alice, "GET", f"{WARNING}/students").json()["students"][0]["reasons"]
 
     assert reasons(0, 0, 0, 0, 5) == [

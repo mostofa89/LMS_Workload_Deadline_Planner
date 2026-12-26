@@ -10,7 +10,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.config import get_settings
-from app.controllers import calendar_providers as providers
+from app.controllers import calendar
 from app.controllers.security import decode_jwt_token, decrypt
 from app.models import CalendarConnection
 from tests.features.conftest import API, make_assessment
@@ -50,11 +50,11 @@ def google(monkeypatch):
         calls.append(f"{request.method} {request.url.path}")
         if request.url.path == "/token":
             return httpx.Response(
-                200, json={"refresh_token": "r1", "access_token": "a1", "scope": providers.GOOGLE_CALENDAR_SCOPE}
+                200, json={"refresh_token": "r1", "access_token": "a1", "scope": calendar.GOOGLE_CALENDAR_SCOPE}
             )
         return httpx.Response(200, json={"id": f"g-{len(calls)}"})
 
-    monkeypatch.setattr(providers, "oauth_transport", httpx.MockTransport(answer))
+    monkeypatch.setattr(calendar, "oauth_transport", httpx.MockTransport(answer))
     monkeypatch.setattr(get_settings(), "google_client_id", "id")
     monkeypatch.setattr(get_settings(), "google_client_secret", SecretStr("secret"))
     return calls

@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.controllers.reminders import send_digests
+from app.controllers.dashboard import send_digests
 from app.database import utcnow
 from app.models import DeadlineChangeRequest, Notification, Record, UserPreferences
 from tests.features.conftest import API, make_assessment

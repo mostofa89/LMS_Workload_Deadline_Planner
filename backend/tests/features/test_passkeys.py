@@ -15,11 +15,10 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import select, update
 
 from app.config import get_settings
-from app.controllers.notifications import DEV_OUTBOX
-from app.controllers.security import hash_password
+from app.controllers.security import DEV_OUTBOX, hash_password
 from app.database import utcnow
 from app.models import AuthSession, Record, WebauthnChallenge
-from app.views.helpers import REFRESH_COOKIE
+from app.views.views import REFRESH_COOKIE
 from tests.features.conftest import API
 
 

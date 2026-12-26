@@ -7,16 +7,16 @@ from __future__ import annotations
 
 import argparse
 
-from app.controllers import ml
-from app.controllers.ml_models import activate_models
+from app.controllers import predictions
+from app.controllers.predictions import activate_models
 from app.database import SessionLocal
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("tasks", nargs="*", help=f"any of: {', '.join(ml.TRAINERS)} (default: all)")
-    tasks = parser.parse_args().tasks or list(ml.TRAINERS)
-    unknown = [task for task in tasks if task not in ml.TRAINERS]
+    parser.add_argument("tasks", nargs="*", help=f"any of: {', '.join(predictions.TRAINERS)} (default: all)")
+    tasks = parser.parse_args().tasks or list(predictions.TRAINERS)
+    unknown = [task for task in tasks if task not in predictions.TRAINERS]
     if unknown:
         parser.error(f"unknown model: {', '.join(unknown)}")
     with SessionLocal() as db:

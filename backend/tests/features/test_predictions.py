@@ -7,8 +7,8 @@ from datetime import timedelta
 import pytest
 
 from app.config import get_settings
-from app.controllers import ml, model_chat
-from app.controllers.ml_models import activate_models, train_model
+from app.controllers import predictions
+from app.controllers.predictions import activate_models, train_model
 from app.database import utcnow
 from tests.features.conftest import API, make_assessment, make_user
 
@@ -18,7 +18,7 @@ def own_folder_and_no_chat_model(monkeypatch, tmp_path):
     """Trained models go to a temporary folder, and no question leaves for a chat model on this computer."""
     monkeypatch.setattr(get_settings(), "model_dir", str(tmp_path))
     monkeypatch.setattr(get_settings(), "chat_provider", "none")
-    monkeypatch.setattr(ml, "_cache", {})
+    monkeypatch.setattr(predictions, "_cache", {})
 
 
 ROLE_USERS = {
@@ -111,7 +111,7 @@ def test_model_chat_falls_back_to_rules_and_uses_engine(client, world, db, monke
         json={"messages": [{"role": "user", "content": "Which should I start first?"}]},
     ).json()
     assert answer["source"] == "rules" and "Essay" in answer["answer"]
-    monkeypatch.setattr(model_chat, "chat", lambda system, history: "Start the Essay." if "Essay" in system else "?")
+    monkeypatch.setattr(predictions, "chat", lambda system, history: "Start the Essay." if "Essay" in system else "?")
     answer = client.post(
         f"{API}/app/ml/student/chat", headers=h, json={"messages": [{"role": "user", "content": "What first?"}]}
     ).json()

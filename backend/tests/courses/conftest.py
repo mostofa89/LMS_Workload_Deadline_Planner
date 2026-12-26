@@ -15,19 +15,7 @@ from sqlalchemy.orm import Session
 from app.controllers.controls import create_session
 from app.database import get_db, utcnow
 from app.main import app
-from app.models import (
-    Cohort,
-    Course,
-    Department,
-    Enrollment,
-    Institution,
-    Program,
-    Role,
-    Section,
-    Term,
-    User,
-    UserRole,
-)
+from app.models import Cohort, Course, Department, Enrollment, Institution, Program, Role, Section, Term, User, UserRole
 from tests.postgres import temporary_server
 
 

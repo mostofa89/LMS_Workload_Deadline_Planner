@@ -8,63 +8,8 @@ from collections.abc import Callable
 
 from fastapi import APIRouter, FastAPI, Response, status
 
-from app.views import (
-    academic_schemas,
-    administration_routes,
-    advising_routes,
-    analytics_routes,
-    assessment_routes,
-    assignment_routes,
-    assignment_schemas,
-    balancing_routes,
-    calendar_routes,
-    calendar_sync_routes,
-    calendar_sync_schemas,
-    clash_routes,
-    community_routes,
-    course_routes,
-    course_schemas,
-    dashboard_routes,
-    dashboard_schemas,
-    discussions_routes,
-    discussions_schemas,
-    escalation_routes,
-    escalation_schemas,
-    estimate_routes,
-    estimate_schemas,
-    exam_routes,
-    extension_request_routes,
-    extension_routes,
-    extension_schemas,
-    kanban_routes,
-    message_routes,
-    milestone_routes,
-    milestone_schemas,
-    parent_summary_routes,
-    planner_routes,
-    planner_schemas,
-    prediction_routes,
-    profile_routes,
-    profile_schemas,
-    project_group_routes,
-    reminder_routes,
-    report_export_routes,
-    report_export_schemas,
-    reports_routes,
-    risk_routes,
-    role_permission_routes,
-    schemas,
-    settings_routes,
-    settings_schemas,
-    signup_code_routes,
-    student_workload_routes,
-    submission_routes,
-    submission_schemas,
-    ticket_routes,
-    time_tracking_routes,
-    views,
-)
-from app.views.academic_routes import AcademicRoute
+from app.views import schemas, views
+from app.views.views import AcademicRoute
 
 
 # Identity
@@ -482,52 +427,52 @@ workload_router.include_router(warnings_router)
 academic_router = APIRouter(prefix="/academics", tags=["academics", "F5 assessments"])
 academic_router.add_api_route(
     "/courses",
-    assessment_routes.post_course,
+    views.post_course,
     methods=["POST"],
-    response_model=academic_schemas.CourseOut,
+    response_model=schemas.AcademicCourseOut,
     status_code=status.HTTP_201_CREATED,
 )
 academic_router.add_api_route(
     "/courses",
-    assessment_routes.get_courses,
+    views.get_courses,
     methods=["GET"],
-    response_model=list[academic_schemas.CourseOut],
+    response_model=list[schemas.AcademicCourseOut],
 )
 academic_router.add_api_route(
     "/courses/{course_id}/sections",
-    assessment_routes.post_section,
+    views.post_section,
     methods=["POST"],
-    response_model=academic_schemas.SectionOut,
+    response_model=schemas.AcademicSectionOut,
     status_code=201,
 )
 academic_router.add_api_route(
     "/sections/{section_id}/enrollments",
-    assessment_routes.post_enrollment,
+    views.post_enrollment,
     methods=["POST"],
     status_code=201,
 )
 academic_router.add_api_route(
     "/sections/{section_id}/assessments",
-    assessment_routes.post_assessment,
+    views.post_assessment,
     methods=["POST"],
-    response_model=academic_schemas.AssessmentOut,
+    response_model=schemas.AssessmentOut,
     status_code=201,
 )
 academic_router.add_api_route(
     "/sections/{section_id}/assessments",
-    assessment_routes.get_assessments,
+    views.get_assessments,
     methods=["GET"],
-    response_model=list[academic_schemas.AssessmentOut],
+    response_model=list[schemas.AssessmentOut],
 )
 academic_router.add_api_route(
     "/assessments/{assessment_id}",
-    assessment_routes.patch_assessment,
+    views.patch_assessment,
     methods=["PATCH"],
-    response_model=academic_schemas.AssessmentOut,
+    response_model=schemas.AssessmentOut,
 )
 academic_router.add_api_route(
     "/assessments/{assessment_id}",
-    assessment_routes.remove_assessment,
+    views.remove_assessment,
     methods=["DELETE"],
     response_model=schemas.MessageOut,
 )
@@ -537,53 +482,53 @@ academic_router.add_api_route(
 extension_router = APIRouter(prefix="/academics", tags=["F7 extensions", "F8 late policy"])
 extension_router.add_api_route(
     "/assessments/{assessment_id}/extensions",
-    extension_routes.post_extension,
+    views.post_extension,
     methods=["POST"],
-    response_model=extension_schemas.ExtensionRequestOut,
+    response_model=schemas.ExtensionRequestOut,
     status_code=status.HTTP_201_CREATED,
 )
 extension_router.add_api_route(
     "/extensions/me",
-    extension_routes.get_my_extensions,
+    views.get_my_extensions,
     methods=["GET"],
-    response_model=list[extension_schemas.ExtensionRequestOut],
+    response_model=list[schemas.ExtensionRequestOut],
 )
 extension_router.add_api_route(
     "/assessments/{assessment_id}/extensions",
-    extension_routes.get_assessment_extensions,
+    views.get_assessment_extensions,
     methods=["GET"],
-    response_model=list[extension_schemas.ExtensionRequestOut],
+    response_model=list[schemas.ExtensionRequestOut],
 )
 extension_router.add_api_route(
     "/extensions/{request_id}/review",
-    extension_routes.patch_extension_review,
+    views.patch_extension_review,
     methods=["PATCH"],
-    response_model=extension_schemas.ExtensionRequestOut,
+    response_model=schemas.ExtensionRequestOut,
 )
 extension_router.add_api_route(
     "/assessments/{assessment_id}/late-policy",
-    extension_routes.put_late_policy,
+    views.put_late_policy,
     methods=["PUT"],
-    response_model=extension_schemas.LatePolicyOut,
+    response_model=schemas.LatePolicyOut,
 )
 extension_router.add_api_route(
     "/assessments/{assessment_id}/submissions",
-    extension_routes.post_submission,
+    views.post_submission,
     methods=["POST"],
-    response_model=extension_schemas.SubmissionOut,
+    response_model=schemas.SubmissionOut,
     status_code=status.HTTP_201_CREATED,
 )
 extension_router.add_api_route(
     "/submissions/{submission_id}/grade",
-    extension_routes.patch_grade,
+    views.patch_grade,
     methods=["PATCH"],
-    response_model=extension_schemas.SubmissionOut,
+    response_model=schemas.SubmissionOut,
 )
 extension_router.add_api_route(
     "/submissions/{submission_id}/waive-penalty",
-    extension_routes.patch_waive_penalty,
+    views.patch_waive_penalty,
     methods=["PATCH"],
-    response_model=extension_schemas.SubmissionOut,
+    response_model=schemas.SubmissionOut,
 )
 
 
@@ -591,9 +536,9 @@ extension_router.add_api_route(
 dashboard_router = APIRouter(prefix="/dashboard", tags=["F11 dashboard"])
 dashboard_router.add_api_route(
     "/me",
-    dashboard_routes.get_my_dashboard,
+    views.get_my_dashboard,
     methods=["GET"],
-    response_model=dashboard_schemas.PersonalDashboardOut,
+    response_model=schemas.PersonalDashboardOut,
 )
 
 
@@ -601,90 +546,90 @@ dashboard_router.add_api_route(
 discussions_router = APIRouter(prefix="/community", tags=["F20 announcements & discussions"])
 discussions_router.add_api_route(
     "/announcements",
-    discussions_routes.post_announcement,
+    views.post_announcement,
     methods=["POST"],
-    response_model=discussions_schemas.AnnouncementOut,
+    response_model=schemas.AnnouncementOut,
     status_code=status.HTTP_201_CREATED,
 )
 discussions_router.add_api_route(
     "/announcements",
-    discussions_routes.get_announcements,
+    views.get_announcements,
     methods=["GET"],
-    response_model=list[discussions_schemas.AnnouncementOut],
+    response_model=list[schemas.AnnouncementOut],
 )
 discussions_router.add_api_route(
     "/announcements/{announcement_id}",
-    discussions_routes.patch_announcement,
+    views.patch_announcement,
     methods=["PATCH"],
-    response_model=discussions_schemas.AnnouncementOut,
+    response_model=schemas.AnnouncementOut,
 )
 discussions_router.add_api_route(
     "/assessments/{assessment_id}/threads",
-    discussions_routes.post_thread,
+    views.post_thread,
     methods=["POST"],
-    response_model=discussions_schemas.ThreadOut,
+    response_model=schemas.ThreadOut,
     status_code=status.HTTP_201_CREATED,
 )
 discussions_router.add_api_route(
     "/assessments/{assessment_id}/threads",
-    discussions_routes.get_threads,
+    views.get_threads,
     methods=["GET"],
-    response_model=list[discussions_schemas.ThreadOut],
+    response_model=list[schemas.ThreadOut],
 )
 discussions_router.add_api_route(
     "/threads/{thread_id}/replies",
-    discussions_routes.post_reply,
+    views.post_reply,
     methods=["POST"],
-    response_model=discussions_schemas.ReplyOut,
+    response_model=schemas.ReplyOut,
     status_code=status.HTTP_201_CREATED,
 )
 discussions_router.add_api_route(
     "/threads/{thread_id}/replies",
-    discussions_routes.get_replies,
+    views.get_replies,
     methods=["GET"],
-    response_model=list[discussions_schemas.ReplyOut],
+    response_model=list[schemas.ReplyOut],
 )
 discussions_router.add_api_route(
     "/replies/{reply_id}/accept",
-    discussions_routes.patch_accept_answer,
+    views.patch_accept_answer,
     methods=["PATCH"],
-    response_model=discussions_schemas.ReplyOut,
+    response_model=schemas.ReplyOut,
 )
 discussions_router.add_api_route(
     "/replies/{reply_id}/moderate",
-    discussions_routes.patch_moderate_reply,
+    views.patch_moderate_reply,
     methods=["PATCH"],
-    response_model=discussions_schemas.ReplyOut,
+    response_model=schemas.ReplyOut,
 )
 
 
 # Reports
 reports_router = APIRouter(prefix="/reports", tags=["F23 report exports"])
-reports_router.add_api_route("/workload.xlsx", reports_routes.download_workload_xlsx, methods=["GET"])
-reports_router.add_api_route("/workload.pdf", reports_routes.download_workload_pdf, methods=["GET"])
+reports_router.add_api_route("/workload.xlsx", views.download_workload_xlsx, methods=["GET"])
+reports_router.add_api_route("/workload.pdf", views.download_workload_pdf, methods=["GET"])
 reports_router.add_api_route(
     "/sections/{section_id}/submissions.xlsx",
-    reports_routes.download_section_submissions_xlsx,
+    views.download_section_submissions_xlsx,
     methods=["GET"],
 )
 
 
 # Profile
 profile_router = APIRouter()
-profile_router.add_api_route("/app/me", profile_routes.me, methods=["GET"], tags=["F03 profile"])
-profile_router.add_api_route("/me", profile_routes.update_profile, methods=["PATCH"], tags=["F03 profile"])
+profile_router.add_api_route("/app/me", views.my_profile, name="me", methods=["GET"], tags=["F03 profile"])
+profile_router.add_api_route("/me", views.update_profile, methods=["PATCH"], tags=["F03 profile"])
 profile_router.add_api_route(
     "/me/preferences",
-    profile_routes.get_preferences,
+    views.get_preferences,
     methods=["GET"],
-    response_model=profile_schemas.PreferencesModel,
+    response_model=schemas.PreferencesModel,
     tags=["F03 profile"],
 )
 profile_router.add_api_route(
     "/me/preferences",
-    profile_routes.save_preferences,
+    views.save_preferences,
     methods=["PUT"],
-    response_model=profile_schemas.PreferencesModel,
+    response_model=schemas.PreferencesModel,
     tags=["F03 profile"],
 )
 
@@ -693,164 +638,165 @@ profile_router.add_api_route(
 course_router = APIRouter()
 course_router.add_api_route(
     "/departments",
-    course_routes.departments,
+    views.departments,
     methods=["GET"],
-    response_model=list[course_schemas.DepartmentOut],
+    response_model=list[schemas.DepartmentOut],
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/cohorts",
-    course_routes.cohorts,
+    views.cohorts,
     methods=["GET"],
-    response_model=list[course_schemas.CohortOut],
+    response_model=list[schemas.CohortOut],
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/terms",
-    course_routes.terms,
+    views.terms,
     methods=["GET"],
-    response_model=list[course_schemas.TermOut],
+    response_model=list[schemas.TermOut],
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/terms",
-    course_routes.create_term,
+    views.create_term,
     methods=["POST"],
-    response_model=course_schemas.TermOut,
+    response_model=schemas.TermOut,
     status_code=201,
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/terms/{term_id}",
-    course_routes.update_term,
+    views.update_term,
     methods=["PATCH"],
-    response_model=course_schemas.TermOut,
+    response_model=schemas.TermOut,
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/terms/{term_id}/archive",
-    course_routes.archive_term,
+    views.archive_term,
     methods=["POST"],
-    response_model=course_schemas.TermOut,
+    response_model=schemas.TermOut,
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/holidays",
-    course_routes.create_holiday,
+    views.create_holiday,
     methods=["POST"],
-    response_model=course_schemas.HolidayOut,
+    response_model=schemas.HolidayOut,
     status_code=201,
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/holidays/{holiday_id}",
-    course_routes.delete_holiday,
+    views.delete_holiday,
     methods=["DELETE"],
     status_code=204,
     tags=["F04 courses"],
 )
-course_router.add_api_route("/app/terms", course_routes.terms_overview, methods=["GET"], tags=["F04 courses"])
-course_router.add_api_route("/app/semester", course_routes.semester, methods=["GET"], tags=["F04 courses"])
+course_router.add_api_route("/app/terms", views.terms_overview, methods=["GET"], tags=["F04 courses"])
+course_router.add_api_route("/app/semester", views.semester, methods=["GET"], tags=["F04 courses"])
 course_router.add_api_route(
     "/courses",
-    course_routes.courses,
+    views.course_list,
+    name="courses",
     methods=["GET"],
-    response_model=list[course_schemas.CourseOut],
+    response_model=list[schemas.CourseOut],
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/courses",
-    course_routes.create_course,
+    views.create_course,
     methods=["POST"],
-    response_model=course_schemas.CourseOut,
+    response_model=schemas.CourseOut,
     status_code=201,
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/courses/{course_id}/sections",
-    course_routes.create_section,
+    views.create_section,
     methods=["POST"],
-    response_model=course_schemas.SectionOut,
+    response_model=schemas.SectionOut,
     status_code=201,
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/sections/{section_id}/roster",
-    course_routes.roster,
+    views.roster,
     methods=["GET"],
-    response_model=list[course_schemas.RosterRow],
+    response_model=list[schemas.RosterRow],
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/sections/{section_id}/enrollments",
-    course_routes.enroll,
+    views.enroll,
     methods=["POST"],
     status_code=201,
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/sections/{section_id}/enrollments/{student_id}",
-    course_routes.drop,
+    views.drop,
     methods=["DELETE"],
     status_code=204,
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/sections/{section_id}/enrollments/import",
-    course_routes.import_roster,
+    views.import_roster,
     methods=["POST"],
-    response_model=course_schemas.ImportReport,
+    response_model=schemas.ImportReport,
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/sections/{section_id}/staff",
-    course_routes.staff,
+    views.staff,
     methods=["GET"],
-    response_model=list[course_schemas.StaffRow],
+    response_model=list[schemas.StaffRow],
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/sections/{section_id}/staff",
-    course_routes.set_staff,
+    views.set_staff,
     methods=["PUT"],
-    response_model=course_schemas.StaffRow,
+    response_model=schemas.StaffRow,
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/sections/{section_id}/staff/{user_id}",
-    course_routes.remove_staff,
+    views.remove_staff,
     methods=["DELETE"],
     status_code=204,
     tags=["F04 courses"],
 )
-course_router.add_api_route("/app/courses", course_routes.my_courses, methods=["GET"], tags=["F04 courses"])
+course_router.add_api_route("/app/courses", views.my_courses, methods=["GET"], tags=["F04 courses"])
 course_router.add_api_route(
     "/app/course-catalog",
-    course_routes.course_catalog,
+    views.course_catalog,
     methods=["GET"],
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/app/courses/{section_id}",
-    course_routes.course_detail,
+    views.course_detail,
     methods=["GET"],
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/app/courses/{section_id}/enroll",
-    course_routes.self_enroll,
+    views.self_enroll,
     methods=["POST"],
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/app/courses/{section_id}/modules",
-    course_routes.course_modules,
+    views.course_modules,
     methods=["GET"],
     tags=["F04 courses"],
 )
 course_router.add_api_route(
     "/app/lessons/{lesson_id}/complete",
-    course_routes.complete_lesson,
+    views.complete_lesson,
     methods=["POST"],
     tags=["F04 courses"],
 )
@@ -858,31 +804,31 @@ course_router.add_api_route(
 
 # Calendar
 calendar_router = APIRouter(tags=["F06 calendar"])
-calendar_router.add_api_route("/app/calendar-events", calendar_routes.calendar_events, methods=["GET"])
-calendar_router.add_api_route("/calendar/export.ics", calendar_routes.calendar_ics, methods=["GET"])
+calendar_router.add_api_route("/app/calendar-events", views.calendar_events, methods=["GET"])
+calendar_router.add_api_route("/calendar/export.ics", views.calendar_ics, methods=["GET"])
 
 
 # Estimate
 estimate_router = APIRouter(route_class=AcademicRoute)
 estimate_router.add_api_route(
     "/assessments/{assessment_id}/my-estimate",
-    estimate_routes.my_estimate,
+    views.my_estimate,
     methods=["GET"],
-    response_model=estimate_schemas.MyEstimateOut,
+    response_model=schemas.MyEstimateOut,
     tags=["F10 estimation"],
 )
 estimate_router.add_api_route(
     "/assessments/{assessment_id}/my-estimate",
-    estimate_routes.set_my_estimate,
+    views.set_my_estimate,
     methods=["PUT"],
-    response_model=estimate_schemas.MyEstimateOut,
+    response_model=schemas.MyEstimateOut,
     tags=["F10 estimation"],
 )
 estimate_router.add_api_route(
     "/assessments/{assessment_id}/estimates/summary",
-    estimate_routes.estimate_summary,
+    views.estimate_summary,
     methods=["GET"],
-    response_model=estimate_schemas.EstimateSummaryOut,
+    response_model=schemas.EstimateSummaryOut,
     tags=["F10 estimation"],
 )
 
@@ -891,24 +837,24 @@ estimate_router.add_api_route(
 milestone_router = APIRouter(route_class=AcademicRoute)
 milestone_router.add_api_route(
     "/assessments/{assessment_id}/milestones",
-    milestone_routes.milestones,
+    views.milestones,
     methods=["GET"],
-    response_model=list[milestone_schemas.MilestoneOut],
+    response_model=list[schemas.MilestoneOut],
     tags=["F09 milestones"],
 )
 milestone_router.add_api_route(
     "/assessments/{assessment_id}/milestones",
-    milestone_routes.add_milestone,
+    views.add_milestone,
     methods=["POST"],
-    response_model=list[milestone_schemas.MilestoneOut],
+    response_model=list[schemas.MilestoneOut],
     status_code=201,
     tags=["F09 milestones"],
 )
 milestone_router.add_api_route(
     "/milestones/{milestone_id}",
-    milestone_routes.edit_milestone,
+    views.edit_milestone,
     methods=["PUT"],
-    response_model=list[milestone_schemas.MilestoneOut],
+    response_model=list[schemas.MilestoneOut],
     tags=["F09 milestones"],
 )
 
@@ -917,43 +863,43 @@ milestone_router.add_api_route(
 reminder_router = APIRouter(route_class=AcademicRoute)
 reminder_router.add_api_route(
     "/app/notifications",
-    reminder_routes.notifications,
+    views.notifications,
     methods=["GET"],
     tags=["F17 reminders"],
 )
 reminder_router.add_api_route(
     "/app/notifications/read-all",
-    reminder_routes.read_all_notifications,
+    views.read_all_notifications,
     methods=["POST"],
     tags=["F17 reminders"],
 )
 reminder_router.add_api_route(
     "/app/notifications/{notification_id}/read",
-    reminder_routes.read_notification,
+    views.read_notification,
     methods=["POST"],
     tags=["F17 reminders"],
 )
 reminder_router.add_api_route(
     "/app/notifications/{notification_id}",
-    reminder_routes.delete_notification,
+    views.delete_notification,
     methods=["DELETE"],
     tags=["F17 reminders"],
 )
 reminder_router.add_api_route(
     "/app/notification-templates",
-    reminder_routes.notification_templates,
+    views.notification_templates,
     methods=["GET"],
     tags=["F17 reminders"],
 )
 reminder_router.add_api_route(
     "/app/notification-templates/{kind}",
-    reminder_routes.update_notification_template,
+    views.update_notification_template,
     methods=["PUT"],
     tags=["F17 reminders"],
 )
 reminder_router.add_api_route(
     "/app/notification-templates/{kind}",
-    reminder_routes.reset_notification_template,
+    views.reset_notification_template,
     methods=["DELETE"],
     tags=["F17 reminders"],
 )
@@ -963,34 +909,34 @@ reminder_router.add_api_route(
 settings_router = APIRouter(route_class=AcademicRoute)
 settings_router.add_api_route(
     "/admin/settings",
-    settings_routes.settings,
+    views.settings,
     methods=["GET"],
-    response_model=list[settings_schemas.SettingOut],
+    response_model=list[schemas.SettingOut],
     tags=["F25 audit and configuration"],
 )
 settings_router.add_api_route(
     "/admin/settings/{key}",
-    settings_routes.update_setting,
+    views.update_setting,
     methods=["PUT"],
-    response_model=settings_schemas.SettingOut,
+    response_model=schemas.SettingOut,
     tags=["F25 audit and configuration"],
 )
 settings_router.add_api_route(
     "/admin/settings/{key}",
-    settings_routes.reset_setting,
+    views.reset_setting,
     methods=["DELETE"],
-    response_model=settings_schemas.SettingOut,
+    response_model=schemas.SettingOut,
     tags=["F25 audit and configuration"],
 )
 settings_router.add_api_route(
     "/app/system-thresholds",
-    settings_routes.system_thresholds,
+    views.system_thresholds,
     methods=["GET"],
     tags=["F25 audit and configuration"],
 )
 settings_router.add_api_route(
     "/app/system-thresholds/{threshold_id}",
-    settings_routes.update_threshold,
+    views.update_threshold,
     methods=["POST"],
     tags=["F25 audit and configuration"],
 )
@@ -1000,54 +946,54 @@ settings_router.add_api_route(
 assignment_router = APIRouter(route_class=AcademicRoute)
 assignment_router.add_api_route(
     "/assessments/{assessment_id}",
-    assignment_routes.get_assessment,
+    views.get_assessment,
     methods=["GET"],
-    response_model=assignment_schemas.AssessmentDetailOut,
+    response_model=schemas.AssessmentDetailOut,
     tags=["F05 assessments"],
 )
 assignment_router.add_api_route(
     "/assessments/{assessment_id}",
-    assignment_routes.update_assessment,
+    views.update_assessment,
     methods=["PATCH"],
-    response_model=assignment_schemas.AssessmentDetailOut,
+    response_model=schemas.AssessmentDetailOut,
     tags=["F05 assessments"],
 )
 assignment_router.add_api_route(
     "/assessments/{assessment_id}/publish",
-    assignment_routes.publish_assessment,
+    views.publish_assessment,
     methods=["POST"],
-    response_model=assignment_schemas.AssessmentDetailOut,
+    response_model=schemas.AssessmentDetailOut,
     tags=["F05 assessments"],
 )
 assignment_router.add_api_route(
     "/assessments/{assessment_id}/cancel",
-    assignment_routes.cancel_assessment,
+    views.cancel_assessment,
     methods=["POST"],
-    response_model=assignment_schemas.AssessmentDetailOut,
+    response_model=schemas.AssessmentDetailOut,
     tags=["F05 assessments"],
 )
 assignment_router.add_api_route(
     "/app/assessments",
-    assignment_routes.staff_assessments,
+    views.staff_assessments,
     methods=["GET"],
     tags=["F05 assessments"],
 )
 assignment_router.add_api_route(
     "/app/assessments",
-    assignment_routes.create_assessment,
+    views.create_assessment,
     methods=["POST"],
     status_code=201,
     tags=["F05 assessments"],
 )
 assignment_router.add_api_route(
     "/app/assignments",
-    assignment_routes.my_assignments,
+    views.my_assignments,
     methods=["GET"],
     tags=["F05 assessments"],
 )
 assignment_router.add_api_route(
     "/app/assignments/{assessment_id}",
-    assignment_routes.my_assignment,
+    views.my_assignment,
     methods=["GET"],
     tags=["F05 assessments"],
 )
@@ -1057,44 +1003,44 @@ assignment_router.add_api_route(
 extension_request_router = APIRouter(route_class=AcademicRoute)
 extension_request_router.add_api_route(
     "/app/extensions",
-    extension_request_routes.extensions,
+    views.extensions,
     methods=["GET"],
     tags=["F07 extensions"],
 )
 extension_request_router.add_api_route(
     "/app/extensions",
-    extension_request_routes.request_extension,
+    views.request_extension,
     methods=["POST"],
     status_code=201,
     tags=["F07 extensions"],
 )
 extension_request_router.add_api_route(
     "/app/extensions/{request_id}/review",
-    extension_request_routes.review_extension,
+    views.review_extension,
     methods=["POST"],
     tags=["F07 extensions"],
 )
 extension_request_router.add_api_route(
     "/app/extensions/{request_id}/withdraw",
-    extension_request_routes.withdraw_extension,
+    views.withdraw_extension,
     methods=["POST"],
     tags=["F07 extensions"],
 )
 extension_request_router.add_api_route(
     "/app/extensions/{request_id}/advise",
-    extension_request_routes.advise_extension,
+    views.advise_extension,
     methods=["POST"],
     tags=["F07 extensions"],
 )
 extension_request_router.add_api_route(
     "/app/advisees/extensions",
-    extension_request_routes.advisee_extensions,
+    views.advisee_extensions,
     methods=["GET"],
     tags=["F07 extensions"],
 )
 extension_request_router.add_api_route(
     "/app/support/disputes",
-    extension_request_routes.support_disputes,
+    views.support_disputes,
     methods=["GET"],
     tags=["F07 extensions"],
 )
@@ -1104,59 +1050,60 @@ extension_request_router.add_api_route(
 submission_router = APIRouter(route_class=AcademicRoute)
 submission_router.add_api_route(
     "/files",
-    submission_routes.upload_file,
+    views.upload_file,
     methods=["POST"],
-    response_model=submission_schemas.FileOut,
+    response_model=schemas.FileOut,
     status_code=201,
     tags=["F08 submissions"],
 )
 submission_router.add_api_route(
     "/files/{file_id}",
-    submission_routes.download_file,
+    views.download_submission_file,
+    name="download_file",
     methods=["GET"],
     tags=["F08 submissions"],
 )
 submission_router.add_api_route(
     "/app/assignments/{assessment_id}/submit",
-    submission_routes.submit,
+    views.submit,
     methods=["POST"],
     status_code=201,
     tags=["F08 submissions"],
 )
 submission_router.add_api_route(
     "/app/submissions",
-    submission_routes.submissions,
+    views.submissions,
     methods=["GET"],
     tags=["F08 submissions"],
 )
 submission_router.add_api_route(
     "/app/grading-queue",
-    submission_routes.grading_queue,
+    views.grading_queue,
     methods=["GET"],
     tags=["F08 submissions"],
 )
 submission_router.add_api_route(
     "/app/grading-queue/{submission_id}/grade",
-    submission_routes.grade,
+    views.grade,
     methods=["POST"],
     tags=["F08 submissions"],
 )
 submission_router.add_api_route(
     "/submissions/{submission_id}/waive",
-    submission_routes.waive_penalty,
+    views.waive_penalty,
     methods=["POST"],
     tags=["F08 submissions"],
 )
 submission_router.add_api_route(
     "/assessments/{assessment_id}/late-policy",
-    submission_routes.set_late_policy,
+    views.set_late_policy,
     methods=["PUT"],
-    response_model=assignment_schemas.AssessmentDetailOut,
+    response_model=schemas.AssessmentDetailOut,
     tags=["F08 submissions"],
 )
 submission_router.add_api_route(
     "/app/assessments/{assessment_id}/late-submissions",
-    submission_routes.late_submissions,
+    views.late_submissions,
     methods=["GET"],
     tags=["F08 submissions"],
 )
@@ -1166,43 +1113,43 @@ submission_router.add_api_route(
 student_workload_router = APIRouter(route_class=AcademicRoute)
 student_workload_router.add_api_route(
     "/app/workload/by-course",
-    student_workload_routes.workload_by_course,
+    views.workload_by_course,
     methods=["GET"],
     tags=["F11 workload"],
 )
 student_workload_router.add_api_route(
     "/app/workload/cells",
-    student_workload_routes.workload_cells,
+    views.workload_cells,
     methods=["GET"],
     tags=["F12 heatmap"],
 )
 student_workload_router.add_api_route(
     "/app/workload/calendar",
-    student_workload_routes.workload_calendar,
+    views.workload_calendar,
     methods=["GET"],
     tags=["F12 heatmap"],
 )
 student_workload_router.add_api_route(
     "/app/workload/week",
-    student_workload_routes.workload_week,
+    views.workload_week,
     methods=["GET"],
     tags=["F12 heatmap"],
 )
 student_workload_router.add_api_route(
     "/app/workload/monthly",
-    student_workload_routes.workload_monthly,
+    views.workload_monthly,
     methods=["GET"],
     tags=["F12 heatmap"],
 )
 student_workload_router.add_api_route(
     "/app/coordinator/calendar",
-    student_workload_routes.coordinator_calendar,
+    views.coordinator_calendar,
     methods=["GET"],
     tags=["F12 heatmap"],
 )
 student_workload_router.add_api_route(
     "/app/coordinator/heatmap",
-    student_workload_routes.coordinator_heatmap,
+    views.coordinator_heatmap,
     methods=["GET"],
     tags=["F12 heatmap"],
 )
@@ -1212,7 +1159,7 @@ student_workload_router.add_api_route(
 clash_router = APIRouter(route_class=AcademicRoute)
 clash_router.add_api_route(
     "/app/workload/clashes",
-    clash_routes.clash_alerts,
+    views.clash_alerts,
     methods=["GET"],
     tags=["F13 clashes"],
 )
@@ -1222,38 +1169,38 @@ clash_router.add_api_route(
 planner_router = APIRouter(route_class=AcademicRoute)
 planner_router.add_api_route(
     "/app/study-blocks",
-    planner_routes.study_blocks,
+    views.study_blocks,
     methods=["GET"],
     tags=["F14 planner"],
 )
 planner_router.add_api_route(
     "/app/study-blocks/generate",
-    planner_routes.generate_plan,
+    views.generate_plan,
     methods=["POST"],
     tags=["F14 planner"],
 )
 planner_router.add_api_route(
     "/study-plan/regenerate",
-    planner_routes.regenerate_plan,
+    views.regenerate_plan,
     methods=["POST"],
-    response_model=planner_schemas.PlanRegenerateOut,
+    response_model=schemas.PlanRegenerateOut,
     tags=["F14 planner"],
 )
 planner_router.add_api_route(
     "/app/study-blocks/{block_id}/accept",
-    planner_routes.accept_block,
+    views.accept_block,
     methods=["POST"],
     tags=["F14 planner"],
 )
 planner_router.add_api_route(
     "/app/study-blocks/{block_id}",
-    planner_routes.move_block,
+    views.move_block,
     methods=["PATCH"],
     tags=["F14 planner"],
 )
 planner_router.add_api_route(
     "/app/study-blocks/{block_id}",
-    planner_routes.delete_block,
+    views.delete_block,
     methods=["DELETE"],
     tags=["F14 planner"],
 )
@@ -1263,25 +1210,25 @@ planner_router.add_api_route(
 balancing_router = APIRouter(route_class=AcademicRoute)
 balancing_router.add_api_route(
     "/app/instructor-workload",
-    balancing_routes.instructor_workload,
+    views.instructor_workload,
     methods=["GET"],
     tags=["F15 balancing"],
 )
 balancing_router.add_api_route(
     "/app/deadline-swaps",
-    balancing_routes.deadline_swaps,
+    views.deadline_swaps,
     methods=["GET"],
     tags=["F15 balancing"],
 )
 balancing_router.add_api_route(
     "/app/deadline-swaps/{swap_id}/review",
-    balancing_routes.review_swap,
+    views.review_swap,
     methods=["POST"],
     tags=["F15 balancing"],
 )
 balancing_router.add_api_route(
     "/app/coordinator/deadline-distribution",
-    balancing_routes.deadline_distribution,
+    views.deadline_distribution,
     methods=["GET"],
     tags=["F15 balancing"],
 )
@@ -1291,20 +1238,20 @@ balancing_router.add_api_route(
 time_tracking_router = APIRouter(route_class=AcademicRoute)
 time_tracking_router.add_api_route(
     "/app/timer-sessions",
-    time_tracking_routes.timer_sessions,
+    views.timer_sessions,
     methods=["GET"],
     tags=["F16 time tracking"],
 )
 time_tracking_router.add_api_route(
     "/app/timer-sessions",
-    time_tracking_routes.log_timer_session,
+    views.log_timer_session,
     methods=["POST"],
     status_code=201,
     tags=["F16 time tracking"],
 )
 time_tracking_router.add_api_route(
     "/app/advisees/{student_id}/time-tracking",
-    time_tracking_routes.advisee_time_tracking,
+    views.advisee_time_tracking,
     methods=["GET"],
     tags=["F16 time tracking"],
 )
@@ -1314,49 +1261,49 @@ time_tracking_router.add_api_route(
 community_router = APIRouter(route_class=AcademicRoute)
 community_router.add_api_route(
     "/app/announcements",
-    community_routes.announcements,
+    views.announcements,
     methods=["GET"],
     tags=["F20 announcements and discussions"],
 )
 community_router.add_api_route(
     "/app/announcements",
-    community_routes.create_announcement,
+    views.create_announcement,
     methods=["POST"],
     tags=["F20 announcements and discussions"],
 )
 community_router.add_api_route(
     "/app/discussions",
-    community_routes.discussions,
+    views.discussions,
     methods=["GET"],
     tags=["F20 announcements and discussions"],
 )
 community_router.add_api_route(
     "/app/discussions",
-    community_routes.create_discussion,
+    views.create_discussion,
     methods=["POST"],
     tags=["F20 announcements and discussions"],
 )
 community_router.add_api_route(
     "/app/discussions/{thread_id}/reply",
-    community_routes.reply_discussion,
+    views.reply_discussion,
     methods=["POST"],
     tags=["F20 announcements and discussions"],
 )
 community_router.add_api_route(
     "/app/discussions/{thread_id}/like",
-    community_routes.like_discussion,
+    views.like_discussion,
     methods=["POST"],
     tags=["F20 announcements and discussions"],
 )
 community_router.add_api_route(
     "/app/discussions/{thread_id}/view",
-    community_routes.view_discussion,
+    views.view_discussion,
     methods=["POST"],
     tags=["F20 announcements and discussions"],
 )
 community_router.add_api_route(
     "/app/discussions/{thread_id}/accept-reply",
-    community_routes.accept_reply,
+    views.accept_reply,
     methods=["POST"],
     tags=["F20 announcements and discussions"],
 )
@@ -1366,31 +1313,31 @@ community_router.add_api_route(
 message_router = APIRouter(route_class=AcademicRoute)
 message_router.add_api_route(
     "/app/directory",
-    message_routes.directory,
+    views.directory,
     methods=["GET"],
     tags=["F20 announcements and discussions"],
 )
 message_router.add_api_route(
     "/app/conversations",
-    message_routes.conversations,
+    views.conversations,
     methods=["GET"],
     tags=["F20 announcements and discussions"],
 )
 message_router.add_api_route(
     "/app/conversations",
-    message_routes.start_conversation,
+    views.start_conversation,
     methods=["POST"],
     tags=["F20 announcements and discussions"],
 )
 message_router.add_api_route(
     "/app/conversations/{conversation_id}/messages",
-    message_routes.messages,
+    views.messages,
     methods=["GET"],
     tags=["F20 announcements and discussions"],
 )
 message_router.add_api_route(
     "/app/conversations/{conversation_id}/messages",
-    message_routes.send_message,
+    views.send_message,
     methods=["POST"],
     tags=["F20 announcements and discussions"],
 )
@@ -1400,49 +1347,51 @@ message_router.add_api_route(
 kanban_router = APIRouter(route_class=AcademicRoute)
 kanban_router.add_api_route(
     "/app/kanban/projects",
-    kanban_routes.kanban_projects,
+    views.kanban_projects,
     methods=["GET"],
     tags=["F19 task boards"],
 )
 kanban_router.add_api_route(
     "/app/kanban/projects/{board_id}/roles",
-    kanban_routes.update_project_roles,
+    views.update_project_roles,
     methods=["PATCH"],
     tags=["F19 task boards"],
 )
 kanban_router.add_api_route(
     "/app/kanban/tasks",
-    kanban_routes.kanban_tasks,
+    views.kanban_tasks,
     methods=["GET"],
     tags=["F19 task boards"],
 )
 kanban_router.add_api_route(
     "/app/kanban/activity",
-    kanban_routes.kanban_activity,
+    views.kanban_activity,
     methods=["GET"],
     tags=["F19 task boards"],
 )
 kanban_router.add_api_route(
     "/app/kanban/tasks",
-    kanban_routes.create_card,
+    views.create_kanban_card,
+    name="create_card",
     methods=["POST"],
     tags=["F19 task boards"],
 )
 kanban_router.add_api_route(
     "/app/kanban/tasks/{card_id}/move",
-    kanban_routes.move_card,
+    views.move_card,
     methods=["POST"],
     tags=["F19 task boards"],
 )
 kanban_router.add_api_route(
     "/app/kanban/tasks/{card_id}",
-    kanban_routes.update_card,
+    views.update_card,
     methods=["PATCH"],
     tags=["F19 task boards"],
 )
 kanban_router.add_api_route(
     "/app/kanban/tasks/{card_id}",
-    kanban_routes.delete_card,
+    views.delete_kanban_card,
+    name="delete_card",
     methods=["DELETE"],
     tags=["F19 task boards"],
 )
@@ -1452,25 +1401,25 @@ kanban_router.add_api_route(
 project_group_router = APIRouter(route_class=AcademicRoute)
 project_group_router.add_api_route(
     "/app/kanban/projects/{board_id}/chat",
-    project_group_routes.project_chat,
+    views.project_chat,
     methods=["GET"],
     tags=["F19 task boards"],
 )
 project_group_router.add_api_route(
     "/app/project-groups",
-    project_group_routes.project_groups,
+    views.project_groups,
     methods=["GET"],
     tags=["F19 task boards"],
 )
 project_group_router.add_api_route(
     "/app/project-groups/{assessment_id}/assign",
-    project_group_routes.assign_project_groups,
+    views.assign_project_groups,
     methods=["POST"],
     tags=["F19 task boards"],
 )
 project_group_router.add_api_route(
     "/app/project-groups/{assessment_id}/move",
-    project_group_routes.move_group_member,
+    views.move_group_member,
     methods=["POST"],
     tags=["F19 task boards"],
 )
@@ -1480,16 +1429,16 @@ project_group_router.add_api_route(
 escalation_router = APIRouter(route_class=AcademicRoute)
 escalation_router.add_api_route(
     "/alerts",
-    escalation_routes.alerts,
+    views.alerts,
     methods=["GET"],
-    response_model=list[escalation_schemas.AlertOut],
+    response_model=list[schemas.AlertOut],
     tags=["F18 escalations"],
 )
 escalation_router.add_api_route(
     "/alerts/{alert_id}/acknowledge",
-    escalation_routes.acknowledge_alert,
+    views.acknowledge_alert,
     methods=["POST"],
-    response_model=escalation_schemas.AlertOut,
+    response_model=schemas.AlertOut,
     tags=["F18 escalations"],
 )
 
@@ -1498,31 +1447,31 @@ escalation_router.add_api_route(
 analytics_router = APIRouter(route_class=AcademicRoute)
 analytics_router.add_api_route(
     "/app/analytics/submissions",
-    analytics_routes.submission_analytics,
+    views.submission_analytics,
     methods=["GET"],
     tags=["F21 analytics"],
 )
 analytics_router.add_api_route(
     "/app/analytics/study-hours",
-    analytics_routes.study_hours,
+    views.study_hours,
     methods=["GET"],
     tags=["F21 analytics"],
 )
 analytics_router.add_api_route(
     "/app/analytics/monthly-activity",
-    analytics_routes.monthly_activity,
+    views.monthly_activity,
     methods=["GET"],
     tags=["F21 analytics"],
 )
 analytics_router.add_api_route(
     "/app/activity/recent",
-    analytics_routes.recent_activity,
+    views.recent_activity,
     methods=["GET"],
     tags=["F21 analytics"],
 )
 analytics_router.add_api_route(
     "/app/analytics/department",
-    analytics_routes.department_performance,
+    views.department_performance,
     methods=["GET"],
     tags=["F21 analytics"],
 )
@@ -1532,13 +1481,13 @@ analytics_router.add_api_route(
 risk_router = APIRouter(route_class=AcademicRoute)
 risk_router.add_api_route(
     "/app/students-at-risk",
-    risk_routes.students_at_risk,
+    views.students_at_risk,
     methods=["GET"],
     tags=["F22 early warning"],
 )
 risk_router.add_api_route(
     "/app/analytics/risk-distribution",
-    risk_routes.risk_distribution,
+    views.risk_distribution,
     methods=["GET"],
     tags=["F22 early warning"],
 )
@@ -1548,28 +1497,28 @@ risk_router.add_api_route(
 report_export_router = APIRouter(route_class=AcademicRoute)
 report_export_router.add_api_route(
     "/reports",
-    report_export_routes.reports,
+    views.reports,
     methods=["GET"],
-    response_model=list[report_export_schemas.ReportOut],
+    response_model=list[schemas.ReportOut],
     tags=["F23 reports"],
 )
 report_export_router.add_api_route(
     "/reports",
-    report_export_routes.request_report,
+    views.request_report,
     methods=["POST"],
-    response_model=report_export_schemas.ReportOut,
+    response_model=schemas.ReportOut,
     status_code=202,
     tags=["F23 reports"],
 )
 report_export_router.add_api_route(
     "/reports/students",
-    report_export_routes.report_students,
+    views.report_students,
     methods=["GET"],
     tags=["F23 reports"],
 )
 report_export_router.add_api_route(
     "/reports/{report_id}/download",
-    report_export_routes.download_report,
+    views.download_report,
     methods=["GET"],
     tags=["F23 reports"],
 )
@@ -1579,44 +1528,44 @@ report_export_router.add_api_route(
 calendar_sync_router = APIRouter(route_class=AcademicRoute)
 calendar_sync_router.add_api_route(
     "/calendar-connections",
-    calendar_sync_routes.calendar_connections,
+    views.calendar_connections,
     methods=["GET"],
-    response_model=list[calendar_sync_schemas.CalendarConnectionOut],
+    response_model=list[schemas.CalendarConnectionOut],
     tags=["F24 calendar sync"],
 )
 calendar_sync_router.add_api_route(
     "/calendar-providers",
-    calendar_sync_routes.calendar_providers,
+    views.calendar_providers,
     methods=["GET"],
-    response_model=list[calendar_sync_schemas.CalendarProviderOut],
+    response_model=list[schemas.CalendarProviderOut],
     tags=["F24 calendar sync"],
 )
 calendar_sync_router.add_api_route(
     "/calendar-connections/{provider}/start",
-    calendar_sync_routes.calendar_connect_start,
+    views.calendar_connect_start,
     methods=["POST"],
-    response_model=calendar_sync_schemas.UrlOut,
+    response_model=schemas.UrlOut,
     tags=["F24 calendar sync"],
 )
 calendar_sync_router.add_api_route(
     "/calendar-connections",
-    calendar_sync_routes.calendar_connect,
+    views.calendar_connect,
     methods=["POST"],
-    response_model=calendar_sync_schemas.CalendarConnectionOut,
+    response_model=schemas.CalendarConnectionOut,
     status_code=201,
     tags=["F24 calendar sync"],
 )
 calendar_sync_router.add_api_route(
     "/calendar-connections/{connection_id}/sync",
-    calendar_sync_routes.sync_calendar,
+    views.sync_calendar,
     methods=["POST"],
     tags=["F24 calendar sync"],
 )
 calendar_sync_router.add_api_route(
     "/calendar-connections/{connection_id}/revoke",
-    calendar_sync_routes.revoke_calendar,
+    views.revoke_calendar,
     methods=["POST"],
-    response_model=calendar_sync_schemas.CalendarConnectionOut,
+    response_model=schemas.CalendarConnectionOut,
     tags=["F24 calendar sync"],
 )
 
@@ -1625,7 +1574,7 @@ calendar_sync_router.add_api_route(
 parent_summary_router = APIRouter(route_class=AcademicRoute)
 parent_summary_router.add_api_route(
     "/app/parent/summary",
-    parent_summary_routes.parent_summary,
+    views.parent_summary,
     methods=["GET"],
     tags=["F26 role dashboards"],
 )
@@ -1633,17 +1582,17 @@ parent_summary_router.add_api_route(
 
 # Exam
 exam_router = APIRouter(route_class=AcademicRoute)
-exam_router.add_api_route("/app/exams", exam_routes.exams, methods=["GET"], tags=["F27 exam timetable"])
+exam_router.add_api_route("/app/exams", views.exams, methods=["GET"], tags=["F27 exam timetable"])
 exam_router.add_api_route(
     "/app/exams",
-    exam_routes.schedule_exam,
+    views.schedule_exam,
     methods=["POST"],
     status_code=201,
     tags=["F27 exam timetable"],
 )
 exam_router.add_api_route(
     "/app/exams/publish",
-    exam_routes.publish_exam_timetable,
+    views.publish_exam_timetable,
     methods=["POST"],
     tags=["F27 exam timetable"],
 )
@@ -1653,13 +1602,13 @@ exam_router.add_api_route(
 administration_router = APIRouter(route_class=AcademicRoute)
 administration_router.add_api_route(
     "/app/audit-logs",
-    administration_routes.audit_logs,
+    views.audit_logs,
     methods=["GET"],
     tags=["F25 audit and configuration"],
 )
 administration_router.add_api_route(
     "/app/admin/overview",
-    administration_routes.admin_overview,
+    views.admin_overview,
     methods=["GET"],
     tags=["F25 audit and configuration"],
 )
@@ -1667,28 +1616,28 @@ administration_router.add_api_route(
 
 # Ticket
 ticket_router = APIRouter(route_class=AcademicRoute)
-ticket_router.add_api_route("/app/tickets", ticket_routes.tickets, methods=["GET"], tags=["F28 support tickets"])
+ticket_router.add_api_route("/app/tickets", views.tickets, methods=["GET"], tags=["F28 support tickets"])
 ticket_router.add_api_route(
     "/app/tickets",
-    ticket_routes.create_ticket,
+    views.create_ticket,
     methods=["POST"],
     tags=["F28 support tickets"],
 )
 ticket_router.add_api_route(
     "/app/tickets/{ticket_id}/reply",
-    ticket_routes.reply_ticket,
+    views.reply_ticket,
     methods=["POST"],
     tags=["F28 support tickets"],
 )
 ticket_router.add_api_route(
     "/app/tickets/{ticket_id}/status",
-    ticket_routes.set_ticket_status,
+    views.set_ticket_status,
     methods=["POST"],
     tags=["F28 support tickets"],
 )
 ticket_router.add_api_route(
     "/app/support/users",
-    ticket_routes.support_user_lookup,
+    views.support_user_lookup,
     methods=["GET"],
     tags=["F28 support tickets"],
 )
@@ -1696,10 +1645,10 @@ ticket_router.add_api_route(
 
 # Advising
 advising_router = APIRouter(route_class=AcademicRoute)
-advising_router.add_api_route("/app/advisees", advising_routes.advisees, methods=["GET"], tags=["F29 advising"])
+advising_router.add_api_route("/app/advisees", views.advisees, methods=["GET"], tags=["F29 advising"])
 advising_router.add_api_route(
     "/app/advisees/{student_id}/interventions",
-    advising_routes.add_intervention,
+    views.add_intervention,
     methods=["POST"],
     tags=["F29 advising"],
 )
@@ -1709,49 +1658,49 @@ advising_router.add_api_route(
 role_permission_router = APIRouter(route_class=AcademicRoute)
 role_permission_router.add_api_route(
     "/app/users",
-    role_permission_routes.users,
+    views.users,
     methods=["GET"],
     tags=["F02 access control"],
 )
 role_permission_router.add_api_route(
     "/users/{user_id}/status",
-    role_permission_routes.set_user_status,
+    views.set_user_status,
     methods=["PATCH"],
     tags=["F02 access control"],
 )
 role_permission_router.add_api_route(
     "/app/role-permissions",
-    role_permission_routes.role_permission_rows,
+    views.role_permission_rows,
     methods=["GET"],
     tags=["F02 access control"],
 )
 role_permission_router.add_api_route(
     "/app/permissions/{role_key}",
-    role_permission_routes.role_permissions,
+    views.role_permissions,
     methods=["GET"],
     tags=["F02 access control"],
 )
 role_permission_router.add_api_route(
     "/app/permissions/{role_key}",
-    role_permission_routes.update_role_permissions,
+    views.update_role_permissions,
     methods=["PUT"],
     tags=["F02 access control"],
 )
 role_permission_router.add_api_route(
     "/app/super-admin",
-    role_permission_routes.super_admin,
+    views.super_admin,
     methods=["GET"],
     tags=["F02 access control"],
 )
 role_permission_router.add_api_route(
     "/app/administrators",
-    role_permission_routes.grant_admin,
+    views.grant_admin,
     methods=["POST"],
     tags=["F02 access control"],
 )
 role_permission_router.add_api_route(
     "/app/administrators/{user_id}",
-    role_permission_routes.revoke_admin,
+    views.revoke_admin,
     methods=["DELETE"],
     tags=["F02 access control"],
 )
@@ -1761,43 +1710,43 @@ role_permission_router.add_api_route(
 signup_code_router = APIRouter(route_class=AcademicRoute)
 signup_code_router.add_api_route(
     "/app/registration-keys",
-    signup_code_routes.registration_keys,
+    views.registration_keys,
     methods=["GET"],
     tags=["F31 self sign-up"],
 )
 signup_code_router.add_api_route(
     "/app/registration-keys",
-    signup_code_routes.create_registration_key,
+    views.create_registration_key,
     methods=["POST"],
     tags=["F31 self sign-up"],
 )
 signup_code_router.add_api_route(
     "/app/registration-keys/{key_id}/revoke",
-    signup_code_routes.revoke_registration_key,
+    views.revoke_registration_key,
     methods=["POST"],
     tags=["F31 self sign-up"],
 )
 signup_code_router.add_api_route(
     "/app/registration-keys/{key_id}",
-    signup_code_routes.delete_registration_key,
+    views.delete_registration_key,
     methods=["DELETE"],
     tags=["F31 self sign-up"],
 )
 signup_code_router.add_api_route(
     "/app/family-invites",
-    signup_code_routes.family_invites,
+    views.family_invites,
     methods=["GET"],
     tags=["F31 self sign-up"],
 )
 signup_code_router.add_api_route(
     "/app/family-invites",
-    signup_code_routes.create_family_invite,
+    views.create_family_invite,
     methods=["POST"],
     tags=["F31 self sign-up"],
 )
 signup_code_router.add_api_route(
     "/app/family-invites/{invite_id}/revoke",
-    signup_code_routes.revoke_family_invite,
+    views.revoke_family_invite,
     methods=["POST"],
     tags=["F31 self sign-up"],
 )
@@ -1807,31 +1756,31 @@ signup_code_router.add_api_route(
 prediction_router = APIRouter(route_class=AcademicRoute)
 prediction_router.add_api_route(
     "/app/ml/models",
-    prediction_routes.ml_models,
+    views.ml_models,
     methods=["GET"],
     tags=["F32 machine learning"],
 )
 prediction_router.add_api_route(
     "/app/ml/retrain",
-    prediction_routes.retrain_models,
+    views.retrain_models,
     methods=["POST"],
     tags=["F32 machine learning"],
 )
 prediction_router.add_api_route(
     "/app/ml/{role}",
-    prediction_routes.role_predictions,
+    views.role_predictions,
     methods=["GET"],
     tags=["F32 machine learning"],
 )
 prediction_router.add_api_route(
     "/app/ml/{role}/chat",
-    prediction_routes.model_chat_info,
+    views.model_chat_info,
     methods=["GET"],
     tags=["F32 machine learning"],
 )
 prediction_router.add_api_route(
     "/app/ml/{role}/chat",
-    prediction_routes.ask_model,
+    views.ask_model,
     methods=["POST"],
     tags=["F32 machine learning"],
 )

@@ -9,7 +9,7 @@ import pyotp
 import pytest
 from sqlalchemy import select
 
-from app.controllers import notifications
+from app.controllers import security
 from app.controllers.controls import issue_registration_key
 from app.models import AuthSession, User
 
@@ -21,7 +21,7 @@ PASSWORD = "Correct-Horse-42"
 
 
 def _last_email(to: str) -> str:
-    for msg in reversed(notifications.DEV_OUTBOX):
+    for msg in reversed(security.DEV_OUTBOX):
         if msg["to"] == to:
             return msg["body"]
     raise AssertionError(f"no email to {to}")
@@ -116,14 +116,14 @@ def test_resend_replaces_the_earlier_code(client, db, institution):
 def test_email_requests_say_when_the_limit_is_reached(client, db, institution, path):
     """Never answer "sent" without sending. Unknown addresses get the same answers as real ones."""
     _signup(client, db, institution, verify=False)
-    sent_before = len(notifications.DEV_OUTBOX)
+    sent_before = len(security.DEV_OUTBOX)
     real, unknown = [
         [client.post(f"{API}/{path}", json={"email": email}) for _ in range(5)]
         for email in ("amara@uni.edu", "nobody@uni.edu")
     ]
     assert [r.status_code for r in real] == [202, 202, 202, 202, 429]
     assert [r.status_code for r in unknown] == [202, 202, 202, 202, 429]
-    assert len(notifications.DEV_OUTBOX) - sent_before == 4
+    assert len(security.DEV_OUTBOX) - sent_before == 4
     assert real[-1].json() == unknown[-1].json()
     assert int(real[-1].headers["Retry-After"]) > 0
 

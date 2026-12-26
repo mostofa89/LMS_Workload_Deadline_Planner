@@ -17,9 +17,8 @@ from pydantic import SecretStr
 from sqlalchemy import select, update
 
 from app.config import get_settings
-from app.controllers import controls, notifications, sso
-from app.controllers.exceptions import AppError
-from app.controllers.security import create_jwt_token
+from app.controllers import controls, security
+from app.controllers.security import AppError, create_jwt_token
 from app.models import (
     AuthSession,
     EmailVerificationToken,
@@ -278,8 +277,8 @@ def providers(monkeypatch):
         sent.append((url, data))
         return {"id_token": jwt.encode(claims, key, algorithm="RS256")}
 
-    monkeypatch.setattr(sso, "_post_token", post_token)
-    monkeypatch.setattr(sso, "_signing_key", lambda url, token: sent.append(url) or key.public_key())
+    monkeypatch.setattr(security, "_post_token", post_token)
+    monkeypatch.setattr(security, "_signing_key", lambda url, token: sent.append(url) or key.public_key())
     return sent, claims, apple_key.public_key()
 
 
@@ -311,9 +310,9 @@ def test_what_is_sent_to_a_real_provider(api, clock, providers, provider, issuer
 
 
 def test_a_provider_that_is_not_set_up(monkeypatch):
-    for provider in (sso.Google(), sso.Apple()):
+    for provider in (security.Google(), security.Apple()):
         for call in (lambda: provider.authorization_url("s", "n"), lambda: provider.exchange("c", "n")):
-            with pytest.raises(sso.SsoNotConfigured, match=provider.key):
+            with pytest.raises(security.SsoNotConfigured, match=provider.key):
                 call()
 
 
@@ -321,8 +320,8 @@ def test_the_development_provider_is_off_in_production(api, monkeypatch):
     monkeypatch.setattr(get_settings(), "env", "production")
     assert [p["key"] for p in api(None, "GET", "/auth/sso/providers").json()] == ["google", "apple"]
     assert answer(api(None, "GET", "/auth/sso/simulated/start")) == (501, "SSO_NOT_CONFIGURED")
-    for call in (lambda: sso.Simulated().authorization_url("s", "n"), lambda: sso.Simulated().exchange("a@b|c|d", "n")):
-        with pytest.raises(sso.SsoNotConfigured):
+    for call in (lambda: security.Simulated().authorization_url("s", "n"), lambda: security.Simulated().exchange("a@b|c|d", "n")):
+        with pytest.raises(security.SsoNotConfigured):
             call()
 
 
@@ -330,14 +329,14 @@ def test_an_identity_without_a_confirmed_address(api, monkeypatch, person):
     """It cannot sign up, and it is not linked to the account that has the same address."""
     person("leo")
     state = parse_qs(urlparse(api(None, "GET", "/auth/sso/simulated/start").json()["url"]).query)["state"][0]
-    real = sso.Simulated.exchange
+    real = security.Simulated.exchange
 
     def unconfirmed(self, code, nonce):
         identity = real(self, code, nonce)
         object.__setattr__(identity, "email_verified", False)
         return identity
 
-    monkeypatch.setattr(sso.Simulated, "exchange", unconfirmed)
+    monkeypatch.setattr(security.Simulated, "exchange", unconfirmed)
     response = api(None, "POST", "/auth/sso/simulated/callback", params={"code": "leo@example.com|Leo|1", "state": state})
     assert answer(response) == (400, "SSO_EMAIL_UNVERIFIED")
 
@@ -359,7 +358,7 @@ def test_a_new_user_keeps_the_given_time_zone_or_gets_utc(api, account, db):
     assert api(admin, "POST", "/auth/admin/users", json=new).json() | {"id": None} == {
         "id": None, "email": "new@example.com", "full_name": "New User", "status": "active", "timezone": "UTC",
         "last_login_at": None, "roles": []}
-    assert "confirmation code" in notifications.DEV_OUTBOX[-1]["body"]
+    assert "confirmation code" in security.DEV_OUTBOX[-1]["body"]
 
 
 def test_a_guardian_invitation(api, person, db):

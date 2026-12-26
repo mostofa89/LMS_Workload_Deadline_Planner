@@ -13,7 +13,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.controllers import sso
+from app.controllers import security
 from app.models import SsoIdentity, User
 from tests.test_auth import API, _bearer, _key, _login, _signup
 
@@ -105,11 +105,11 @@ def google(monkeypatch):
     issued: dict = {}
 
     def post_token(url, data):
-        assert url == sso.Google.TOKEN_URL and data["code"] == "auth-code"
+        assert url == security.Google.TOKEN_URL and data["code"] == "auth-code"
         return {"id_token": jwt.encode(issued["claims"], key, algorithm="RS256")}
 
-    monkeypatch.setattr(sso, "_post_token", post_token)
-    monkeypatch.setattr(sso, "_signing_key", lambda url, token: key.public_key())
+    monkeypatch.setattr(security, "_post_token", post_token)
+    monkeypatch.setattr(security, "_signing_key", lambda url, token: key.public_key())
     return issued
 
 
@@ -123,7 +123,7 @@ def _google_claims(sent_nonce: str, **over) -> dict:
 def test_google_id_token_is_verified(client, google):
     url = _sso_start(client, "google")
     q = parse_qs(urlparse(url).query)
-    assert url.startswith(sso.Google.AUTH_URL) and q["redirect_uri"] == ["http://localhost:3000/sso/callback/google"]
+    assert url.startswith(security.Google.AUTH_URL) and q["redirect_uri"] == ["http://localhost:3000/sso/callback/google"]
     nonce, state = q["nonce"][0], q["state"][0]
 
     google["claims"] = _google_claims(nonce)

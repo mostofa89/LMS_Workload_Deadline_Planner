@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
 from app import database
-from app.controllers import notifications
+from app.controllers import security
 from app.main import app
 from app.models import Department, Institution, Term
 from tests.postgres import temporary_server
@@ -45,7 +45,7 @@ def db_factory(postgres, monkeypatch):
 
     monkeypatch.setattr(database, "SessionLocal", factory)
     monkeypatch.setitem(app.dependency_overrides, database.get_db, override)
-    notifications.DEV_OUTBOX.clear()
+    security.DEV_OUTBOX.clear()
     return factory
 
 

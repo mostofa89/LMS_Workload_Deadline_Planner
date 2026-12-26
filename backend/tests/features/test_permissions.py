@@ -6,9 +6,17 @@ import uuid
 
 import pytest
 
-from app.controllers.course_access import DEFAULTS, FINER, TA_CAPS, academic_principal, require_section
-from app.controllers.exceptions import NotFound, PermissionDenied
-from app.controllers.roles import KNOWN_CAPABILITIES, SYSTEM_ROLES
+from app.controllers.security import (
+    DEFAULT_ROLE_CAPS,
+    FINER,
+    KNOWN_CAPABILITIES,
+    SYSTEM_ROLES,
+    TA_CAPS,
+    NotFound,
+    PermissionDenied,
+    academic_principal,
+    require_section,
+)
 from app.models import PermissionOverride
 from app.views.schemas import Principal as Identity
 
@@ -24,7 +32,7 @@ def caller(db):
 
 
 def test_every_built_in_role_has_its_finer_permissions():
-    assert set(DEFAULTS) == set(SYSTEM_ROLES)
+    assert set(DEFAULT_ROLE_CAPS) == set(SYSTEM_ROLES)
     assert set(FINER) <= KNOWN_CAPABILITIES
 
 

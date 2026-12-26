@@ -1,31 +1,57 @@
-"""CONTROLLERS: the rules of the application (the C in MVC). Routes call these functions; models hold the data.
-
-The functions raise the errors in exceptions.py and return rows or plain dictionaries. In this order:
-sign-up, sign-in and account recovery, roles and administration, the workload heatmap (feature 12),
-deadline clashes (13) and the LMS import, project boards (19), and early warnings (22).
-
-`actor` is the signed-in caller (`views.schemas.Principal`), and `body` the checked request body.
+"""The main logic of the project: accounts and sign-in (feature 1), administration of accounts and roles (feature 2),
+the weekly heatmap (feature 12), clash and overload checks (feature 13), group project boards (feature 19), early
+warning (feature 22) and sign-up (feature 31). views.py calls these functions; models.py holds the data.
 """
 
 from __future__ import annotations
 
+import csv
+import json
+import logging
+import os
 import secrets
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
+from functools import lru_cache
+from itertools import product
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import numpy as np
 import pyotp
-from sqlalchemy import ColumnElement, Select, and_, delete, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session, contains_eager, selectinload
+from webauthn import (
+    base64url_to_bytes,
+    generate_authentication_options,
+    generate_registration_options,
+    options_to_json,
+    verify_authentication_response,
+    verify_registration_response,
+)
+from webauthn.helpers.exceptions import WebAuthnException
+from webauthn.helpers.structs import (
+    AuthenticatorSelectionCriteria,
+    AuthenticatorTransport,
+    PublicKeyCredentialDescriptor,
+    ResidentKeyRequirement,
+    UserVerificationRequirement,
+)
 
 from app.config import get_settings
-from app.controllers import risk_model, sso, throttle
-from app.controllers.audit import record
-from app.controllers.exceptions import (
+from app.controllers import security
+from app.controllers.security import (
+    INSTITUTION_SETTING_DEFAULTS,
+    KEY_ALPHABET,
+    KNOWN_CAPABILITIES,
+    SIGNUP_KEY_ROLES,
+    STAFF_ONLY,
+    SYSTEM_ROLES,
     AppError,
     Conflict,
     NotAuthenticated,
@@ -33,46 +59,40 @@ from app.controllers.exceptions import (
     PermissionDenied,
     TooManyRequests,
     ValidationFailed,
-    invalid_code,
-    invalid_credentials,
-    session_ended,
-    signup_rejected,
-    term_not_found,
-    user_not_found,
-)
-from app.controllers.formatting import KEY_ALPHABET, human_code, normalize_code, normalize_email
-from app.controllers.notifications import send_transactional_email
-from app.controllers.roles import (
-    INSTITUTION_SETTING_DEFAULTS,
-    KNOWN_CAPABILITIES,
-    SIGNUP_KEY_ROLES,
-    STAFF_ONLY,
-    SYSTEM_ROLES,
     check_caps_known,
-    ensure_may_assign,
-    ensure_no_escalation,
-    ensure_roles_stay_manageable,
-    get_role,
-    grant_role,
-    institution_setting,
-    institution_settings,
-    is_admin,
-    role_prefix,
-    setting_value,
-    user_role_keys,
-)
-from app.controllers.security import (
     constant_time_equals,
     create_jwt_token,
     decode_jwt_token,
     decrypt,
     encrypt,
+    ensure_may_assign,
+    ensure_no_escalation,
+    ensure_roles_stay_manageable,
+    get_role,
+    grant_role,
     hash_password,
+    human_code,
+    institution_setting,
+    institution_settings,
+    invalid_code,
+    invalid_credentials,
+    is_admin,
     needs_rehash,
     new_numeric_code,
     new_token,
+    normalize_code,
+    normalize_email,
     password_problems,
+    record_audit,
+    role_prefix,
+    send_transactional_email,
+    session_ended,
+    setting_value,
+    signup_rejected,
+    term_not_found,
     token_digest,
+    user_not_found,
+    user_role_keys,
     verify_password,
 )
 from app.database import as_utc, utcnow
@@ -95,6 +115,7 @@ from app.models import (
     LoginThrottle,
     MfaFactor,
     OtpChallenge,
+    PasskeyCredential,
     PasswordResetToken,
     PermissionOverride,
     Program,
@@ -113,7 +134,146 @@ from app.models import (
     UserPreferences,
     UserRole,
     WarningShare,
+    WebauthnChallenge,
 )
+
+
+# ==================================================================================================
+# Feature 22 XGBoost training and inference. Inputs contain no student identifiers.
+# ==================================================================================================
+
+
+RISK_SIGNALS = ("missed_deadlines", "late_frequency", "low_tracking", "grade_decline", "extension_requests")
+RISK_POLICY = Path(__file__).resolve().parents[1] / "models" / "risk_policy.ubj"
+WORKLOAD_RISK_POLICY = RISK_POLICY.with_name("workload_policy.ubj")
+WORKLOAD_SIGNALS = ("overdue", "late_frequency", "capacity_excess", "blocked", "urgent")
+POLICY_METHOD, OUTCOMES_METHOD = "xgboost_policy", "xgboost_outcomes"
+OUTCOME_WINDOW_DAYS = 42  # an institution's own model only fits observations over this many days
+risk_log = logging.getLogger(__name__)
+
+
+def policy_points(values: Sequence[float]) -> tuple:
+    missed, late, low, decline, requests = values
+    return (min(30, 15 * missed), max(1, round(20 * late)) if late else 0,
+            15 * low, 20 * decline, 15 if requests >= 2 else 0)
+
+
+def _risk_outcome_row(row: dict[str, str], line: int) -> tuple[list[float], int]:
+    """The checked signals and the outcome label from one line of the CSV file."""
+    values = [float(row[key]) for key in RISK_SIGNALS]
+    missed, late, low, decline, requests = values
+    if not (np.isfinite(values).all() and min(values) >= 0 and missed.is_integer()
+            and late <= 1 and low in (0, 1) and decline in (0, 1) and requests.is_integer()
+            and row["missed_next_14d"] in ("0", "1")):
+        raise ValueError(f"Invalid input on line {line}")
+    return values, int(row["missed_next_14d"])
+
+
+def _risk_training_data(source: Path | None) -> tuple[list, list]:
+    if source is None:
+        # Full grid of policy examples, never presented as observed student outcomes.
+        rows: list = list(product(range(4), [i / 100 for i in range(101)], (0, 1), (0, 1), range(4)))
+        return rows, [sum(policy_points(row)) for row in rows]
+    with source.open(encoding="utf-8-sig", newline="") as stream:
+        examples = [_risk_outcome_row(row, line) for line, row in enumerate(csv.DictReader(stream), 2)]
+    rows, labels = [values for values, _ in examples], [label for _, label in examples]
+    if len(set(labels)) != 2:
+        raise ValueError("Outcome training requires both positive and negative labels.")
+    return rows, labels
+
+
+def workload_points(values: Sequence[float]) -> tuple:
+    overdue, late, excess, blocked, urgent = values
+    return (min(30, 10 * overdue), round(20 * late), min(25, round(25 * excess)),
+            min(15, 5 * blocked), min(10, 2 * urgent))
+
+
+def _workload_training_data() -> tuple[list, list]:
+    """Full grid of examples of the personal workload policy."""
+    rows = list(product(range(4), [i / 20 for i in range(21)], [i / 25 for i in range(26)], range(4), range(6)))
+    return rows, [sum(workload_points(row)) for row in rows]
+
+
+def train_risk_policy(source: Path | None, destination: Path, *, workload: bool = False) -> None:
+    import xgboost as xgb
+
+    if workload:
+        rows, labels = _workload_training_data()
+    else:
+        rows, labels = _risk_training_data(source)
+    names = WORKLOAD_SIGNALS if workload else RISK_SIGNALS
+    data = xgb.DMatrix(np.asarray(rows, dtype=np.float32), label=labels, feature_names=list(names), nthread=1)
+    policy = source is None
+    model = xgb.train({
+        "objective": "reg:squarederror" if policy else "binary:logistic",
+        "max_depth": 1 if policy else 3, "eta": 0.2 if policy else 0.05,
+        "monotone_constraints": "(1,1,1,1,1)", "seed": 22, "nthread": 1,
+    }, data, num_boost_round=400 if policy else 100)
+    model.set_attr(scoring_method=POLICY_METHOD if policy else OUTCOMES_METHOD)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    model.save_model(destination)
+    print(f"Saved {model.attr('scoring_method')} from {len(rows)} rows to {destination}")
+
+
+@lru_cache(maxsize=16)
+def _load_risk_model(path: Path, method: str, signals: tuple[str, ...] = RISK_SIGNALS) -> Any:
+    try:
+        import xgboost as xgb
+
+        model = xgb.Booster(params={"nthread": 1})
+        model.load_model(path)
+        if model.feature_names != list(signals) or model.attr("scoring_method") != method:
+            raise ValueError("Unexpected risk model format")
+        return model
+    except (ImportError, OSError, ValueError, RuntimeError):
+        risk_log.exception("Risk model unavailable. Using the documented rule fallback.")
+        return None
+
+
+def predict_risk(
+    values: Sequence[float], institution_id: uuid.UUID, days: int, *, complete: bool
+) -> tuple[int, str, Sequence]:
+    """Return score, method and the independent score drop from neutralizing each signal."""
+    directory = os.getenv("RISK_MODEL_DIR")
+    outcome = Path(directory) / f"{institution_id}.ubj" if directory else None
+    if complete and days == OUTCOME_WINDOW_DAYS and outcome and outcome.is_file():
+        model = _load_risk_model(outcome, OUTCOMES_METHOD)
+    else:
+        model = _load_risk_model(RISK_POLICY, POLICY_METHOD)
+    if model is None:
+        points = policy_points(values)
+        return sum(points), "rules", points
+    return _risk_model_score(model, values)
+
+
+def predict_workload_risk(values: Sequence[float]) -> tuple[int, str, Sequence]:
+    model = _load_risk_model(WORKLOAD_RISK_POLICY, POLICY_METHOD, WORKLOAD_SIGNALS)
+    if model is None:
+        points = workload_points(values)
+        return sum(points), "rules", points
+    return _risk_model_score(model, values)
+
+
+def _risk_model_score(model: Any, values: Sequence[float]) -> tuple[int, str, list[int]]:
+    matrix = np.tile(np.asarray(values, dtype=np.float32), (len(values) + 1, 1))
+    np.fill_diagonal(matrix[1:], 0)
+    scores = model.inplace_predict(matrix)
+    method = model.attr("scoring_method")
+    if method == OUTCOMES_METHOD:
+        scores = scores * 100
+    scores = np.clip(np.rint(scores), 0, 100).astype(int)
+    return int(scores[0]), method, (scores[0] - scores[1:]).tolist()
+
+
+# ==================================================================================================
+# CONTROLLERS: the rules of the application (the C in MVC). Routes call these functions; models hold
+# the data. The functions raise the errors in exceptions.py and return rows or plain dictionaries.
+# In this order: sign-up, sign-in and account recovery, roles and administration, the workload
+# heatmap (feature 12), deadline clashes (13) and the LMS import, project boards (19), and early
+# warnings (22). `actor` is the signed-in caller (`views.schemas.Principal`), and `body` the checked
+# request body.
+# ==================================================================================================
+
 
 ASSESSMENT_TYPES = ("exam", "project", "presentation", "assignment", "quiz", "lab")
 DEFAULT_DAILY_HOURS, DEFAULT_WEEKLY_HOURS = 4.0, 20.0  # for students who haven't set their available hours
@@ -216,7 +376,7 @@ def _own_row(db: Session, user: User, model: Any, row_id: uuid.UUID, missing: No
 
 def _record_security(db: Session, user: User, ip: str | None, action: str, summary: str, **details: Any) -> None:
     """Audit something a user did to their own account. `details` are further fields of `record`."""
-    record(db, action, category="security", actor_id=user.id, institution_id=user.institution_id, ip=ip,
+    record_audit(db, action, category="security", actor_id=user.id, institution_id=user.institution_id, ip=ip,
            summary=summary, **details)
 
 
@@ -224,7 +384,7 @@ def _record_admin(
     db: Session, actor: Any, action: str, summary: str, *, category: str = "access", **details: Any
 ) -> None:
     """Audit something an administrator did in their institution. `details` are further fields of `record`."""
-    record(db, action, category=category, actor_id=actor.id, institution_id=actor.institution_id, ip=actor.ip,
+    record_audit(db, action, category=category, actor_id=actor.id, institution_id=actor.institution_id, ip=actor.ip,
            summary=summary, **details)
 
 
@@ -321,7 +481,7 @@ def issue_registration_key(
     )
     db.add(key_row)
     db.flush()
-    record(
+    record_audit(
         db,
         "access.registration_key_issued",
         category="access",
@@ -343,7 +503,7 @@ def signup(
     email: str,
     password: str | None,
     ip: str | None = None,
-    identity: sso.Identity | None = None,
+    identity: security.ProviderIdentity | None = None,
 ) -> User | None:
     """Creates the account. Returns None if the address already has one; its owner is told by email."""
     now = utcnow()
@@ -375,7 +535,7 @@ def signup(
     _grant_signup_role(db, user, profile.account_type, key_row)
     if invite is not None:
         _link_from_invite(db, user, invite, now)
-    record(db, "access.self_signup", category="access", actor_id=user.id, institution_id=inst_id, target_type="user",
+    record_audit(db, "access.self_signup", category="access", actor_id=user.id, institution_id=inst_id, target_type="user",
            target_id=user.id, ip=ip, summary=f"Self sign-up ({profile.account_type})",
            meta=_signup_details(profile.account_type, key_row, invite, identity))
     if identity is None:
@@ -385,7 +545,7 @@ def signup(
 
 
 def _signup_details(
-    account_type: str, key_row: RegistrationKey | None, invite: GuardianInvite | None, identity: sso.Identity | None
+    account_type: str, key_row: RegistrationKey | None, invite: GuardianInvite | None, identity: security.ProviderIdentity | None
 ) -> dict[str, Any]:
     """What the audit record of a sign-up keeps besides who and when."""
     return {
@@ -402,7 +562,7 @@ def _redeem_signup_code(
 ) -> tuple[RegistrationKey | None, GuardianInvite | None, uuid.UUID | None]:
     """The registration key or the guardian invite (the other is None), and the institution it is for."""
     guess_keys = [("signupcode:" + (ip or "unknown")[:60], GUESSES_PER_IP)]
-    throttle.check(db, guess_keys, now)
+    security.check_throttle(db, guess_keys, now)
     if profile.account_type in ("student", "staff"):
         key_row = _redeem_registration_key(db, profile, email, guess_keys, now)
         return key_row, None, key_row.institution_id
@@ -436,7 +596,7 @@ def _check_student_signup(db: Session, inst_id: uuid.UUID, email: str) -> None:
 
 
 def _redeem_registration_key(
-    db: Session, profile: SignupProfile, email: str, guess_keys: throttle.ThrottleKeys, now: datetime
+    db: Session, profile: SignupProfile, email: str, guess_keys: security.ThrottleKeys, now: datetime
 ) -> RegistrationKey:
     """The student or staff key, locked and checked against the form and the institution's sign-up
     settings. A key that doesn't work counts as a guess."""
@@ -454,7 +614,7 @@ def _redeem_registration_key(
         or _expired(key_row.expires_at, now)
         or key_row.uses >= key_row.max_uses
     ):
-        throttle.register_failure(db, guess_keys, now)
+        security.register_failure(db, guess_keys, now)
         db.commit()
         raise signup_rejected()
     _check_key_role(profile, key_row.role_key)
@@ -467,7 +627,7 @@ def _redeem_registration_key(
 
 
 def _redeem_guardian_invite(
-    db: Session, guardian_code: str | None, guess_keys: throttle.ThrottleKeys, now: datetime
+    db: Session, guardian_code: str | None, guess_keys: security.ThrottleKeys, now: datetime
 ) -> tuple[GuardianInvite, uuid.UUID | None]:
     """The student's invite, locked and checked, and the student's institution. A code that doesn't
     work counts as a guess."""
@@ -485,7 +645,7 @@ def _redeem_guardian_invite(
         or invite.revoked_at is not None
         or _expired(invite.expires_at, now)
     ):
-        throttle.register_failure(db, guess_keys, now)
+        security.register_failure(db, guess_keys, now)
         db.commit()
         raise signup_rejected()
     inst_id = student.institution_id
@@ -505,7 +665,7 @@ def _email_existing_account(db: Session, user: User, now: datetime) -> None:
 
 
 def _create_account(
-    db: Session, user: User, password: str | None, identity: sso.Identity | None, now: datetime
+    db: Session, user: User, password: str | None, identity: security.ProviderIdentity | None, now: datetime
 ) -> None:
     """Saves the new user with a password or a Google/Apple identity, and default preferences."""
     if identity is None:
@@ -647,7 +807,7 @@ def revoke_all_sessions(db: Session, user_id: uuid.UUID, reason: str, except_id:
 def _end_reused_session(db: Session, session: AuthSession, user: User | None, ip: str | None) -> None:
     """Someone holds an old copy of this session's refresh token: end the session for both of them."""
     revoke_session(session, "refresh_reuse")
-    record(
+    record_audit(
         db,
         "auth.refresh_reuse_detected",
         category="security",
@@ -692,7 +852,7 @@ def logout(db: Session, raw: str, ip: str | None) -> None:
         token.revoked_at = utcnow()  # legacy token without a session
     if session is not None and session.revoked_at is None:
         revoke_session(session, "logout")
-        record(db, "auth.logout", category="security", actor_id=session.user_id, target_type="session",
+        record_audit(db, "auth.logout", category="security", actor_id=session.user_id, target_type="session",
                target_id=session.id, ip=ip, summary="Signed out")
     db.commit()
 
@@ -760,7 +920,7 @@ def mfa_required_for(user: User) -> bool:
 
 
 def _record_failed_login(db: Session, user: User | None, ip: str | None) -> None:
-    record(
+    record_audit(
         db,
         "auth.login_failed",
         category="security",
@@ -774,16 +934,16 @@ def _record_failed_login(db: Session, user: User | None, ip: str | None) -> None
 def login(db: Session, email: str, password: str, client: ClientInfo) -> LoginOutcome:
     settings = get_settings()
     now = utcnow()
-    keys = throttle.login_keys(email, client.ip)
-    throttle.check(db, keys, now)
+    keys = security.login_keys(email, client.ip)
+    security.check_throttle(db, keys, now)
     user = _user_by_email(db, normalize_email(email))
     password_ok = verify_password(password, user.password_hash if user else None)
     if not password_ok or user is None or user.status != "active":
-        throttle.register_failure(db, keys, now)
+        security.register_failure(db, keys, now)
         _record_failed_login(db, user, client.ip)
         db.commit()
         raise invalid_credentials()
-    throttle.clear(db, keys)
+    security.clear_throttle(db, keys)
     if user.password_hash and needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
     if settings.require_email_verification and user.email_verified_at is None:
@@ -905,16 +1065,16 @@ def _check_second_factor(db: Session, user: User, method: str, code: str, now: d
 def verify_mfa(db: Session, mfa_token: str, method: str, code: str, client: ClientInfo) -> TokenPair:
     now = utcnow()
     user = _user_from_mfa_token(db, mfa_token, "mfa")
-    keys = [(throttle.mfa_key(user.id), get_settings().login_lockout_threshold)]
-    throttle.check(db, keys, now)
+    keys = [(security.mfa_key(user.id), get_settings().login_lockout_threshold)]
+    security.check_throttle(db, keys, now)
     if not _check_second_factor(db, user, method, code, now):
-        throttle.register_failure(db, keys, now)
+        security.register_failure(db, keys, now)
         _record_security(db, user, client.ip, "auth.mfa_failed", f"2FA failed ({method})")
         db.commit()
         raise invalid_code()
     if method == "recovery_code":
         _record_security(db, user, client.ip, "auth.recovery_code_used", "Recovery code used")
-    throttle.clear(db, keys)
+    security.clear_throttle(db, keys)
     pair = create_session(db, user, method=_first_factor(mfa_token, "mfa"), mfa_verified=True,
                           ip=client.ip, ua=client.user_agent)
     db.commit()
@@ -1103,8 +1263,8 @@ def issue_email_verification(db: Session, user: User) -> None:
 def _limit_email_requests(db: Session, purpose: str, email: str, now: datetime) -> None:
     """Counts every request, not only failures, whether or not the account exists."""
     keys = [(f"{purpose}:" + token_digest(normalize_email(email))[:60], EMAIL_REQUEST_LIMIT)]
-    throttle.check(db, keys, now, advice=" before asking for another email.")
-    throttle.register_failure(db, keys, now)
+    security.check_throttle(db, keys, now, advice=" before asking for another email.")
+    security.register_failure(db, keys, now)
 
 
 def resend_email_verification(db: Session, email: str) -> None:
@@ -1166,16 +1326,16 @@ def confirm_email_verification_code(db: Session, email: str, code: str, ip: str 
     email = normalize_email(email)
     keys = [("verifycode:" + token_digest(email)[:60], GUESSES_PER_EMAIL),
             ("verifycode-ip:" + (ip or "unknown")[:60], GUESSES_PER_IP)]
-    throttle.check(db, keys, now)
+    security.check_throttle(db, keys, now)
     user = _user_by_email(db, email)
     token = _emailed_code(db, user.id, email) if user is not None else None
     if user is None or token is None or not _code_accepted(token, code, now):
         if token is not None:
             token.code_attempts += 1
-        throttle.register_failure(db, keys, now)
+        security.register_failure(db, keys, now)
         db.commit()
         raise invalid_code()
-    throttle.clear(db, keys)
+    security.clear_throttle(db, keys)
     return _complete_email_verification(db, token, user, ip)
 
 
@@ -1239,7 +1399,7 @@ _NO_USER = uuid.UUID(int=0)  # JWT subject for tokens issued before anyone is si
 
 
 def _provider(key: str) -> Any:
-    adapter = sso.get_provider(key)
+    adapter = security.get_sso_provider(key)
     if adapter is None:
         raise NotFound("That sign-in provider isn't available.", code="SSO_UNKNOWN_PROVIDER")
     if not adapter.configured():
@@ -1273,7 +1433,7 @@ def _check_state(returned: OAuthReturn, provider: str) -> str:
     return str(claims["nonce"])
 
 
-def _user_for_identity(db: Session, identity: sso.Identity, email: str, ip: str | None) -> User | None:
+def _user_for_identity(db: Session, identity: security.ProviderIdentity, email: str, ip: str | None) -> User | None:
     """The account this identity signs in to, if any. An account with the same address is linked to it
     when the provider has confirmed that address."""
     link = db.scalar(
@@ -1295,19 +1455,19 @@ def _user_for_identity(db: Session, identity: sso.Identity, email: str, ip: str 
     return user
 
 
-def _provider_identity(db: Session, provider: str, returned: OAuthReturn, ip: str | None) -> sso.Identity:
+def _provider_identity(db: Session, provider: str, returned: OAuthReturn, ip: str | None) -> security.ProviderIdentity:
     adapter = _provider(provider)
     nonce = _check_state(returned, provider)
     try:
         return adapter.exchange(returned.code[:2000], nonce)
-    except sso.SsoFailed as exc:
-        record(db, "auth.sso_failed", category="security", ip=ip, summary=f"{provider} sign-in failed",
+    except security.SsoFailed as exc:
+        record_audit(db, "auth.sso_failed", category="security", ip=ip, summary=f"{provider} sign-in failed",
                meta={"reason": str(exc)[:100]})
         db.commit()
         raise AppError("That sign-in couldn't be completed. Start again.", code="SSO_FAILED", status_code=400) from exc
 
 
-def _offer_signup(identity: sso.Identity, email: str) -> LoginOutcome:
+def _offer_signup(identity: security.ProviderIdentity, email: str) -> LoginOutcome:
     """No account yet: the signed token carries the confirmed identity to `sso_signup`."""
     if not (identity.email_verified and email):
         raise AppError("Your account with this provider has no confirmed email address.",
@@ -1352,7 +1512,7 @@ def sso_signup(db: Session, profile: SignupProfile, *, signup_token: str, client
         email=str(claims["email"]),
         password=None,
         ip=client.ip,
-        identity=sso.Identity(provider, subject, str(claims["email"]), True, str(claims.get("name", ""))),
+        identity=security.ProviderIdentity(provider, subject, str(claims["email"]), True, str(claims.get("name", ""))),
     )
     assert user is not None  # with an SSO identity, signup either creates the user or raises
     outcome = _finish_sign_in(db, user, f"sso:{provider}", client)
@@ -1412,7 +1572,7 @@ def _require_reason(reason: str) -> str:
 
 
 def _locked(db: Session, user: User, now: datetime) -> bool:
-    rows = db.scalars(select(LoginThrottle).where(LoginThrottle.key.in_(throttle.account_keys(user))))
+    rows = db.scalars(select(LoginThrottle).where(LoginThrottle.key.in_(security.account_keys(user))))
     locks = [as_utc(row.locked_until) for row in rows]
     return any(until is not None and until > now for until in locks)
 
@@ -1468,7 +1628,7 @@ def admin_unlock_user(db: Session, actor: Any, user_id: uuid.UUID, reason: str) 
     """Clears the account's sign-in and 2FA lockouts (not the per-IP ones)."""
     target = _recovery_target(db, actor, user_id)
     reason = _require_reason(reason)
-    db.execute(delete(LoginThrottle).where(LoginThrottle.key.in_(throttle.account_keys(target))))
+    db.execute(delete(LoginThrottle).where(LoginThrottle.key.in_(security.account_keys(target))))
     _record_admin(db, actor, "auth.unlocked_by_admin", "Sign-in lockout cleared by administrator", target_type="user",
                   target_id=target.id, meta={"reason": reason}, category="security")
     db.commit()
@@ -1752,7 +1912,7 @@ def issue_guardian_invite(db: Session, student: User, body: Any, ip: str | None)
     )
     db.add(invite)
     db.flush()
-    record(
+    record_audit(
         db,
         "access.guardian_invite_issued",
         category="access",
@@ -1801,7 +1961,7 @@ def revoke_guardian_link(db: Session, actor_user: User, link_id: uuid.UUID, ip: 
     if link.revoked_at is None:
         link.revoked_at = utcnow()
         link.status = "revoked"
-        record(
+        record_audit(
             db,
             "access.guardian_link_revoked",
             category="access",
@@ -1871,7 +2031,7 @@ def update_institution_settings(db: Session, actor: Any, settings_patch: dict[st
     current = dict(inst.settings or {})
     current.update(settings_patch)
     inst.settings = current
-    record(
+    record_audit(
         db,
         "institution.settings_updated",
         category="access",
@@ -2715,7 +2875,7 @@ def import_workload(db: Session, actor: Any, batch: Any) -> dict:
     for course_data in batch.courses:
         counts.update(_import_course(db, program, term, course_data, users))
 
-    record(
+    record_audit(
         db,
         "academic.workload_imported",
         category="academic",
@@ -3093,7 +3253,7 @@ def set_advisor_link(db: Session, actor: Any, body: Any) -> dict:
         db.add(link)
     link.active = body.active
     db.flush()
-    record(db, "advising.assignment_updated", category="access", actor_id=actor.id,
+    record_audit(db, "advising.assignment_updated", category="access", actor_id=actor.id,
            institution_id=actor.institution_id, target_type="advisor_assignment", target_id=link.id,
            meta={"active": body.active})
     return {"id": link.id, "active": link.active}
@@ -3184,7 +3344,7 @@ def import_progress(db: Session, actor: Any, body: Any) -> dict:
         elif as_utc(row.observed_at) > item.observed_at:
             raise Conflict("A newer observation already exists.", code="STALE_PROGRESS")
         _store_observation(row, item)
-    record(db, "advising.progress_imported", category="academic", actor_id=actor.id,
+    record_audit(db, "advising.progress_imported", category="academic", actor_id=actor.id,
            institution_id=actor.institution_id, target_type="term", target_id=body.term_id,
            meta={"count": len(incoming)})
     db.flush()
@@ -3404,16 +3564,16 @@ def _score_signals(
     """The score, how it was worked out, and the reasons for it."""
     values = (signals.missed, signals.late / signals.submitted if signals.submitted else 0,
               int(signals.low_tracking), int(bool(signals.grade_declines)), signals.requests)
-    score, method, impacts = risk_model.predict(
+    score, method, impacts = predict_risk(
         values, institution_id, (period.now - period.since).days,
-        complete=signals.available.issuperset(risk_model.SIGNALS),
+        complete=signals.available.issuperset(RISK_SIGNALS),
     )
     explanations = _explanations(signals)
-    trained = method == risk_model.OUTCOMES_METHOD
+    trained = method == OUTCOMES_METHOD
     if trained and signals.requests == 1 and impacts[-1] > 0:
         explanations["extension_requests"] = "Recorded one extension request."
     reasons = [{"signal": key, "points": impact, "explanation": explanations[key]}
-               for key, impact in zip(risk_model.SIGNALS, impacts) if key in explanations]
+               for key, impact in zip(RISK_SIGNALS, impacts) if key in explanations]
     if trained and not reasons and score:
         reasons.append({"signal": "baseline", "points": score,
                         "explanation": "The model estimated baseline risk without an elevated signal."})
@@ -3440,7 +3600,7 @@ class WarningFilter:
 
     term_id: uuid.UUID | None = None
     student_id: uuid.UUID | None = None
-    days: int = risk_model.OUTCOME_WINDOW_DAYS
+    days: int = OUTCOME_WINDOW_DAYS
     level: str | None = None
     offset: int = 0
     limit: int = 50
@@ -3480,7 +3640,7 @@ def early_warnings(db: Session, actor: Any, wanted: WarningFilter) -> dict:
         warnings = [item for item in warnings if (item["level"] or "Unscored") == wanted.level]
     warnings.sort(key=lambda item: (item["score"] is None, -(item["score"] or 0),
                                     item["name"].casefold(), str(item["student_id"])))
-    record(db, "advising.warnings_viewed", category="access", actor_id=actor.id, institution_id=actor.institution_id,
+    record_audit(db, "advising.warnings_viewed", category="access", actor_id=actor.id, institution_id=actor.institution_id,
            target_type="student" if wanted.student_id else "term", target_id=wanted.student_id or wanted.term_id)
     return {"as_of": now, "since": period.since, "total": len(warnings),
             "students": warnings[wanted.offset:wanted.offset + wanted.limit]}
@@ -3538,9 +3698,9 @@ def _personal_result(role: str, row: RoleWorkload | None, now: datetime) -> dict
         result["suggested_actions"] = [f"Update your weekly workload for {work}."]
         return result
     values = _workload_values(row.snapshot)
-    score, method, impacts = risk_model.predict_workload(values)
+    score, method, impacts = predict_workload_risk(values)
     for signal, value, impact, (explanation, action) in zip(
-        risk_model.WORKLOAD_SIGNALS, values, impacts, _WORKLOAD_ADVICE
+        WORKLOAD_SIGNALS, values, impacts, _WORKLOAD_ADVICE
     ):
         if value:
             result["reasons"].append({"signal": signal, "points": impact, "explanation": explanation})
@@ -3622,7 +3782,7 @@ def share_warning(db: Session, actor: Any, body: Any) -> list[dict[str, Any]]:
         db.add(row)
     row.institution_id = actor.institution_id
     row.expires_at = now + timedelta(days=body.days)
-    record(db, "advising.share_granted", category="access", actor_id=actor.id,
+    record_audit(db, "advising.share_granted", category="access", actor_id=actor.id,
            institution_id=actor.institution_id, target_type="user_role", target_id=grant.id)
     db.flush()
     return _active_shares(db, actor, now)
@@ -3635,7 +3795,275 @@ def revoke_warning_share(db: Session, actor: Any, grant_id: uuid.UUID) -> list[d
     if row is None:
         raise NotFound("Share not found.")
     db.delete(row)
-    record(db, "advising.share_revoked", category="access", actor_id=actor.id,
+    record_audit(db, "advising.share_revoked", category="access", actor_id=actor.id,
            institution_id=actor.institution_id, target_type="user_role", target_id=grant_id)
     db.flush()
     return _active_shares(db, actor, now)
+
+
+# ==================================================================================================
+# Passkeys: sign in with the fingerprint, face or PIN of a device (feature 1). The device checks the
+# person and holds the private key; only the public key is stored here. That makes a passkey two
+# factors in one, so this sign-in skips the second step and the session counts as verified with two
+# factors.
+# ==================================================================================================
+
+
+MAX_PASSKEYS_PER_USER = 10
+PASSKEY_CHALLENGE_MINUTES = 5
+PASSKEY_TIMEOUT_MS = 120_000
+PASSKEY_REAUTH_MINUTES = 15  # accounts without a password prove control with a recent sign-in instead
+PASSKEY_FAILURES_PER_IP = 30
+PASSKEY_TRANSPORTS = {t.value for t in AuthenticatorTransport}
+PASSKEY_REJECTED = (WebAuthnException, ValueError, KeyError, TypeError)
+
+
+def _relying_party() -> tuple[str, str]:
+    """The website's host, which each passkey belongs to, and its full origin."""
+    url = urlsplit(get_settings().public_app_url)
+    return url.hostname or "localhost", f"{url.scheme}://{url.netloc}"
+
+
+def _new_passkey_challenge(db: Session, purpose: str, user_id: uuid.UUID | None) -> WebauthnChallenge:
+    challenge = WebauthnChallenge(
+        user_id=user_id,
+        purpose=purpose,
+        challenge=secrets.token_bytes(32),
+        expires_at=utcnow() + timedelta(minutes=PASSKEY_CHALLENGE_MINUTES),
+    )
+    db.add(challenge)
+    db.flush()
+    return challenge
+
+
+def _use_passkey_challenge(
+    db: Session, challenge_id: uuid.UUID, purpose: str, user_id: uuid.UUID | None
+) -> WebauthnChallenge | None:
+    """Takes a challenge exactly once (row lock). None when it is unknown, used, expired or someone else's."""
+    row = db.scalar(select(WebauthnChallenge).where(WebauthnChallenge.id == challenge_id).with_for_update())
+    if row is None or row.used_at is not None or as_utc(row.expires_at) <= utcnow():
+        return None
+    if row.purpose != purpose or row.user_id != user_id:
+        return None
+    row.used_at = utcnow()
+    return row
+
+
+def _passkey_options(challenge: WebauthnChallenge, options: Any) -> dict[str, Any]:
+    return {"challenge_id": challenge.id, "options": json.loads(options_to_json(options))}
+
+
+def passkeys(db: Session, user_id: uuid.UUID) -> list[PasskeyCredential]:
+    stmt = select(PasskeyCredential).where(PasskeyCredential.user_id == user_id)
+    return list(db.scalars(stmt.order_by(PasskeyCredential.created_at)))
+
+
+def _check_it_is_them(db: Session, user: User, session_id: uuid.UUID, password: str | None) -> None:
+    """Adding a way to sign in needs fresh proof: the password, or a recent sign-in for accounts without one."""
+    if user.password_hash:
+        if not password or not verify_password(password, user.password_hash):
+            raise AppError("Your current password is incorrect.", code="INVALID_CREDENTIALS", status_code=400)
+        return
+    session = db.get(AuthSession, session_id)
+    if session is None or utcnow() - as_utc(session.created_at) > timedelta(minutes=PASSKEY_REAUTH_MINUTES):
+        message = "Sign out and sign in again, then add the passkey within a few minutes."
+        raise AppError(message, code="REAUTH_REQUIRED", status_code=403)
+
+
+def start_passkey_registration(db: Session, user: User, session_id: uuid.UUID, password: str | None) -> dict[str, Any]:
+    _check_it_is_them(db, user, session_id, password)
+    existing = passkeys(db, user.id)
+    if len(existing) >= MAX_PASSKEYS_PER_USER:
+        message = f"You can have up to {MAX_PASSKEYS_PER_USER} passkeys. Remove one first."
+        raise Conflict(message, code="TOO_MANY_PASSKEYS")
+    challenge = _new_passkey_challenge(db, "register", user.id)
+    options = generate_registration_options(
+        rp_id=_relying_party()[0],
+        rp_name=get_settings().app_name,
+        user_name=user.email,
+        user_id=user.id.bytes,
+        user_display_name=user.full_name,
+        challenge=challenge.challenge,
+        timeout=PASSKEY_TIMEOUT_MS,
+        authenticator_selection=AuthenticatorSelectionCriteria(
+            resident_key=ResidentKeyRequirement.REQUIRED, user_verification=UserVerificationRequirement.REQUIRED
+        ),
+        exclude_credentials=[PublicKeyCredentialDescriptor(id=key.credential_id) for key in existing],
+    )
+    db.commit()
+    return _passkey_options(challenge, options)
+
+
+def finish_passkey_registration(
+    db: Session, user: User, challenge_id: uuid.UUID, credential: dict[str, Any], name: str, ip: str | None
+) -> PasskeyCredential:
+    """Checks the device's answer to our challenge and stores its public key."""
+    challenge = _use_passkey_challenge(db, challenge_id, "register", user.id)
+    db.commit()  # the challenge stays used, whatever happens next
+    if challenge is None:
+        raise AppError("This passkey setup expired. Start again.", code="PASSKEY_EXPIRED", status_code=400)
+    rp_id, origin = _relying_party()
+    try:
+        verified = verify_registration_response(
+            credential=credential,
+            expected_challenge=challenge.challenge,
+            expected_rp_id=rp_id,
+            expected_origin=origin,
+            require_user_verification=True,
+        )
+    except PASSKEY_REJECTED as exc:
+        message = "Your device's answer couldn't be verified. Try again."
+        raise ValidationFailed(message, code="PASSKEY_INVALID") from exc
+    same_key = PasskeyCredential.credential_id == verified.credential_id
+    if db.scalar(select(func.count()).select_from(PasskeyCredential).where(same_key)):
+        raise Conflict("This passkey is already registered.", code="PASSKEY_EXISTS")
+    transports = (credential.get("response") or {}).get("transports") or []
+    key = PasskeyCredential(
+        user_id=user.id,
+        credential_id=verified.credential_id,
+        public_key=verified.credential_public_key,
+        sign_count=verified.sign_count,
+        transports=[t for t in transports if t in PASSKEY_TRANSPORTS],
+        name=" ".join(name.split())[:80] or "Passkey",
+        backed_up=verified.credential_backed_up,
+    )
+    db.add(key)
+    db.flush()
+    _record_passkey(db, user, ip, "auth.passkey_added", f"Passkey '{key.name}' added", key.id)
+    send_transactional_email(db, user, "passkey_added", {"name": key.name}, key=f"passkey-added:{key.id}")
+    db.commit()
+    return key
+
+
+def _record_passkey(db: Session, user: User | None, ip: str | None, action: str, summary: str, key_id: Any = None) -> None:
+    record_audit(
+        db,
+        action,
+        category="security",
+        actor_id=user.id if user else None,
+        institution_id=user.institution_id if user else None,
+        ip=ip,
+        summary=summary,
+        target_type="passkey",
+        target_id=key_id,
+    )
+
+
+def remove_passkey(db: Session, user: User, key_id: uuid.UUID, ip: str | None) -> None:
+    key = db.get(PasskeyCredential, key_id)
+    if key is None or key.user_id != user.id:
+        raise NotFound()
+    _record_passkey(db, user, ip, "auth.passkey_removed", f"Passkey '{key.name}' removed", key.id)
+    db.delete(key)
+    db.commit()
+
+
+def start_passkey_sign_in(db: Session) -> dict[str, Any]:
+    """No email needed: the browser offers the passkeys it holds for this website."""
+    challenge = _new_passkey_challenge(db, "login", None)
+    options = generate_authentication_options(
+        rp_id=_relying_party()[0],
+        challenge=challenge.challenge,
+        timeout=PASSKEY_TIMEOUT_MS,
+        user_verification=UserVerificationRequirement.REQUIRED,
+    )
+    db.commit()
+    return _passkey_options(challenge, options)
+
+
+def _verified_passkey_answer(
+    challenge: WebauthnChallenge | None, key: PasskeyCredential | None, credential: dict[str, Any]
+) -> Any:
+    """The library's result, or one of `REJECTED`."""
+    if challenge is None or key is None:
+        raise ValueError("unknown challenge or passkey")
+    handle = (credential.get("response") or {}).get("userHandle")
+    if handle and base64url_to_bytes(str(handle)) != key.user_id.bytes:
+        raise ValueError("this passkey belongs to someone else")
+    rp_id, origin = _relying_party()
+    return verify_authentication_response(
+        credential=credential,
+        expected_challenge=challenge.challenge,
+        expected_rp_id=rp_id,
+        expected_origin=origin,
+        credential_public_key=key.public_key,
+        credential_current_sign_count=key.sign_count,
+        require_user_verification=True,
+    )
+
+
+def _find_passkey(db: Session, credential: dict[str, Any]) -> PasskeyCredential | None:
+    try:
+        raw_id = base64url_to_bytes(str(credential.get("rawId") or credential.get("id") or ""))
+    except ValueError:
+        return None
+    stmt = select(PasskeyCredential).where(PasskeyCredential.credential_id == raw_id)
+    return db.scalar(stmt.with_for_update())
+
+
+def passkey_sign_in(db: Session, challenge_id: uuid.UUID, credential: dict[str, Any], client: ClientInfo) -> LoginOutcome:
+    """Every failure gets the same answer and counts towards the limit of this network address."""
+    now = utcnow()
+    throttle_keys = [("passkey-ip:" + (client.ip or "unknown")[:60], PASSKEY_FAILURES_PER_IP)]
+    security.check_throttle(db, throttle_keys, now, advice=" and try again, or sign in with your password.")
+    challenge = _use_passkey_challenge(db, challenge_id, "login", None)
+    key = _find_passkey(db, credential)
+    user = db.get(User, key.user_id) if key else None
+    try:
+        verified = _verified_passkey_answer(challenge, key, credential)
+    except PASSKEY_REJECTED:
+        verified = None
+    if verified is None or key is None or user is None or user.status != "active":
+        security.register_failure(db, throttle_keys, now)
+        _record_passkey(db, user, client.ip, "auth.passkey_failed", "Passkey sign-in failed")
+        db.commit()
+        message = "That passkey couldn't be verified. Try again or sign in with your password."
+        raise AppError(message, code="PASSKEY_INVALID", status_code=401)
+    security.clear_throttle(db, throttle_keys)
+    key.sign_count, key.last_used_at, key.backed_up = verified.new_sign_count, now, verified.credential_backed_up
+    if get_settings().require_email_verification and user.email_verified_at is None:
+        db.commit()
+        message = "Confirm your email address first. We can send you a new confirmation code."
+        raise AppError(message, code="EMAIL_NOT_VERIFIED", status_code=403)
+    pair = create_session(db, user, method="passkey", mfa_verified=True, ip=client.ip, ua=client.user_agent)
+    db.commit()
+    return LoginOutcome(tokens=pair)
+
+
+# ==================================================================================================
+# Sign in as a sample person without a password, for showing the app (feature 1). Off unless
+# `demo_mode` is set.
+# ==================================================================================================
+
+
+SAMPLE_DOMAIN = "campus1.example.com"  # the institution of the people that scripts/seed_demo.py adds
+
+
+def demo_roles() -> list[str]:
+    """The roles that can be tried out. Empty when demo mode is off."""
+    settings = get_settings()
+    return list(SYSTEM_ROLES) if settings.demo_mode and settings.env in ("development", "test") else []
+
+
+def demo_sign_in(db: Session, role: str, client: ClientInfo) -> TokenPair:
+    if role not in demo_roles():
+        raise NotFound()
+    user = db.scalar(
+        select(User)
+        .join(Institution, Institution.id == User.institution_id)
+        .where(Institution.domain == SAMPLE_DOMAIN, User.email == f"{role}1@example.com", User.status == "active")
+    )
+    if user is None:
+        raise NotFound("The sample data isn't loaded. Run backend/scripts/seed_demo.py first.")
+    pair = create_session(db, user, method="demo", mfa_verified=True, ip=client.ip, ua=client.user_agent)
+    record_audit(
+        db,
+        "auth.demo_sign_in",
+        category="security",
+        actor_id=user.id,
+        institution_id=user.institution_id,
+        ip=client.ip,
+        summary=f"Demo sign-in as {role}",
+    )
+    db.commit()
+    return pair

@@ -19,7 +19,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.controllers import controls, notifications
+from app.controllers import controls, security
 from app.database import Base, get_db, utcnow
 from app.main import app
 from app.models import Course, Institution, Program, Section, User, UserRole
@@ -39,7 +39,7 @@ def db_factory():
             db.close()
 
     app.dependency_overrides[get_db] = override
-    notifications.DEV_OUTBOX.clear()
+    security.DEV_OUTBOX.clear()
     yield factory
     app.dependency_overrides.clear()
     engine.dispose()

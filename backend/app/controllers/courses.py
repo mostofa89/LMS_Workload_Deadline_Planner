@@ -1,53 +1,78 @@
-"""F04 course and section management."""
+"""Courses, sections, enrolment, terms and holidays (feature 4), project milestones (feature 9) and effort estimates
+(feature 10).
+"""
 
 from __future__ import annotations
 
 import csv
 import io
+import statistics
 import uuid
-from datetime import date
+from collections import defaultdict
+from datetime import date, timedelta
 from typing import Any
 
 from email_validator import EmailNotValidError, validate_email
-from sqlalchemy import select, update
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app.controllers import course_queries as h
-from app.controllers.course_access import (
+from app.controllers import security
+from app.controllers.security import (
     TA_CAPS,
+    Conflict,
+    NotFound,
+    PermissionDenied,
     Principal,
+    ValidationFailed,
+    assessment_or_404,
+    audit,
     can_on_department,
     can_on_section,
     can_read_section,
+    current_term,
     enrolled_section_ids_stmt,
     ensure_writable,
+    get_role,
+    institution_setting,
+    is_enrolled,
+    record_audit,
     require_section,
+    role_keys_by_user,
     section_ctx,
     section_ids_stmt,
-)
-from app.controllers.course_queries import (
-    current_term,
-    role_keys_by_user,
     user_by_email,
+    user_role_keys,
 )
-from app.controllers.exceptions import Conflict, NotFound, PermissionDenied, ValidationFailed
-from app.controllers.roles import get_role
 from app.database import utcnow
 from app.models import (
+    Assessment,
     Cohort,
     Course,
     CourseLesson,
     CourseModule,
     Department,
+    EffortLog,
     Enrollment,
     Holiday,
     LessonProgress,
+    Milestone,
+    MilestoneDependency,
     Role,
     Section,
+    StudentEstimate,
     Term,
+    TimeEntry,
     User,
     UserRole,
 )
+from app.views.schemas import AssessmentCreate, AssessmentUpdate, CourseCreate, Principal as SignedInUser, SectionCreate
+
+
+# ==================================================================================================
+# F04 course and section management.
+# ==================================================================================================
+
 
 MAX_IMPORT_ROWS = 5000
 
@@ -84,7 +109,7 @@ def create_term(db: Session, p: Principal, fields: dict[str, Any]) -> Term:
     term = Term(institution_id=p.institution_id, **fields)
     db.add(term)
     db.flush()
-    h.audit(
+    security.audit(
         db,
         p,
         "academic.term_created",
@@ -106,7 +131,7 @@ def update_term(db: Session, p: Principal, term_id: uuid.UUID, changes: dict[str
     before = {k: str(getattr(term, k)) for k in changes}
     for key, value in changes.items():
         setattr(term, key, value)
-    h.audit(
+    security.audit(
         db,
         p,
         "academic.term_updated",
@@ -127,7 +152,7 @@ def archive_term(db: Session, p: Principal, term_id: uuid.UUID) -> Term:
         raise Conflict("This term is already archived.")
     term.status = "archived"
     count = db.execute(update(Course).where(Course.term_id == term.id).values(status="archived")).rowcount
-    h.audit(
+    security.audit(
         db,
         p,
         "academic.term_archived",
@@ -146,7 +171,7 @@ def create_holiday(db: Session, p: Principal, day: date, name: str) -> Holiday:
     holiday = Holiday(institution_id=p.institution_id, day=day, name=name)
     db.add(holiday)
     db.flush()
-    h.audit(
+    security.audit(
         db,
         p,
         "config.holiday_added",
@@ -163,7 +188,7 @@ def delete_holiday(db: Session, p: Principal, holiday_id: uuid.UUID) -> None:
     holiday = db.get(Holiday, holiday_id)
     if holiday is None or holiday.institution_id != p.institution_id:
         raise NotFound()
-    h.audit(
+    security.audit(
         db,
         p,
         "config.holiday_removed",
@@ -240,7 +265,7 @@ def managed_courses(db: Session, p: Principal) -> list[dict[str, Any]]:
         manages = can_on_department(p, "course.manage", course.department_id)
         sections = sorted((s for s in course.sections if manages or s.id in readable), key=lambda s: s.code)
         if manages or sections:
-            out.append(_course_record(course, [h.section_record(s, p) for s in sections]))
+            out.append(_course_record(course, [security.section_record(s, p) for s in sections]))
     return out
 
 
@@ -276,7 +301,7 @@ def create_course(db: Session, p: Principal, fields: dict[str, Any]) -> dict[str
     course = Course(institution_id=p.institution_id, **fields)
     db.add(course)
     db.flush()
-    h.audit(
+    security.audit(
         db,
         p,
         "academic.course_created",
@@ -317,7 +342,7 @@ def create_section(
     )
     db.add(section)
     db.flush()
-    h.audit(
+    security.audit(
         db,
         p,
         "academic.section_created",
@@ -326,7 +351,7 @@ def create_section(
         target_type="section",
         target_id=section.id,
     )
-    return h.section_record(section, p)
+    return security.section_record(section, p)
 
 
 def section_roster(db: Session, p: Principal, section_id: uuid.UUID) -> list[dict[str, Any]]:
@@ -357,7 +382,7 @@ def _student_by_email(db: Session, p: Principal, email: str) -> User:
     user = user_by_email(db, email)
     if user is None or user.institution_id != p.institution_id:
         raise NotFound("No account in your institution uses that email.")
-    if not h.is_student(db, user.id):
+    if not security.is_student(db, user.id):
         raise ValidationFailed("Only accounts with the Student role can be enrolled.", code="NOT_A_STUDENT")
     return user
 
@@ -373,7 +398,7 @@ def _enroll(db: Session, p: Principal, section: Section, student: User, source: 
         raise Conflict("This student is already enrolled.", code="ALREADY_ENROLLED")
     enrollment.status = "active"
     db.flush()
-    h.audit(
+    security.audit(
         db,
         p,
         "academic.enrolled",
@@ -402,7 +427,7 @@ def drop_student(db: Session, p: Principal, section_id: uuid.UUID, student_id: u
     if enrollment is None:
         raise NotFound("This student isn't enrolled in the section.")
     enrollment.status = "dropped"
-    h.audit(
+    security.audit(
         db,
         p,
         "academic.dropped",
@@ -502,7 +527,7 @@ def import_roster(
     applied = not errors and not dry_run
     if applied:
         _apply_roster_enrollments(db, section, to_enroll, current)
-        h.audit(
+        security.audit(
             db,
             p,
             "academic.roster_imported",
@@ -604,7 +629,7 @@ def set_section_staff(
         db.add(grant)
     grant.granted_capabilities = granted if role_key == "teaching_assistant" else None
     db.flush()
-    h.audit(
+    security.audit(
         db,
         p,
         "access.section_staff_set",
@@ -645,7 +670,7 @@ def remove_section_staff(
     if grant is None:
         raise NotFound()
     db.delete(grant)
-    h.audit(
+    security.audit(
         db,
         p,
         "access.section_staff_removed",
@@ -659,16 +684,16 @@ def remove_section_staff(
 
 def my_courses(db: Session, p: Principal) -> list[dict[str, Any]]:
     """Course cards for every section the caller studies in or reads as staff."""
-    return h.course_cards(db, p, h.readable_sections(db, p), utcnow())
+    return security.course_cards(db, p, security.readable_sections(db, p), utcnow())
 
 
 def course_detail(db: Session, p: Principal, section_id: uuid.UUID) -> dict[str, Any]:
-    return h.course_cards(db, p, [h.section_or_404(db, p, section_id)], utcnow())[0]
+    return security.course_cards(db, p, [security.section_or_404(db, p, section_id)], utcnow())[0]
 
 
 def course_catalog(db: Session, p: Principal) -> list[dict[str, Any]]:
     """Every open section of the current terms, for students choosing courses."""
-    if not h.is_student(db, p.id):
+    if not security.is_student(db, p.id):
         raise PermissionDenied("Only students can browse the enrollment catalog.")
     sections = list(
         db.scalars(
@@ -685,12 +710,12 @@ def course_catalog(db: Session, p: Principal) -> list[dict[str, Any]]:
     )
     mine = set(db.scalars(enrolled_section_ids_stmt(p.id)))
     return [
-        {**card, "enrolled": uuid.UUID(card["id"]) in mine} for card in h.course_cards(db, p, sections, utcnow())
+        {**card, "enrolled": uuid.UUID(card["id"]) in mine} for card in security.course_cards(db, p, sections, utcnow())
     ]
 
 
 def self_enroll(db: Session, p: Principal, section_id: uuid.UUID) -> dict[str, Any]:
-    if not h.is_student(db, p.id):
+    if not security.is_student(db, p.id):
         raise PermissionDenied("Only students can enroll in courses.")
     section = db.get(Section, section_id)
     if section is None or section.course.institution_id != p.institution_id:
@@ -701,7 +726,7 @@ def self_enroll(db: Session, p: Principal, section_id: uuid.UUID) -> dict[str, A
 
 
 def course_modules(db: Session, p: Principal, section_id: uuid.UUID) -> list[dict[str, Any]]:
-    section = h.section_or_404(db, p, section_id)
+    section = security.section_or_404(db, p, section_id)
     done = set(db.scalars(select(LessonProgress.lesson_id).where(LessonProgress.student_id == p.id)))
     modules = db.scalars(
         select(CourseModule)
@@ -760,3 +785,500 @@ def complete_lesson(db: Session, p: Principal, lesson_id: uuid.UUID, done: bool)
     elif not done and row is not None:
         db.delete(row)
     return {"id": str(lesson_id), "completed": done}
+
+
+# ==================================================================================================
+# Academic structure and assessment operations (F4 foundation and F5).
+# ==================================================================================================
+
+
+# The names this API uses for the columns of `assessments`.
+ASSESSMENT_COLUMNS = {"assessment_type": "kind", "available_from": "release_at", "max_score": "max_marks",
+                      "status": "state"}
+TEACHING_ROLES = {"instructor", "teaching_assistant"}
+
+
+def _assessment_values(data: AssessmentCreate | AssessmentUpdate, **options: bool) -> dict[str, Any]:
+    return {ASSESSMENT_COLUMNS.get(name, name): value for name, value in data.model_dump(**options).items()}
+
+
+# Students don't see these. An archived assessment stays visible.
+HIDDEN_STATES = ("draft", "scheduled", "canceled")
+
+
+def _staff(principal: SignedInUser) -> bool:
+    return bool(set(principal.roles) & {"instructor", "teaching_assistant", "coordinator", "department_head", "registrar", "admin", "superadmin"})
+
+
+def section_teachers(db: Session, section: Section, roles: set[str]) -> set[uuid.UUID]:
+    """The section's instructor and everyone who has one of these roles for this section."""
+    by_role = select(UserRole.user_id).join(Role).where(
+        UserRole.scope_type == "section", UserRole.scope_id == section.id, Role.key.in_(roles))
+    return {section.instructor_id, *db.scalars(by_role)} - {None}
+
+
+def _check_teacher(db: Session, section: Section, principal: SignedInUser) -> None:
+    """Instructors and teaching assistants manage the work of their own sections, and of those nobody teaches yet."""
+    if set(principal.roles) <= TEACHING_ROLES:
+        teachers = section_teachers(db, section, TEACHING_ROLES)
+        if teachers and principal.id not in teachers:
+            raise PermissionDenied("You are not assigned to this section.")
+
+
+def get_academic_assessment(
+    db: Session, assessment_id: uuid.UUID, principal: SignedInUser, missing: str = "Assessment not found."
+) -> Assessment:
+    """The assessment. One of another institution is `missing`, like one that does not exist."""
+    assessment = db.get(Assessment, assessment_id)
+    if assessment is None or assessment.section.institution_id != principal.institution_id:
+        raise NotFound(missing)
+    return assessment
+
+
+def _course(db: Session, course_id: uuid.UUID, principal: SignedInUser) -> Course:
+    course = db.get(Course, course_id)
+    if course is None or course.institution_id != principal.institution_id:
+        raise NotFound("Course not found.", code="COURSE_NOT_FOUND")
+    return course
+
+
+def _section(db: Session, section_id: uuid.UUID, principal: SignedInUser) -> Section:
+    section = db.get(Section, section_id)
+    if section is None:
+        raise NotFound("Section not found.", code="SECTION_NOT_FOUND")
+    _course(db, section.course_id, principal)
+    return section
+
+
+def _named(db: Session, model: type[Term] | type[Department], text: str, principal: SignedInUser) -> uuid.UUID:
+    """The institution's term or department with this code or name."""
+    wanted = text.strip().lower()
+    found = db.scalar(select(model.id).where(
+        model.institution_id == principal.institution_id,
+        or_(func.lower(model.code) == wanted, func.lower(model.name) == wanted),
+    ).order_by(model.code))
+    if found is None:
+        kind = model.__name__
+        raise NotFound(f"{kind} not found.", code=f"{kind.upper()}_NOT_FOUND")
+    return found
+
+
+def create_academic_course(db: Session, data: CourseCreate, principal: SignedInUser) -> Course:
+    if not _staff(principal):
+        raise PermissionDenied("Only authorized course staff can create courses.")
+    course = Course(
+        institution_id=principal.institution_id,
+        term_id=_named(db, Term, data.term, principal),
+        department_id=_named(db, Department, data.department, principal),
+        code=data.course_code, title=data.title, description=data.description, created_by=principal.id,
+    )
+    db.add(course)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise Conflict("A course with this code already exists for this term.", code="COURSE_CODE_EXISTS") from exc
+    record_audit(db, "course.created", category="academic", actor_id=principal.id, institution_id=principal.institution_id, target_type="course", target_id=course.id, summary=f"Created course {course.code}")
+    db.commit(); db.refresh(course)
+    return course
+
+
+def list_academic_courses(db: Session, principal: SignedInUser) -> list[Course]:
+    stmt = select(Course).where(Course.status == "active").options(
+        selectinload(Course.term), selectinload(Course.department))
+    if principal.institution_id is None:
+        stmt = stmt.where(Course.institution_id.is_(None))
+    else:
+        stmt = stmt.where(Course.institution_id == principal.institution_id)
+    return list(db.scalars(stmt.order_by(Course.code)))
+
+
+def create_academic_section(db: Session, course_id: uuid.UUID, data: SectionCreate, principal: SignedInUser) -> Section:
+    if not _staff(principal):
+        raise PermissionDenied("Only authorized course staff can create sections.")
+    course = _course(db, course_id, principal)
+    if data.instructor_id:
+        instructor = db.get(User, data.instructor_id)
+        if (
+            instructor is None
+            or instructor.institution_id != course.institution_id
+            or not (user_role_keys(instructor) & {"instructor", "teaching_assistant"})
+        ):
+            raise ValidationFailed("Assigned user must be an instructor or teaching assistant in this institution.")
+    section = Section(course_id=course.id, code=data.section_code, instructor_id=data.instructor_id,
+                      schedule_info=data.schedule_info)
+    db.add(section)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback(); raise Conflict("This section code already exists for the course.", code="SECTION_CODE_EXISTS") from exc
+    record_audit(db, "section.created", category="academic", actor_id=principal.id, institution_id=principal.institution_id, target_type="section", target_id=section.id, summary=f"Created section {section.code}")
+    db.commit(); db.refresh(section)
+    return section
+
+
+def enroll_academic_student(db: Session, section_id: uuid.UUID, student_id: uuid.UUID, principal: SignedInUser) -> Enrollment:
+    if not _staff(principal):
+        raise PermissionDenied("Only authorized course staff can enroll students.")
+    section = _section(db, section_id, principal)
+    student = db.get(User, student_id)
+    if (
+        student is None
+        or student.institution_id != principal.institution_id
+        or "student" not in user_role_keys(student)
+    ):
+        raise NotFound("Student not found in this institution.", code="STUDENT_NOT_FOUND")
+    enrollment = Enrollment(section_id=section.id, student_id=student_id, enrolled_by=principal.id)
+    db.add(enrollment)
+    try:
+        db.commit(); db.refresh(enrollment)
+    except IntegrityError as exc:
+        db.rollback(); raise Conflict("This student is already enrolled in the section.", code="ALREADY_ENROLLED") from exc
+    return enrollment
+
+
+def create_academic_assessment(db: Session, section_id: uuid.UUID, data: AssessmentCreate, principal: SignedInUser) -> Assessment:
+    if not _staff(principal):
+        raise PermissionDenied("Only authorized course staff can create assessments.")
+    section = _section(db, section_id, principal)
+    _check_teacher(db, section, principal)
+    assessment = Assessment(section_id=section.id, created_by=principal.id, **_assessment_values(data))
+    db.add(assessment)
+    record_audit(db, "assessment.created", category="academic", actor_id=principal.id, institution_id=principal.institution_id, target_type="assessment", target_id=assessment.id, summary=f"Created {assessment.kind}: {assessment.title}")
+    db.commit(); db.refresh(assessment)
+    return assessment
+
+
+def list_academic_assessments(db: Session, section_id: uuid.UUID, principal: SignedInUser) -> list[Assessment]:
+    section = _section(db, section_id, principal)
+    stmt = select(Assessment).where(Assessment.section_id == section.id)
+    if not _staff(principal):
+        enrollment = db.scalar(
+            select(Enrollment).where(
+                Enrollment.section_id == section.id,
+                Enrollment.student_id == principal.id,
+                Enrollment.status == "active",
+            )
+        )
+        if enrollment is None:
+            raise PermissionDenied("You are not enrolled in this section.")
+        stmt = stmt.where(Assessment.state == "published")
+    return list(db.scalars(stmt.order_by(Assessment.due_at)))
+
+
+def update_academic_assessment(db: Session, assessment_id: uuid.UUID, data: AssessmentUpdate, principal: SignedInUser) -> Assessment:
+    if not _staff(principal):
+        raise PermissionDenied("Only authorized course staff can update assessments.")
+    assessment = db.get(Assessment, assessment_id)
+    if assessment is None:
+        raise NotFound("Assessment not found.", code="ASSESSMENT_NOT_FOUND")
+    section = _section(db, assessment.section_id, principal)
+    _check_teacher(db, section, principal)
+    for key, value in _assessment_values(data, exclude_unset=True).items():
+        setattr(assessment, key, value)
+    if assessment.release_at and assessment.available_until and assessment.available_until < assessment.release_at:
+        raise ValidationFailed("Availability end must be after availability start.")
+    if assessment.available_until and assessment.due_at < assessment.available_until:
+        raise ValidationFailed("Due date must be on or after availability end.")
+    assessment.version += 1
+    record_audit(db, "assessment.updated", category="academic", actor_id=principal.id, institution_id=principal.institution_id, target_type="assessment", target_id=assessment.id, summary=f"Updated assessment {assessment.title}")
+    db.commit(); db.refresh(assessment)
+    return assessment
+
+
+def delete_academic_assessment(db: Session, assessment_id: uuid.UUID, principal: SignedInUser) -> None:
+    if not _staff(principal):
+        raise PermissionDenied("Only authorized course staff can delete assessments.")
+    assessment = db.get(Assessment, assessment_id)
+    if assessment is None:
+        raise NotFound("Assessment not found.", code="ASSESSMENT_NOT_FOUND")
+    _check_teacher(db, _section(db, assessment.section_id, principal), principal)
+    db.delete(assessment)
+    record_audit(db, "assessment.deleted", category="academic", actor_id=principal.id, institution_id=principal.institution_id, target_type="assessment", target_id=assessment.id, summary=f"Deleted assessment {assessment.title}")
+    db.commit()
+
+
+# ==================================================================================================
+# app.controllers.estimates
+# ==================================================================================================
+
+
+def _enrolled_assessment(db: Session, p: Principal, assessment_id: uuid.UUID) -> Assessment:
+    a = assessment_or_404(db, p, assessment_id)
+    if not (p.has_self("self.read") and is_enrolled(db, p.id, a.section_id)):
+        raise PermissionDenied("Only students enrolled in this course have their own estimate.")
+    return a
+
+
+def my_estimate(db: Session, p: Principal, assessment_id: uuid.UUID) -> dict[str, Any]:
+    """The student's own estimate (with history) beside the instructor's, their reported and timed hours."""
+    a = _enrolled_assessment(db, p, assessment_id)
+    rows = db.scalars(
+        select(StudentEstimate)
+        .where(StudentEstimate.student_id == p.id, StudentEstimate.assessment_id == a.id)
+        .order_by(StudentEstimate.created_at.desc(), StudentEstimate.id.desc())
+    )
+    history = [{"hours": r.hours, "note": r.note, "at": r.created_at} for r in rows]
+    reported = db.scalar(
+        select(EffortLog.hours).where(EffortLog.student_id == p.id, EffortLog.assessment_id == a.id)
+    )
+    timed = (
+        db.scalar(
+            select(func.coalesce(func.sum(TimeEntry.accumulated_seconds), 0)).where(
+                TimeEntry.student_id == p.id, TimeEntry.assessment_id == a.id
+            )
+        )
+        or 0
+    )
+    return {
+        "assessment_id": a.id,
+        "current": history[0] if history else None,
+        "history": history,
+        "instructor_hours": float(a.estimated_effort_hours or 0),
+        "reported_actual_hours": reported,
+        "timer_hours": round(timed / 3600, 2),
+    }
+
+
+def set_my_estimate(
+    db: Session, p: Principal, assessment_id: uuid.UUID, hours: float, note: str
+) -> dict[str, Any]:
+    """Every revision is kept; the instructor's estimate and the workload engine are unchanged."""
+    a = _enrolled_assessment(db, p, assessment_id)
+    if a.state != "published" or a.canceled_at is not None:
+        raise Conflict("You can estimate published assessments only.", code="NOT_PUBLISHED")
+
+    section = db.get(Section, a.section_id)
+
+    if section is None:
+        raise NotFound()
+
+    ensure_writable(db, section)
+
+    # Serialize revisions for this enrollment before checking for a duplicate.
+    if (
+        db.scalar(
+            select(Enrollment)
+            .where(
+                Enrollment.student_id == p.id, Enrollment.section_id == a.section_id, Enrollment.status == "active"
+            )
+            .with_for_update()
+        )
+        is None
+    ):
+        raise NotFound()
+    latest = db.scalar(
+        select(StudentEstimate)
+        .where(StudentEstimate.student_id == p.id, StudentEstimate.assessment_id == a.id)
+        .order_by(StudentEstimate.created_at.desc(), StudentEstimate.id.desc())
+        .limit(1)
+    )
+    if latest is None or latest.hours != hours or latest.note != note.strip():
+        db.add(
+            StudentEstimate(
+                assessment_id=a.id,
+                student_id=p.id,
+                hours=hours,
+                note=note.strip()[:300],
+                created_at=max(utcnow(), latest.created_at + timedelta(microseconds=1)) if latest else utcnow(),
+            )
+        )
+        db.flush()
+    return my_estimate(db, p, assessment_id)
+
+
+def _latest_active_estimate_hours(db: Session, assessment: Assessment) -> list[float]:
+    active_student_ids = (
+        select(Enrollment.student_id)
+        .join(User, User.id == Enrollment.student_id)
+        .where(
+            User.status == "active",
+            User.institution_id == assessment.section.institution_id,
+            Enrollment.section_id == assessment.section_id,
+            Enrollment.status == "active",
+        )
+    )
+
+    latest = (
+        select(
+            StudentEstimate.hours,
+            func.row_number()
+            .over(
+                partition_by=StudentEstimate.student_id,
+                order_by=(StudentEstimate.created_at.desc(), StudentEstimate.id.desc()),
+            )
+            .label("rn"),
+        )
+        .where(
+            StudentEstimate.assessment_id == assessment.id,
+            StudentEstimate.student_id.in_(active_student_ids),
+        )
+        .subquery()
+    )
+    return [float(x) for x in db.scalars(select(latest.c.hours).where(latest.c.rn == 1))]
+
+
+def _build_estimate_summary(assessment: Assessment, hours: list[float], min_n: int) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "assessment_id": assessment.id,
+        "instructor_hours": float(assessment.estimated_effort_hours or 0),
+        "students": len(hours),
+        "suppressed": len(hours) < min_n,
+        "min_cohort": min_n,
+    }
+    if hours and not out["suppressed"]:
+        out["median_hours"] = round(statistics.median(hours), 1)
+        out["mean_hours"] = round(statistics.fmean(hours), 1)
+    return out
+
+
+def estimate_summary(db: Session, p: Principal, assessment_id: uuid.UUID) -> dict[str, Any]:
+    """Staff view of students' current estimates: aggregates only, suppressed for small groups."""
+    a = assessment_or_404(db, p, assessment_id)
+    require_section(db, p, "assessment.read", a.section_id)
+    hours = _latest_active_estimate_hours(db, a)
+    configured = institution_setting(db, p.institution_id, "analytics.min_cohort_size")
+    # Invalid or single-person thresholds must not expose an individual estimate.
+    try:
+        min_n = int(str(configured))
+    except ValueError:
+        min_n = 10
+    return _build_estimate_summary(a, hours, min_n if min_n >= 2 else 10)
+
+
+# ==================================================================================================
+# F09 project milestones, dependency validation and audit records.
+# ==================================================================================================
+
+
+def milestones(db: Session, p: Principal, assessment_id: uuid.UUID) -> list[dict[str, Any]]:
+    """Milestones ordered by date, each with its dependencies and ordering warnings."""
+    a = assessment_or_404(db, p, assessment_id)
+    ids = [m.id for m in a.milestones]
+    deps: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+    if ids:
+        for m, d in db.execute(
+            select(MilestoneDependency.milestone_id, MilestoneDependency.depends_on_id).where(
+                MilestoneDependency.milestone_id.in_(ids), MilestoneDependency.depends_on_id.in_(ids)
+            )
+        ):
+            deps[m].append(d)
+    by_id = {m.id: m for m in a.milestones}
+    for prerequisites in deps.values():
+        prerequisites.sort(key=lambda mid: (by_id[mid].position, mid))
+    return [
+        {
+            "id": m.id,
+            "title": m.title,
+            "deliverable": m.deliverable,
+            "due_at": m.due_at,
+            "weight": m.weight,
+            "progress": m.progress,
+            "position": m.position,
+            "depends_on": deps[m.id],
+            "warnings": [
+                f"Due before its dependency '{by_id[d].title}'."
+                for d in deps[m.id]
+                if d in by_id and by_id[d].due_at > m.due_at
+            ],
+        }
+        for m in sorted(a.milestones, key=lambda m: (m.due_at, m.position, m.id))
+    ]
+
+
+def _depends_cycle(
+    db: Session, milestone_id: uuid.UUID, depends_on: list[uuid.UUID], siblings: list[uuid.UUID]
+) -> bool:
+    graph: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    for m, d in db.execute(
+        select(MilestoneDependency.milestone_id, MilestoneDependency.depends_on_id).where(
+            MilestoneDependency.milestone_id.in_(siblings), MilestoneDependency.depends_on_id.in_(siblings)
+        )
+    ):
+        graph[m].add(d)
+    graph[milestone_id] = set(depends_on)
+    seen: set[uuid.UUID] = set()
+    stack = list(depends_on)
+    while stack:
+        node = stack.pop()
+        if node == milestone_id:
+            return True
+        if node not in seen:
+            seen.add(node)
+            stack.extend(graph[node])
+    return False
+
+
+def _validate_milestone_dependencies(
+    project: Assessment, milestone: Milestone | None, depends_on: list[uuid.UUID]
+) -> list[uuid.UUID]:
+    if len(depends_on) != len(set(depends_on)):
+        raise ValidationFailed("Duplicate milestone dependencies are not allowed.")
+    siblings = [m.id for m in project.milestones]
+    if not set(depends_on) <= set(siblings) or (milestone and milestone.id in depends_on):
+        raise ValidationFailed("Dependencies must be other milestones of the same project.")
+    return siblings
+
+
+def _replace_milestone_dependencies(db: Session, milestone_id: uuid.UUID, depends_on: list[uuid.UUID]) -> None:
+    db.execute(delete(MilestoneDependency).where(MilestoneDependency.milestone_id == milestone_id))
+    db.add_all(MilestoneDependency(milestone_id=milestone_id, depends_on_id=d) for d in depends_on)
+
+
+def save_milestone(
+    db: Session,
+    p: Principal,
+    fields: dict[str, Any],
+    *,
+    assessment_id: uuid.UUID | None = None,
+    milestone_id: uuid.UUID | None = None,
+) -> list[dict[str, Any]]:
+    """Create (assessment_id) or edit (milestone_id) a project milestone; dependencies may not form a loop."""
+    milestone = db.get(Milestone, milestone_id) if milestone_id else None
+    if milestone_id and milestone is None:
+        raise NotFound()
+    project_id = milestone.assessment_id if milestone else assessment_id
+    if project_id is None:
+        raise NotFound()
+    a = assessment_or_404(db, p, project_id)
+
+    require_section(db, p, "assessment.update", a.section_id)
+    # Serialize sibling position assignment and graph validation on this project.
+    # Reload after waiting so the graph includes the preceding writer's changes.
+    db.refresh(a, with_for_update=True)
+    if milestone is not None:
+        db.refresh(milestone)
+    section = db.get(Section, a.section_id)
+    if section is None:
+        raise NotFound()
+    ensure_writable(db, section)
+
+    if a.kind != "project":
+        raise ValidationFailed("Milestones are available for projects.")
+    if fields["due_at"] > a.due_at:
+        raise ValidationFailed("A milestone must be due on or before the project's due date.")
+
+    changes = fields.copy()
+    depends_on = changes.pop("depends_on")
+    siblings = _validate_milestone_dependencies(a, milestone, depends_on)
+    if milestone is None:
+        milestone = Milestone(assessment_id=a.id, position=len(a.milestones))
+        db.add(milestone)
+    for key, value in changes.items():
+        setattr(milestone, key, value)
+    db.flush()
+    if _depends_cycle(db, milestone.id, depends_on, siblings):
+        raise ValidationFailed("These dependencies would create a loop.", code="DEPENDENCY_CYCLE")
+    _replace_milestone_dependencies(db, milestone.id, depends_on)
+    audit(
+        db,
+        p,
+        "academic.milestone_saved",
+        "academic",
+        f"Milestone '{milestone.title}' saved",
+        target_type="assessment",
+        target_id=a.id,
+    )
+    db.flush()
+    db.refresh(a)
+    return milestones(db, p, a.id)
