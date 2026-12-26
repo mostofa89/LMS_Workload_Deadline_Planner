@@ -37,3 +37,19 @@ def test_only_a_super_administrator_can_make_another(call, account):
     assert call(admin, "GET", "/registration-keys").json() == []
     assert [call(boss, "POST", path, json=body).status_code for path, body in attempts] == [201, 201, 201]
     assert call(admin, "POST", "/admin/users", json=new_user("admin")).status_code == 201
+
+
+@pytest.mark.parametrize("helper, actions", [
+    ("registrar", ["/admin/users/{}/status"]),
+    ("support", ["/admin/accounts/{}/mfa-reset", "/admin/accounts/{}/sign-out", "/admin/accounts/{}/unlock"]),
+])
+def test_only_administrators_can_act_on_an_administrator(call, account, helper, actions):
+    actor, admin, other = account("helper", helper), account("admin", "admin"), account("other", "admin")
+    sam = account("sam", "student")
+    body = {"status": "disabled", **REASON}
+
+    for path in actions:
+        assert refusal(call(actor, "POST", path.format(admin.id), json=body)) == (403, "ESCALATION_DENIED")
+        assert call(actor, "POST", path.format(sam.id), json=body).status_code == 200
+        assert call(admin, "GET", "/me").status_code == 200  # still active and signed in
+        assert call(admin, "POST", path.format(other.id), json=body).status_code == 200

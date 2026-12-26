@@ -1378,6 +1378,8 @@ def _recovery_target(db: Session, actor: Any, user_id: uuid.UUID) -> User:
     if "superadmin" in user_role_keys(target) and "superadmin" not in actor.roles:
         raise PermissionDenied("Only a super administrator can do this for a super administrator.",
                                code="ESCALATION_DENIED")
+    if "admin" in user_role_keys(target) and not is_admin(actor):
+        raise PermissionDenied("Only an administrator can do this for an administrator.", code="ESCALATION_DENIED")
     return target
 
 
