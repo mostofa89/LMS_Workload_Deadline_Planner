@@ -30,7 +30,7 @@ ADMIN = {
     "audit.read", "audit.read_minimal", "config.manage", "role.manage", "user.manage", "mfa.reset",
     "integration.manage", "course.read", "course.manage", "enrollment.manage", "term.archive", "term.manage",
     "submission.read", "extension.read", "analytics.read", "risk.read", "report.export", "support.read",
-    "support.manage", "ml.read", "ml.manage", "announcement.manage", "discussion.moderate",
+    "support.manage", "ml.read", "ml.manage", "announcement.manage", "discussion.moderate", "regkeys.manage",
 }
 # The most a teaching assistant can do. Each grant can narrow it.
 TA_CAPS = {
@@ -40,7 +40,9 @@ TA_CAPS = {
 DEFAULTS = {
     "admin": ADMIN,
     "superadmin": ADMIN | {"admin.manage"},
-    "registrar": {"course.read", "term.manage", "term.archive", "exam.read", "exam.manage"},
+    "registrar": {
+        "course.read", "term.manage", "term.archive", "exam.read", "exam.manage", "user.manage", "regkeys.manage",
+    },
     "exam_controller": {"course.read", "exam.read"},
     "department_head": {
         "course.read", "assessment.read", "workload.read", "analytics.read", "report.export", "announcement.manage",

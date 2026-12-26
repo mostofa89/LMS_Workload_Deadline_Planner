@@ -71,7 +71,7 @@ UI_PERMISSIONS: dict[str, dict[str, Any]] = {
     },
     "admins.manage": {"any": ["admin.manage"], "grants": ["admin.manage"]},
     "users.access": {"any": ["user.manage"], "grants": ["user.manage"]},
-    "regkeys.access": {"any": ["user.manage"], "grants": ["user.manage"]},
+    "regkeys.access": {"any": ["regkeys.manage"], "grants": ["regkeys.manage"]},
     "roles.access": {"any": ["role.manage"], "grants": ["role.manage"]},
     "settings.manage": {"any": ["config.manage"], "grants": ["config.manage"]},
     "ml.access": {"any": ["ml.read"], "grants": ["ml.read"]},
