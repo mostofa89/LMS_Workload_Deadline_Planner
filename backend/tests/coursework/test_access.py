@@ -77,3 +77,8 @@ def test_announcements_of_another_institution(campus, call, account, other_insti
 
 def test_the_section_report_of_another_institution(campus, call, outsider):
     refused(call, outsider, ("GET", f"{REPORTS}/sections/{campus.section['id']}/submissions.xlsx", None))
+
+
+def test_the_dashboard_of_another_institution(campus, call, outsider):
+    refused(call, outsider, *(("GET", f"{path}?student_id={campus.sam.id}", None)
+                              for path in (DASHBOARD, f"{REPORTS}/workload.xlsx", f"{REPORTS}/workload.pdf")))

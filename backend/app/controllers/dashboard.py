@@ -50,11 +50,7 @@ def _can_view_student_dashboard(db: Session, student_id: uuid.UUID, p: Principal
         return
     keys = _role_keys(p)
     if keys & STAFF_ROLES:
-        student = db.get(User, student_id)
-        requester = db.get(User, p.id)
-        if student and requester and student.institution_id == requester.institution_id:
-            return
-        raise PermissionDenied("Cross-institution access is not allowed.")
+        return
     if "advisor" in keys:
         link = (
             db.query(AdvisorAssignment)
@@ -99,7 +95,8 @@ def get_personal_dashboard(
     db: Session, student_id: uuid.UUID | None, p: Principal
 ) -> PersonalDashboardOut:
     target_id = student_id or p.id
-    if not db.get(User, target_id):
+    student = db.get(User, target_id)
+    if not student or student.institution_id != p.institution_id:
         raise NotFound("Student not found.")
     _can_view_student_dashboard(db, target_id, p)
 

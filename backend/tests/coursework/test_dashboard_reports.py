@@ -75,7 +75,7 @@ def test_who_sees_a_students_dashboard(campus, call, account, db):
                            ("teaching_assistant", 403), ("registrar", 403), ("support", 403)):
         call(account(f"some-{role}", role), "GET", path, expected)
     call(campus.zoe, "GET", path, 403)
-    call(campus.stranger, "GET", path, 403)
+    call(campus.stranger, "GET", path, 404)
     call(campus.admin, "GET", f"{DASHBOARD}?student_id={uuid.uuid4()}", 404)
 
     advisor, parent = account("ava", "advisor"), account("pat", "parent")
