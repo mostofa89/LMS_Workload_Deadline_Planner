@@ -2446,43 +2446,35 @@ def _academic_code(raw: str) -> str:
     return raw.strip().upper()
 
 
-def _upsert_term(db: Session, actor: Any, data: Any) -> Term:
-    term_code = _academic_code(data.code)
-    term = db.scalar(select(Term).where(Term.institution_id == actor.institution_id, Term.code == term_code))
-    if term is None:
-        term = Term(institution_id=actor.institution_id, code=term_code, name=data.name,
-                    start_date=data.start_date, end_date=data.end_date)
-        db.add(term)
+def _upsert(db: Session, model: Any, keys: dict[str, Any], values: dict[str, Any]) -> Any:
+    """The row with these keys, created or updated to hold these values."""
+    row = db.scalar(select(model).filter_by(**keys))
+    if row is None:
+        row = model(**keys, **values)
+        db.add(row)
         db.flush()
     else:
-        term.name, term.start_date, term.end_date = data.name, data.start_date, data.end_date
-    return term
+        for name, value in values.items():
+            setattr(row, name, value)
+    return row
+
+
+def _upsert_term(db: Session, actor: Any, data: Any) -> Term:
+    return _upsert(db, Term, {"institution_id": actor.institution_id, "code": _academic_code(data.code)},
+                   {"name": data.name, "start_date": data.start_date, "end_date": data.end_date})
 
 
 def _upsert_program(db: Session, actor: Any, batch: Any) -> Program:
-    department_code = _academic_code(batch.department_code)
-    program_code = _academic_code(batch.program_code)
-    department = db.scalar(
-        select(Department).where(Department.institution_id == actor.institution_id, Department.code == department_code)
+    department = _upsert(
+        db, Department,
+        {"institution_id": actor.institution_id, "code": _academic_code(batch.department_code)},
+        {"name": batch.department_name},
     )
-    if department is None:
-        department = Department(institution_id=actor.institution_id, code=department_code, name=batch.department_name)
-        db.add(department)
-        db.flush()
-    else:
-        department.name = batch.department_name
-
-    program = db.scalar(
-        select(Program).where(Program.institution_id == actor.institution_id, Program.code == program_code)
+    return _upsert(
+        db, Program,
+        {"institution_id": actor.institution_id, "code": _academic_code(batch.program_code)},
+        {"department_id": department.id, "name": batch.program_name},
     )
-    if program is None:
-        program = Program(institution_id=actor.institution_id, department_id=department.id,
-                          code=program_code, name=batch.program_name)
-        db.add(program)
-        db.flush()
-    else:
-        program.department_id, program.name = department.id, batch.program_name
-    return program
 
 
 def _students_by_email(db: Session, actor: Any, courses: list) -> dict[str, User]:
@@ -2517,13 +2509,8 @@ def _upsert_sections(
     enrolled = 0
     for section_data in sections:
         code = _academic_code(section_data.code)
-        section = db.scalar(select(Section).where(Section.course_id == course.id, Section.code == code))
-        if section is None:
-            section = Section(course_id=course.id, code=code, cohort_code=section_data.cohort_code)
-            db.add(section)
-            db.flush()
-        else:
-            section.cohort_code = section_data.cohort_code
+        section = _upsert(db, Section, {"course_id": course.id, "code": code},
+                          {"cohort_code": section_data.cohort_code})
         section_by_code[code] = section
         for raw_email in section_data.student_emails:
             student = users[normalize_email(str(raw_email))]
@@ -2553,25 +2540,18 @@ def _upsert_assessments(
                 code="UNKNOWN_SECTIONS",
                 details={"section_codes": sorted(unknown)},
             )
-        assessment = db.scalar(
-            select(Assessment).where(
-                Assessment.course_id == course.id, Assessment.external_id == assessment_data.external_id
-            )
+        assessment = _upsert(
+            db, Assessment,
+            {"course_id": course.id, "external_id": assessment_data.external_id},
+            {
+                "title": assessment_data.title,
+                "type": assessment_data.type,
+                "due_at": due_at,
+                "release_at": release_at,
+                "estimated_hours": assessment_data.estimated_hours,
+                "state": "published",
+            },
         )
-        if assessment is None:
-            assessment = Assessment(course_id=course.id, external_id=assessment_data.external_id,
-                                    title=assessment_data.title, type=assessment_data.type,
-                                    due_at=due_at, release_at=release_at,
-                                    estimated_hours=assessment_data.estimated_hours, state="published")
-            db.add(assessment)
-            db.flush()
-        else:
-            assessment.title = assessment_data.title
-            assessment.type = assessment_data.type
-            assessment.due_at = due_at
-            assessment.release_at = release_at
-            assessment.estimated_hours = assessment_data.estimated_hours
-            assessment.state = "published"
         db.execute(delete(AssessmentSection).where(AssessmentSection.assessment_id == assessment.id))
         db.add_all(
             AssessmentSection(assessment_id=assessment.id, section_id=section_by_code[code].id)
