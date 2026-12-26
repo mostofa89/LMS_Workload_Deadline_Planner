@@ -22,6 +22,8 @@ from app.views import (
     reports_router,
     workload_router,
 )
+from app.views.administration_routes import router as administration_router
+from app.views.advising_routes import router as advising_router
 from app.views.analytics_routes import router as analytics_router
 from app.views.assignment_routes import router as assignment_router
 from app.views.balancing_routes import router as balancing_router
@@ -47,6 +49,7 @@ from app.views.risk_routes import router as risk_router
 from app.views.settings_routes import router as settings_router
 from app.views.student_workload_routes import router as student_workload_router
 from app.views.submission_routes import router as submission_router
+from app.views.ticket_routes import router as ticket_router
 from app.views.time_tracking_routes import router as time_tracking_router
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s [%(name)s] %(message)s")
@@ -120,6 +123,9 @@ app.include_router(report_export_router, prefix="/api/v1")
 app.include_router(calendar_sync_router, prefix="/api/v1")
 app.include_router(parent_summary_router, prefix="/api/v1")
 app.include_router(exam_router, prefix="/api/v1")
+app.include_router(administration_router, prefix="/api/v1")
+app.include_router(ticket_router, prefix="/api/v1")
+app.include_router(advising_router, prefix="/api/v1")
 
 
 @app.exception_handler(AppError)

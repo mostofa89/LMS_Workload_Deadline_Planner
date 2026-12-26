@@ -69,6 +69,7 @@ from app.models.model import (
     WarningShare,
 )
 from app.models.notifications import Notification, NotificationDelivery
+from app.models.support import JobRun, SupportTicket, TicketEvent
 
 __all__ = [
     "EffortLog",
@@ -150,4 +151,7 @@ __all__ = [
     "StudentRiskScore",
     "CalendarConnection",
     "CalendarSyncRecord",
+    "JobRun",
+    "SupportTicket",
+    "TicketEvent",
 ]
