@@ -2980,8 +2980,8 @@ def project_calendar(db, actor, start, end):
 
 # FEATURE 22: AT-RISK STUDENT EARLY WARNING
 
-def _warning_admin(p, capability):
-    if not (p.institution_id and capability in p.capabilities and {"admin", "superadmin"} & set(p.roles)):
+def _warning_admin(actor, capability):
+    if not (actor.institution_id and capability in actor.capabilities and {"admin", "superadmin"} & set(actor.roles)):
         raise PermissionDenied()
 
 
@@ -2990,15 +2990,15 @@ def _role_users(institution_id, key):
             .where(Role.key == key, or_(Role.institution_id.is_(None), Role.institution_id == institution_id)))
 
 
-def set_advisor_link(db: Session, p: Any, body: Any) -> dict:
-    _warning_admin(p, "roles.write")
+def set_advisor_link(db: Session, actor: Any, body: Any) -> dict:
+    _warning_admin(actor, "roles.write")
     link = db.scalar(select(AdvisorAssignment).where(
         AdvisorAssignment.advisor_id == body.advisor_id, AdvisorAssignment.student_id == body.student_id
     ))
     for uid, key in ((body.student_id, "student"), (body.advisor_id, "advisor")):
-        stmt = select(User.id).where(User.id == uid, User.institution_id == p.institution_id)
+        stmt = select(User.id).where(User.id == uid, User.institution_id == actor.institution_id)
         if body.active:
-            stmt = stmt.where(User.status == "active", User.id.in_(_role_users(p.institution_id, key)))
+            stmt = stmt.where(User.status == "active", User.id.in_(_role_users(actor.institution_id, key)))
         if not db.scalar(stmt) or body.student_id == body.advisor_id:
             raise ValidationFailed("Invalid advisor or student.")
     if link is None:
@@ -3008,8 +3008,8 @@ def set_advisor_link(db: Session, p: Any, body: Any) -> dict:
         db.add(link)
     link.active = body.active
     db.flush()
-    record(db, "advising.assignment_updated", category="access", actor_id=p.id,
-           institution_id=p.institution_id, target_type="advisor_assignment", target_id=link.id,
+    record(db, "advising.assignment_updated", category="access", actor_id=actor.id,
+           institution_id=actor.institution_id, target_type="advisor_assignment", target_id=link.id,
            meta={"active": body.active})
     return {"id": link.id, "active": link.active}
 
@@ -3047,10 +3047,10 @@ def _new_observations(observations: list) -> dict[tuple[str, str, str], Any]:
     return incoming
 
 
-def _match_observations(db: Session, p: Any, term_id: uuid.UUID, incoming: dict) -> dict[tuple, tuple]:
+def _match_observations(db: Session, actor: Any, term_id: uuid.UUID, incoming: dict) -> dict[tuple, tuple]:
     """Each observation's student ID, assessment ID and deadline."""
     emails, courses, external_ids = map(set, zip(*incoming))
-    stmt = _roster_assessments(_warning_roster(p.institution_id, term_id)).with_only_columns(
+    stmt = _roster_assessments(_warning_roster(actor.institution_id, term_id)).with_only_columns(
         User.id, User.email, Course.code, Assessment.id, Assessment.external_id, Assessment.due_at
     ).where(User.email.in_(emails), Course.code.in_(courses), Assessment.external_id.in_(external_ids))
     matches = {(email, code, ext): (sid, aid, due) for sid, email, code, aid, ext, due in db.execute(stmt)}
@@ -3069,11 +3069,11 @@ def _store_observation(row: AssessmentProgress, item: Any) -> None:
     row.extension_requests = item.extension_requests
 
 
-def import_progress(db: Session, p: Any, body: Any) -> dict:
+def import_progress(db: Session, actor: Any, body: Any) -> dict:
     """Replace complete observations atomically. Older snapshots cannot roll back corrections."""
-    _warning_admin(p, "courses.write")
+    _warning_admin(actor, "courses.write")
     incoming = _new_observations(body.observations)
-    matches = _match_observations(db, p, body.term_id, incoming)
+    matches = _match_observations(db, actor, body.term_id, incoming)
     existing = {(row.student_id, row.assessment_id): row for row in db.scalars(
         select(AssessmentProgress).where(
             AssessmentProgress.student_id.in_({v[0] for v in matches.values()}),
@@ -3091,8 +3091,8 @@ def import_progress(db: Session, p: Any, body: Any) -> dict:
         elif as_utc(row.observed_at) > item.observed_at:
             raise Conflict("A newer observation already exists.", code="STALE_PROGRESS")
         _store_observation(row, item)
-    record(db, "advising.progress_imported", category="academic", actor_id=p.id,
-           institution_id=p.institution_id, target_type="term", target_id=body.term_id,
+    record(db, "advising.progress_imported", category="academic", actor_id=actor.id,
+           institution_id=actor.institution_id, target_type="term", target_id=body.term_id,
            meta={"count": len(incoming)})
     db.flush()
     return {"term_id": body.term_id, "observations": len(incoming)}
@@ -3121,24 +3121,24 @@ _TEACHING_SCOPES = {
 }
 
 
-def _access_rule(db: Session, p: Any, role: str, scope: str, scope_id: uuid.UUID | None, grant_id: uuid.UUID):
+def _access_rule(db: Session, actor: Any, role: str, scope: str, scope_id: uuid.UUID | None, grant_id: uuid.UUID):
     """The SQL condition for the students this grant shows, or None if it shows nobody."""
     if role == "student":
-        return User.id == p.id
+        return User.id == actor.id
     if role == "parent":
         links = db.scalars(select(GuardianLink).where(
-            GuardianLink.guardian_id == p.id, GuardianLink.status == "active",
+            GuardianLink.guardian_id == actor.id, GuardianLink.status == "active",
             GuardianLink.student_consented_at.is_not(None), GuardianLink.verified_at.is_not(None),
             GuardianLink.revoked_at.is_(None)))
         return User.id.in_([link.student_id for link in links
                             if "early_warning" in link.permitted_fields])
     if role in {"exam_controller", "support", "registrar", "admin", "superadmin"} and scope == "institution":
         return User.id.in_(select(WarningShare.student_id).where(
-            WarningShare.institution_id == p.institution_id, WarningShare.grant_id == grant_id,
+            WarningShare.institution_id == actor.institution_id, WarningShare.grant_id == grant_id,
             WarningShare.expires_at > utcnow()))
     if role == "advisor" and scope == "institution":
         assigned = select(AdvisorAssignment.student_id).where(
-            AdvisorAssignment.advisor_id == p.id, AdvisorAssignment.active.is_(True))
+            AdvisorAssignment.advisor_id == actor.id, AdvisorAssignment.active.is_(True))
         hidden = select(UserPreferences.user_id).where(
             UserPreferences.advisor_visibility.not_in(("aggregate", "full")))
         return and_(User.id.in_(assigned), User.id.not_in(hidden))
@@ -3147,31 +3147,31 @@ def _access_rule(db: Session, p: Any, role: str, scope: str, scope_id: uuid.UUID
     return None
 
 
-def _authorized_roster(db: Session, p: Any, term_id):
+def _authorized_roster(db: Session, actor: Any, term_id):
     """Match each role to its own grant. An advisor's institution scope never widens teaching access."""
-    if not p.institution_id:
+    if not actor.institution_id:
         raise PermissionDenied()
     grants = db.execute(
         select(Role.key, UserRole.scope_type, UserRole.scope_id, UserRole.granted_capabilities, UserRole.id,
                PermissionOverride.overrides)
         .select_from(UserRole).join(Role, Role.id == UserRole.role_id)
         .outerjoin(PermissionOverride, and_(PermissionOverride.role_key == Role.key,
-                                           PermissionOverride.institution_id == p.institution_id))
-        .where(UserRole.user_id == p.id, Role.is_system.is_(True), Role.institution_id.is_(None))
+                                           PermissionOverride.institution_id == actor.institution_id))
+        .where(UserRole.user_id == actor.id, Role.is_system.is_(True), Role.institution_id.is_(None))
     )
     access = []
     for role, scope, scope_id, granted, grant_id, overrides in grants:
         required = _WARNING_CAPS.get(role, {"courses.read", "users.read"})
-        if not required.issubset(p.capabilities) or (granted is not None and not required.issubset(granted)):
+        if not required.issubset(actor.capabilities) or (granted is not None and not required.issubset(granted)):
             continue
         if any((overrides or {}).get(cap) is False for cap in required):
             continue
-        rule = _access_rule(db, p, role, scope, scope_id, grant_id)
+        rule = _access_rule(db, actor, role, scope, scope_id, grant_id)
         if rule is not None:
             access.append(rule)
     if not access:
         raise PermissionDenied()
-    return _warning_roster(p.institution_id, term_id).where(or_(*access))
+    return _warning_roster(actor.institution_id, term_id).where(or_(*access))
 
 
 @dataclass
@@ -3298,11 +3298,11 @@ def _student_warning(student_id, name, observations, since, now, institution_id)
             "suggested_actions": _suggested_actions(level, signals, declines, low_tracking)}
 
 
-def early_warnings(db: Session, p: Any, *, term_id=None, student_id=None, days=42,
+def early_warnings(db: Session, actor: Any, *, term_id=None, student_id=None, days=42,
                    level=None, offset=0, limit=50):
     now = utcnow()
     since = now - timedelta(days=days)
-    roster = _authorized_roster(db, p, term_id)
+    roster = _authorized_roster(db, actor, term_id)
     if student_id:
         roster = roster.where(User.id == student_id)
     students = dict(db.execute(roster.with_only_columns(User.id, User.full_name).distinct()).all())
@@ -3316,13 +3316,13 @@ def early_warnings(db: Session, p: Any, *, term_id=None, student_id=None, days=4
     observations = defaultdict(list)
     for assessment, progress in db.execute(rows).unique():
         observations[progress.student_id].append((assessment, progress))
-    warnings = [_student_warning(sid, name, observations[sid], since, now, p.institution_id)
+    warnings = [_student_warning(sid, name, observations[sid], since, now, actor.institution_id)
                 for sid, name in students.items()]
     if level:
         warnings = [item for item in warnings if (item["level"] or "Unscored") == level]
     warnings.sort(key=lambda item: (item["score"] is None, -(item["score"] or 0),
                                     item["name"].casefold(), str(item["student_id"])))
-    record(db, "advising.warnings_viewed", category="access", actor_id=p.id, institution_id=p.institution_id,
+    record(db, "advising.warnings_viewed", category="access", actor_id=actor.id, institution_id=actor.institution_id,
            target_type="student" if student_id else "term", target_id=student_id or term_id)
     return {"as_of": now, "since": since, "total": len(warnings), "students": warnings[offset:offset + limit]}
 
@@ -3380,76 +3380,76 @@ def _personal_result(role, row, now):
     return result
 
 
-def _save_snapshot(db, p, role, body, now):
-    row = db.get(RoleWorkload, (p.id, role.id))
+def _save_snapshot(db, actor, role, body, now):
+    row = db.get(RoleWorkload, (actor.id, role.id))
     if row is None:
-        row = RoleWorkload(user_id=p.id, role_id=role.id)
+        row = RoleWorkload(user_id=actor.id, role_id=role.id)
         db.add(row)
-    row.institution_id, row.snapshot, row.updated_at = p.institution_id, body.model_dump(), now
+    row.institution_id, row.snapshot, row.updated_at = actor.institution_id, body.model_dump(), now
     db.flush()
     return row
 
 
-def personal_warnings(db, p, role_key=None, body=None):
+def personal_warnings(db, actor, role_key=None, body=None):
     now = utcnow()
     roles = select(Role).join(UserRole, UserRole.role_id == Role.id).where(
-        UserRole.user_id == p.id, or_(Role.institution_id.is_(None), Role.institution_id == p.institution_id))
+        UserRole.user_id == actor.id, or_(Role.institution_id.is_(None), Role.institution_id == actor.institution_id))
     if role_key is not None:
         roles = roles.where(Role.key == role_key)
     assigned = db.scalars(roles.order_by(Role.key)).unique().all()
     if role_key is not None and len(assigned) != 1:
         raise PermissionDenied()
     snapshots = {r.role_id: r for r in db.scalars(select(RoleWorkload).where(
-        RoleWorkload.user_id == p.id, RoleWorkload.institution_id == p.institution_id))}
+        RoleWorkload.user_id == actor.id, RoleWorkload.institution_id == actor.institution_id))}
     if body is not None:
         role = assigned[0]
-        return _personal_result(role.key, _save_snapshot(db, p, role, body, now), now)
+        return _personal_result(role.key, _save_snapshot(db, actor, role, body, now), now)
     return [_personal_result(role.key, snapshots.get(role.id), now) for role in assigned]
 
 
-def _grant_share(db, p, body, now):
+def _grant_share(db, actor, body, now):
     grant = db.scalar(select(UserRole).join(Role, Role.id == UserRole.role_id)
                       .join(User, User.id == UserRole.user_id).where(
                           User.email == normalize_email(str(body.viewer_email)),
-                          User.institution_id == p.institution_id, User.status == "active", User.id != p.id,
+                          User.institution_id == actor.institution_id, User.status == "active", User.id != actor.id,
                           Role.key == body.role, Role.is_system.is_(True), Role.institution_id.is_(None),
                           UserRole.scope_type == "institution").order_by(UserRole.id))
     if grant is None:
         raise ValidationFailed("No eligible recipient found.")
-    row = db.get(WarningShare, (p.id, grant.id))
+    row = db.get(WarningShare, (actor.id, grant.id))
     if row is None:
-        row = WarningShare(student_id=p.id, grant_id=grant.id)
+        row = WarningShare(student_id=actor.id, grant_id=grant.id)
         db.add(row)
-    row.institution_id = p.institution_id
+    row.institution_id = actor.institution_id
     row.expires_at = now + timedelta(days=body.days)
-    record(db, "advising.share_granted", category="access", actor_id=p.id,
-           institution_id=p.institution_id, target_type="user_role", target_id=grant.id)
+    record(db, "advising.share_granted", category="access", actor_id=actor.id,
+           institution_id=actor.institution_id, target_type="user_role", target_id=grant.id)
 
 
-def _revoke_share(db, p, owned, grant_id):
+def _revoke_share(db, actor, owned, grant_id):
     row = db.scalar(owned.where(WarningShare.grant_id == grant_id))
     if row is None:
         raise NotFound("Share not found.")
     db.delete(row)
-    record(db, "advising.share_revoked", category="access", actor_id=p.id,
-           institution_id=p.institution_id, target_type="user_role", target_id=grant_id)
+    record(db, "advising.share_revoked", category="access", actor_id=actor.id,
+           institution_id=actor.institution_id, target_type="user_role", target_id=grant_id)
 
 
-def warning_shares(db, p, *, body=None, revoke=None):
+def warning_shares(db, actor, *, body=None, revoke=None):
     """Only the student can grant, inspect or withdraw their optional staff shares."""
-    if not p.institution_id or "student" not in p.roles or "workload.self" not in p.capabilities:
+    if not actor.institution_id or "student" not in actor.roles or "workload.self" not in actor.capabilities:
         raise PermissionDenied()
     now = utcnow()
-    owned = select(WarningShare).where(WarningShare.student_id == p.id,
-                                       WarningShare.institution_id == p.institution_id)
+    owned = select(WarningShare).where(WarningShare.student_id == actor.id,
+                                       WarningShare.institution_id == actor.institution_id)
     if body:
-        _grant_share(db, p, body, now)
+        _grant_share(db, actor, body, now)
     elif revoke:
-        _revoke_share(db, p, owned, revoke)
+        _revoke_share(db, actor, owned, revoke)
     db.flush()
     rows = db.execute(owned.join(UserRole, UserRole.id == WarningShare.grant_id)
                       .join(Role, Role.id == UserRole.role_id).join(User, User.id == UserRole.user_id)
-                      .where(WarningShare.expires_at > now, User.institution_id == p.institution_id)
+                      .where(WarningShare.expires_at > now, User.institution_id == actor.institution_id)
                       .add_columns(User.email, Role.key))
     return [{"grant_id": share.grant_id, "viewer_email": email, "role": role,
              "expires_at": as_utc(share.expires_at)} for share, email, role in rows]
