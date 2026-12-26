@@ -99,7 +99,7 @@ def _smtp_connect(settings: Any) -> smtplib.SMTP:
     return smtp
 
 
-def deliver_email(to: str, subject: str, body: str, html: str | None = None) -> bool:
+def deliver_email(to: str, subject: str, body: str, html: str) -> bool:
     """Send one message. True when handed to an SMTP server (or queued in the dev outbox),
     False when delivery failed — the caller decides whether that matters."""
     settings = get_settings()
@@ -108,8 +108,7 @@ def deliver_email(to: str, subject: str, body: str, html: str | None = None) -> 
     msg["To"] = to
     msg["Subject"] = subject
     msg.set_content(body)
-    if html:
-        msg.add_alternative(html, subtype="html")
+    msg.add_alternative(html, subtype="html")
 
     if settings.smtp_host:
         try:
