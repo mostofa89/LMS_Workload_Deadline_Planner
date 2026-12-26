@@ -243,7 +243,7 @@ def get_provider(key: str) -> Any | None:
     return PROVIDERS.get(key)
 
 
-def available() -> list[dict[str, str]]:
+def available() -> list[dict[str, Any]]:
     """Providers the web app may show. The simulated one is listed only outside production."""
     providers = []
     for provider in PROVIDERS.values():

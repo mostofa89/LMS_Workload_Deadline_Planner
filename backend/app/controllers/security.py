@@ -56,7 +56,7 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, password_hash: str | None) -> bool:
     try:
-        matches = _hasher.verify(password_hash or _DUMMY_HASH, password)
+        matches: bool = _hasher.verify(password_hash or _DUMMY_HASH, password)
     except (InvalidHashError, VerificationError, VerifyMismatchError):
         matches = False
     return bool(matches and password_hash is not None)

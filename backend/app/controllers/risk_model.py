@@ -44,7 +44,7 @@ def _outcome_row(row: dict[str, str], line: int) -> tuple[list[float], int]:
 def _training_data(source: Path | None) -> tuple[list, list]:
     if source is None:
         # Full grid of policy examples, never presented as observed student outcomes.
-        rows = list(product(range(4), [i / 100 for i in range(101)], (0, 1), (0, 1), range(4)))
+        rows: list = list(product(range(4), [i / 100 for i in range(101)], (0, 1), (0, 1), range(4)))
         return rows, [sum(policy_points(row)) for row in rows]
     with source.open(encoding="utf-8-sig", newline="") as stream:
         examples = [_outcome_row(row, line) for line, row in enumerate(csv.DictReader(stream), 2)]

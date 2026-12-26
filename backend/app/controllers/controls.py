@@ -1027,16 +1027,12 @@ def _verify_code_digest(token_id: uuid.UUID, code: str) -> str:
     return token_digest(f"verifycode:{token_id}:{code}")
 
 
-def _use_up_tokens(
-    db: Session, model: type[EmailVerificationToken] | type[PasswordResetToken], user_id: uuid.UUID, now: datetime
-) -> None:
-    """The links already emailed to this user stop working."""
+def _use_up_tokens(db: Session, model: Any, user_id: uuid.UUID, now: datetime) -> None:
+    """The links already emailed to this user stop working. `model`: the confirmation or the reset token."""
     db.execute(update(model).where(model.user_id == user_id, model.used_at.is_(None)).values(used_at=now))
 
 
-def _open_link(
-    db: Session, model: type[EmailVerificationToken] | type[PasswordResetToken], digest: str, now: datetime
-) -> tuple[Any, User] | tuple[None, None]:
+def _open_link(db: Session, model: Any, digest: str, now: datetime) -> tuple[Any, User] | tuple[None, None]:
     """The token behind an emailed link, locked, and its user. Nothing if it is unknown, used or expired."""
     token = db.scalar(select(model).where(model.token_hash == digest).with_for_update())
     user = db.get(User, token.user_id) if token is not None else None
@@ -1378,7 +1374,8 @@ def _require_reason(reason: str) -> str:
 
 def _locked(db: Session, user: User, now: datetime) -> bool:
     rows = db.scalars(select(LoginThrottle).where(LoginThrottle.key.in_(throttle.account_keys(user))))
-    return any(as_utc(r.locked_until) is not None and as_utc(r.locked_until) > now for r in rows)
+    locks = [as_utc(row.locked_until) for row in rows]
+    return any(until is not None and until > now for until in locks)
 
 
 def admin_account_status(db: Session, actor: Any, email: str) -> dict[str, Any]:
@@ -2143,12 +2140,12 @@ class ClashRules:
     heavy_limit: float
     daily_hours: float
     weekly_hours: float
-    tz: ZoneInfo | timezone
+    tz: tzinfo
 
     @classmethod
     def from_settings(cls, settings: dict) -> ClashRules:
         try:
-            tz = ZoneInfo(str(settings.get("timezone", "UTC")))
+            tz: tzinfo = ZoneInfo(str(settings.get("timezone", "UTC")))
         except (ZoneInfoNotFoundError, ValueError):
             tz = timezone.utc
         return cls(
@@ -2677,7 +2674,7 @@ def _on_team(actor: Any) -> ColumnElement[bool]:
 def _visible_boards(db: Session, actor: Any) -> Select:
     """The caller's own boards, and those of the sections they teach."""
     stmt = _institution_boards(actor)
-    scope = ProjectBoard.section_id.in_(_monitor_sections(db, actor))
+    scope: ColumnElement[bool] = ProjectBoard.section_id.in_(_monitor_sections(db, actor))
     if "student" in actor.roles:
         scope = scope | _on_team(actor)
     return stmt.where(scope)
@@ -2793,7 +2790,7 @@ def _card_data(card: ProjectCard) -> dict[str, Any]:
 
 def board_detail(db: Session, actor: Any, board_id: uuid.UUID) -> dict[str, Any]:
     board = _board(db, actor, board_id)
-    cards = {c.id: dict(_card_data(c), comments=[], attachments=[]) for c in db.scalars(
+    cards: dict[uuid.UUID, dict[str, Any]] = {c.id: dict(_card_data(c), comments=[], attachments=[]) for c in db.scalars(
         select(ProjectCard).where(ProjectCard.board_id == board.id).order_by(ProjectCard.created_at)
     )}
     for event in db.scalars(select(BoardActivity).where(
@@ -3315,7 +3312,9 @@ def _score_signals(
 def _student_warning(observations: list, period: WarningPeriod, institution_id: uuid.UUID) -> dict:
     """Score distinct assessments by effective deadline, including approved extensions."""
     signals = _count_signals(observations, period)
-    score, method, reasons = None, "unscored", []
+    score: int | None = None
+    method = "unscored"
+    reasons: list[dict] = []
     if signals.available:
         score, method, reasons = _score_signals(signals, period, institution_id)
     level = _warning_level(score)
@@ -3356,7 +3355,8 @@ def early_warnings(db: Session, actor: Any, wanted: WarningFilter) -> dict:
     roster = _authorized_roster(db, actor, wanted.term_id)
     if wanted.student_id:
         roster = roster.where(User.id == wanted.student_id)
-    students = dict(db.execute(roster.with_only_columns(User.id, User.full_name).distinct()).all())
+    names = db.execute(roster.with_only_columns(User.id, User.full_name).distinct())
+    students: dict[uuid.UUID, str] = {student_id: name for student_id, name in names}
     if wanted.student_id and not students:
         raise NotFound("Student not found.")
     observations = _roster_observations(db, roster, period)

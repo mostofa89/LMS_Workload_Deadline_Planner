@@ -91,8 +91,8 @@ def _smtp_connect(settings: Any) -> smtplib.SMTP:
     """Connect, secure and authenticate. Port 465 speaks TLS from the first byte; any other
     port uses STARTTLS when `smtp_starttls` is set (the default)."""
     if settings.smtp_port == IMPLICIT_TLS_PORT:
-        smtp = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=SMTP_TIMEOUT_SECONDS,
-                                context=ssl.create_default_context())
+        smtp: smtplib.SMTP = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=SMTP_TIMEOUT_SECONDS,
+                                              context=ssl.create_default_context())
     else:
         smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=SMTP_TIMEOUT_SECONDS)
         if settings.smtp_starttls:
