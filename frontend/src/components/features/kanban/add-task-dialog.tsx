@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
 import type { KanbanTask, Priority } from "@/types";
 import { useKanbanProject } from "./kanban-meta";
 import { DialogActions } from "@/components/common/dialog-actions";
@@ -55,6 +55,7 @@ function AddTaskDialogInner({ onOpenChange, defaultColumn = "todo" }: AddTaskDia
       toast.success("Task created", { description: `"${t.title}" added to the board.` });
       onOpenChange(false);
     },
+    onError: (e) => setError(errorMessage(e)),
   });
 
   const submit = () => {

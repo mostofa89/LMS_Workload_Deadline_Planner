@@ -290,6 +290,15 @@
 .fc .fc-button:focus {
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand) 30%, transparent);
 }
+.fc .fc-toolbar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 400px) {
+  .fc .fc-button {
+    padding: 4px 8px;
+  }
+}
 .fc .fc-toolbar-title {
   font-size: 15px;
   font-weight: 600;

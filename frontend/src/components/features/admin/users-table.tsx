@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRound, UserPlus } from "lucide-react";
+import { KeyRound, ShieldCheck, UserPlus } from "lucide-react";
 import { ROLES } from "@/lib/constants";
 import type { Role } from "@/types";
 import { DataTable } from "@/components/tables/data-table";
@@ -19,6 +19,8 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, authApi, errorMessage, type UserRow } from "@/lib/api";
 import { timeAgo } from "@/components/features/instructor/instructor-shared";
+import { UserRolesDialog } from "./user-roles-dialog";
+import { useAuth } from "@/contexts/auth-context";
 import { SearchInput } from "@/components/common/search-input";
 import { matchesSearch } from "@/lib/search";
 
@@ -32,6 +34,9 @@ export function UsersTable() {
   const qc = useQueryClient();
   const usersQ = useQuery({ queryKey: ["users"], queryFn: api.getUsers });
   const [search, setSearch] = useState("");
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin" || user?.role === "superadmin";
+  const [rolesOf, setRolesOf] = useState<UserRow | null>(null);
   const [roleFilter, setRoleFilter] = useState<string>("all");
 
   const setStatus = useMutation({
@@ -96,15 +101,22 @@ export function UsersTable() {
       id: "actions",
       header: "",
       cell: ({ row }) => (
+        <div className="flex justify-end gap-1">
+        {isAdmin && (
+          <Button variant="ghost" size="sm" className="h-7 gap-1 text-[11px]" onClick={() => setRolesOf(row.original)}>
+            <ShieldCheck className="h-3 w-3" /> Edit roles
+          </Button>
+        )}
         <Button variant="ghost" size="sm" className="h-7 gap-1 text-[11px]"
           onClick={() => authApi.requestPasswordReset(row.original.email)
             .then((r) => toast.success("Reset link requested", { description: r.message }))
             .catch((e) => toast.error(errorMessage(e)))}>
           <KeyRound className="h-3 w-3" /> Reset password
         </Button>
+        </div>
       ),
     },
-  ], [setStatus]);
+  ], [setStatus, isAdmin]);
 
   if (usersQ.isLoading) return <div className="space-y-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10 w-full" />)}</div>;
   if (usersQ.isError) return <p role="alert" className="text-sm text-danger">{errorMessage(usersQ.error, "Couldn't load users.")}</p>;
@@ -130,6 +142,7 @@ export function UsersTable() {
       ) : (
         <DataTable noun="users" columns={columns} data={filtered} />
       )}
+      {rolesOf && <UserRolesDialog user={rolesOf} onClose={() => setRolesOf(null)} />}
     </div>
   );
 }

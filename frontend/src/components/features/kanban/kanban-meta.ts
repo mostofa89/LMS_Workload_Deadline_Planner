@@ -21,6 +21,7 @@ export const COLUMN_LABEL: Record<KanbanColumn, string> = Object.fromEntries(
 ) as Record<KanbanColumn, string>;
 
 const SELECTED_KEY = ["kanban-selected-board"] as const;
+const STORAGE_KEY = "kanban-selected-board"; // the choice survives a reload of this tab
 
 /**
  * The project board (group) being viewed, with its members — from the API. Staff can see several
@@ -33,12 +34,15 @@ export function useKanbanProject() {
   const selected = useQuery<string | null>({
     queryKey: SELECTED_KEY,
     queryFn: () => null,
-    initialData: null,
+    initialData: () => (typeof window === "undefined" ? null : sessionStorage.getItem(STORAGE_KEY)),
     staleTime: Infinity,
     gcTime: Infinity,
   });
   const projects = q.data ?? [];
   const project = projects.find((p) => p.id === selected.data) ?? projects[0];
-  const selectProject = (id: string) => qc.setQueryData(SELECTED_KEY, id);
+  const selectProject = (id: string) => {
+    sessionStorage.setItem(STORAGE_KEY, id);
+    qc.setQueryData(SELECTED_KEY, id);
+  };
   return { project, projects, selectProject, members: project?.members ?? [], isLoading: q.isLoading, isError: q.isError, error: q.error };
 }

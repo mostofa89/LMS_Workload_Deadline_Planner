@@ -28,10 +28,10 @@ import { useKanbanProject } from "./kanban-meta";
 
 export function KanbanBoard() {
   const qc = useQueryClient();
-  const tasksQuery = useQuery({ queryKey: ["kanban-tasks"], queryFn: () => api.getKanbanTasks() });
+  const tasksQuery = useQuery({ queryKey: ["kanban-tasks"], queryFn: () => api.getKanbanTasks(), refetchInterval: 15_000 }); // a teammate's changes show up too
   const { project } = useKanbanProject();
   // Staff can see several groups' boards: show only the cards of the group being viewed.
-  const tasks = (tasksQuery.data ?? []).filter((t) => !project || t.projectId === project.id);
+  const tasks = (tasksQuery.data ?? []).filter((t) => t.projectId === project?.id);
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);

@@ -33,11 +33,6 @@ const ROLE_RULES: Rule[] = [
     reason: "Workload alerts are for students and staff who work with courses.",
   },
   {
-    prefix: "/early-warning",
-    allows: (u) => u.role !== "student" && u.role !== "parent",
-    reason: "Early warning scores are for staff who support students.",
-  },
-  {
     prefix: "/instructor/grading",
     allows: (_u, p) => !!p["grading.grade"],
     reason: "The gradebook needs the grading permission.",

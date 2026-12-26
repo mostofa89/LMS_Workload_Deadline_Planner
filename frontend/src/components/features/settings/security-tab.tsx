@@ -44,6 +44,12 @@ export function SecurityTab() {
     onSuccess: (r) => { setCodes(r.recovery_codes); setEnroll(null); setCode(""); void qc.invalidateQueries({ queryKey: ["mfa"] }); },
     onError: (e) => toast.error("That code didn't work", { description: errorMessage(e) }),
   });
+  const others = (sessionsQ.data ?? []).filter((s) => !s.current);
+  const revokeOthers = useMutation({ // /auth/logout-all would end this session too
+    mutationFn: () => Promise.all(others.map((s) => authApi.revokeSession(s.id))),
+    onSuccess: () => { toast.success("Signed out everywhere else"); void qc.invalidateQueries({ queryKey: ["sessions"] }); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
   const revoke = useMutation({
     mutationFn: authApi.revokeSession,
     onSuccess: () => { toast.success("Session signed out"); void qc.invalidateQueries({ queryKey: ["sessions"] }); },
@@ -112,7 +118,7 @@ export function SecurityTab() {
         <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
           <CardTitle className="flex items-center gap-2 text-sm text-foreground"><MonitorSmartphone className="h-4 w-4 text-brand" /> Signed-in sessions</CardTitle>
           <Button size="sm" variant="outline" className="h-8 gap-1.5 bg-card text-xs"
-            onClick={() => authApi.logoutAll().then((r) => { toast.success(r.message); void qc.invalidateQueries({ queryKey: ["sessions"] }); }).catch((e) => toast.error(errorMessage(e)))}>
+            disabled={others.length === 0 || revokeOthers.isPending} onClick={() => revokeOthers.mutate()}>
             <LogOut className="h-3.5 w-3.5" /> Sign out everywhere else
           </Button>
         </CardHeader>

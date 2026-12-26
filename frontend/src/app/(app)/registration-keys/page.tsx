@@ -57,7 +57,7 @@ export default function RegistrationKeysPage() {
         actions={
           <div className="flex items-center gap-2">
             <Select value={role} onValueChange={(v) => setRole(v as Role)}>
-              <SelectTrigger className="h-9 w-44 text-xs"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-9 w-44 text-xs" aria-label="Role"><SelectValue /></SelectTrigger>
               <SelectContent>{ROLES.filter((r) => r.role !== "parent").map((r) => <SelectItem key={r.role} value={r.role} className="text-xs">{r.label}</SelectItem>)}</SelectContent>
             </Select>
             <Button size="sm" className="h-9 gap-1.5 bg-brand text-xs text-white hover:bg-brand/90" onClick={() => createM.mutate()} disabled={createM.isPending}>

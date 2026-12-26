@@ -47,6 +47,7 @@ function TaskDetailsDialogInner({ onOpenChange, task }: TaskDetailsDialogProps &
   void project;
   const qc = useQueryClient();
   const [comment, setComment] = useState("");
+  const [newItem, setNewItem] = useState("");
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [editTitle, setEditTitle] = useState(task.title);
@@ -73,6 +74,13 @@ function TaskDetailsDialogInner({ onOpenChange, task }: TaskDetailsDialogProps &
   const toggleCheck = (index: number, checked: boolean) => {
     const next = task.checklist.map((c, i) => (i === index ? { ...c, done: checked } : c));
     patch.mutate({ id: task.id, p: { checklist: next } });
+  };
+
+  const addItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newItem.trim()) return;
+    patch.mutate({ id: task.id, p: { checklist: [...task.checklist, { text: newItem.trim(), done: false }] } });
+    setNewItem("");
   };
 
   const addComment = () => {
@@ -156,6 +164,13 @@ function TaskDetailsDialogInner({ onOpenChange, task }: TaskDetailsDialogProps &
                 <p className="text-xs text-muted-foreground">No checklist items.</p>
               )}
             </div>
+            <form onSubmit={addItem} className="mt-2 flex gap-2">
+              <Input
+                value={newItem} onChange={(e) => setNewItem(e.target.value)} maxLength={300}
+                placeholder="New checklist item" aria-label="New checklist item" className="h-8 text-xs"
+              />
+              <Button type="submit" size="sm" variant="outline" className="h-8 bg-card text-xs">Add item</Button>
+            </form>
           </div>
 
           {/* Comments */}
@@ -180,10 +195,11 @@ function TaskDetailsDialogInner({ onOpenChange, task }: TaskDetailsDialogProps &
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
                 placeholder="Write a comment…"
+                aria-label="Write a comment"
                 onKeyDown={(e) => { if (e.key === "Enter") addComment(); }}
                 className="h-8 text-xs"
               />
-              <Button size="sm" className="h-8 bg-brand text-white hover:bg-brand/90" onClick={addComment}>
+              <Button size="sm" className="h-8 bg-brand text-white hover:bg-brand/90" onClick={addComment} aria-label="Send comment">
                 <Send className="h-3.5 w-3.5" />
               </Button>
             </div>

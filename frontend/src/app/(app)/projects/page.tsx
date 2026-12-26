@@ -12,9 +12,11 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/common/page-header";
 import { api, errorMessage } from "@/lib/api";
 import { toast } from "sonner";
+import { NewBoardDialog } from "@/components/features/kanban/new-board-dialog";
 import { AddTaskDialog } from "@/components/features/kanban/add-task-dialog";
 import { ActivityFeed } from "@/components/features/kanban/activity-feed";
 import { KanbanBoard } from "@/components/features/kanban/kanban-board";
+import { useAuth } from "@/contexts/auth-context";
 import { useKanbanProject } from "@/components/features/kanban/kanban-meta";
 import { ProjectGroupsPanel } from "@/components/features/kanban/project-groups-panel";
 
@@ -25,10 +27,12 @@ import { ProjectGroupsPanel } from "@/components/features/kanban/project-groups-
 
 export default function ProjectsPage() {
   const router = useRouter();
+  const { user } = useAuth();
   const { project, projects, selectProject, members: TEAM_MEMBERS } = useKanbanProject();
   const qc = useQueryClient();
   const tasksQuery = useQuery({ queryKey: ["kanban-tasks"], queryFn: () => api.getKanbanTasks() });
   const [addOpen, setAddOpen] = useState(false);
+  const [boardOpen, setBoardOpen] = useState(false);
   const [editingRoles, setEditingRoles] = useState(false);
   const [roleRequirements, setRoleRequirements] = useState("");
   const [memberRoles, setMemberRoles] = useState<Record<string, string>>({});
@@ -58,7 +62,7 @@ export default function ProjectsPage() {
   };
 
   const stats = useMemo(() => {
-    const tasks = (tasksQuery.data ?? []).filter((t) => !project || t.projectId === project.id);
+    const tasks = (tasksQuery.data ?? []).filter((t) => t.projectId === project?.id);
     return {
       total: tasks.length,
       completed: tasks.filter((t) => t.column === "completed").length,
@@ -80,6 +84,9 @@ export default function ProjectsPage() {
                 </Avatar>
               ))}
             </div>
+            {user?.role === "student" && (
+              <Button variant="outline" className="bg-card" onClick={() => setBoardOpen(true)}>New board</Button>
+            )}
             <Button className="bg-brand text-white hover:bg-brand/90" disabled={!project?.canManage} onClick={() => setAddOpen(true)}>
               <Plus className="h-4 w-4" /> Add task
             </Button>
@@ -178,6 +185,7 @@ export default function ProjectsPage() {
       </div>
 
       <AddTaskDialog open={addOpen} onOpenChange={setAddOpen} />
+      {boardOpen && <NewBoardDialog onClose={() => setBoardOpen(false)} onCreated={selectProject} />}
     </div>
   );
 }

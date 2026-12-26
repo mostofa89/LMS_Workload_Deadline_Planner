@@ -36,7 +36,7 @@ interface AuthContextValue {
   /** Signs in with a passkey on this device (the browser shows its own passkey picker). */
   loginWithPasskey: () => Promise<LoginResult["status"]>;
   /** Completes a provider sign-in. "signup_required" means the identity is verified but has no account:
-   *  the pending sign-up is stored for /register to finish. */
+   *  the pending sign-up is stored for /signup to finish. */
   loginWithSso: (provider: string, code: string, state?: string, nameHint?: string) => Promise<LoginResult["status"]>;
   /** Finishes sign-up for a Google/Apple identity (signup key or guardian code still required). */
   completeSsoSignup: (body: SsoSignupBody) => Promise<LoginResult["status"]>;
@@ -77,10 +77,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (me.permissions["courses.access"] && u.role !== "parent") {
       items.push({ label: "Alerts", href: "/alerts", icon: "FileClock", permission: "courses.access" });
     }
-    if (u.role !== "student" && u.role !== "parent") {
-      items.push({ label: "Early warning", href: "/early-warning", icon: "ChartColumnBig", permission: "dashboard.access" });
-    }
-    setNav(items.length ? [...groups, { title: "Workload alerts", items }] : groups);
+    items.push({ label: "Early warning", href: "/early-warning", icon: "ChartColumnBig", permission: "dashboard.access" });
+    setNav([...groups, { title: "Workload alerts", items }]);
     return u;
   }, []);
 

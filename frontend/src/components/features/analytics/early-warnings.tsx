@@ -59,8 +59,8 @@ export function EarlyWarnings() {
   const [open, setOpen] = useState<EarlyWarning | null>(null);
   const q = useQuery({ queryKey: ["early-warnings"], queryFn: api.getEarlyWarnings, retry: false, staleTime: 300_000 });
 
-  // A teaching assistant who also studies here must not see their own score.
-  const students = (q.data?.students ?? []).filter((s) => s.student_id !== user?.id);
+  // Students see their own score. Staff who also study here see only the students they support.
+  const students = (q.data?.students ?? []).filter((s) => user?.role === "student" || s.student_id !== user?.id);
   const shown = students.filter(
     (s) => (level === "all" || levelOf(s) === level) && s.name.toLowerCase().includes(search.trim().toLowerCase()),
   );
@@ -86,7 +86,8 @@ export function EarlyWarnings() {
     <div className="space-y-4">
       <Alert className="border-warning/40 bg-warning-soft">
         <AlertDescription className="text-xs text-foreground">
-          For human review only. These scores never decide grades. Talk to the student before drawing conclusions.
+          For human review only. These scores never decide grades.
+          {user?.role === "student" ? " Your instructors and advisor can help you." : " Talk to the student before drawing conclusions."}
         </AlertDescription>
       </Alert>
       <div className="grid items-start gap-4 lg:grid-cols-3">
