@@ -1173,12 +1173,12 @@ def _check_state(state: str | None, binder: str | None, provider: str) -> str:
     return str(claims["nonce"])
 
 
-def _user_for_identity(db: Session, provider: str, ident: sso.Identity, email: str, ip: str | None) -> User | None:
+def _user_for_identity(db: Session, provider: str, identity: sso.Identity, email: str, ip: str | None) -> User | None:
     """The account this identity signs in to, if any. An account with the same address is linked to it
     when the provider has confirmed that address."""
-    link = db.scalar(select(SsoIdentity).where(SsoIdentity.provider == provider, SsoIdentity.subject == ident.subject))
+    link = db.scalar(select(SsoIdentity).where(SsoIdentity.provider == provider, SsoIdentity.subject == identity.subject))
     user = db.get(User, link.user_id) if link is not None else None
-    if user is None and ident.email_verified and email:
+    if user is None and identity.email_verified and email:
         user = db.scalar(select(User).where(User.email == email))
         if user is not None:
             if user.email_verified_at is None:
@@ -1186,7 +1186,7 @@ def _user_for_identity(db: Session, provider: str, ident: sso.Identity, email: s
                 # did. Their password must not keep working on the real owner's account.
                 user.password_hash = None
                 revoke_all_sessions(db, user.id, "unverified_account_claimed")
-            db.add(SsoIdentity(user_id=user.id, provider=provider, subject=ident.subject, email=email))
+            db.add(SsoIdentity(user_id=user.id, provider=provider, subject=identity.subject, email=email))
             record(db, "auth.sso_linked", category="security", actor_id=user.id, institution_id=user.institution_id,
                    ip=ip, summary=f"{provider} account linked by verified email")
     return user
@@ -1198,28 +1198,28 @@ def sso_sign_in(
     adapter = _provider(provider)
     nonce = _check_state(state, binder, provider)
     try:
-        ident: sso.Identity = adapter.exchange(code[:2000], nonce)
+        identity: sso.Identity = adapter.exchange(code[:2000], nonce)
     except sso.SsoFailed as exc:
         record(db, "auth.sso_failed", category="security", ip=client.ip, summary=f"{provider} sign-in failed",
                meta={"reason": str(exc)[:100]})
         db.commit()
         raise AppError("That sign-in couldn't be completed. Start again.", code="SSO_FAILED", status_code=400) from exc
-    email = normalize_email(ident.email)
-    user = _user_for_identity(db, provider, ident, email, client.ip)
+    email = normalize_email(identity.email)
+    user = _user_for_identity(db, provider, identity, email, client.ip)
     if user is None:
-        if not (ident.email_verified and email):
+        if not (identity.email_verified and email):
             raise AppError("Your account with this provider has no confirmed email address.",
                            code="SSO_EMAIL_UNVERIFIED", status_code=400)
         token = create_jwt_token(
             _NO_USER, "sso_signup", timedelta(minutes=get_settings().sso_signup_minutes),
-            {"prv": provider, "sid": ident.subject, "email": email, "name": ident.name},
+            {"prv": provider, "sid": identity.subject, "email": email, "name": identity.name},
         )
-        return LoginOutcome(signup_token=token, signup_email=email, signup_name=ident.name or None)
+        return LoginOutcome(signup_token=token, signup_email=email, signup_name=identity.name or None)
     if user.status != "active":
         db.commit()
         raise AppError("This account is disabled. Contact your institution.", code="ACCOUNT_DISABLED",
                        status_code=403)
-    if user.email_verified_at is None and ident.email_verified and email == user.email:
+    if user.email_verified_at is None and identity.email_verified and email == user.email:
         user.email_verified_at = utcnow()
     outcome = _finish_sign_in(db, user, f"sso:{provider}", client)
     db.commit()
@@ -1257,15 +1257,15 @@ def linked_identities(db: Session, user_id: uuid.UUID) -> list[SsoIdentity]:
 
 def unlink_identity(db: Session, user: User, identity_id: uuid.UUID, ip: str | None) -> None:
     """Refused when it's the only way left to sign in (no password and no other linked account)."""
-    ident = db.get(SsoIdentity, identity_id)
-    if ident is None or ident.user_id != user.id:
+    identity = db.get(SsoIdentity, identity_id)
+    if identity is None or identity.user_id != user.id:
         raise NotFound("We couldn't find that linked account.")
     if user.password_hash is None and len(linked_identities(db, user.id)) <= 1:
         raise Conflict("Set a password first (use 'Forgot password'), or you won't be able to sign in.",
                        code="LAST_SIGN_IN_METHOD")
-    db.delete(ident)
+    db.delete(identity)
     record(db, "auth.sso_unlinked", category="security", actor_id=user.id, institution_id=user.institution_id,
-           ip=ip, summary=f"{ident.provider} account unlinked")
+           ip=ip, summary=f"{identity.provider} account unlinked")
     db.commit()
 
 #=============================================================================================
