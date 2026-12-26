@@ -825,7 +825,7 @@ def _verify_otp(db: Session, user_id: uuid.UUID, code: str, now: datetime) -> bo
     return False
 
 
-def _check_second_factor(db: Session, user: User, method: str, code: str, now: datetime, ip: str | None) -> bool:
+def _check_second_factor(db: Session, user: User, method: str, code: str, now: datetime) -> bool:
     if method not in mfa_methods(db, user):
         return False
     code = normalize_code(code)
@@ -834,10 +834,7 @@ def _check_second_factor(db: Session, user: User, method: str, code: str, now: d
         return factor is not None and _verify_totp(factor, code, now)
     if method == "email":
         return _verify_otp(db, user.id, code, now)
-    ok = _verify_recovery(db, user.id, code, now)  # "recovery_code", the only other method
-    if ok:
-        _record_security(db, user, ip, "auth.recovery_code_used", "Recovery code used")
-    return ok
+    return _verify_recovery(db, user.id, code, now)  # "recovery_code", the only other method
 
 
 def verify_mfa(db: Session, mfa_token: str, method: str, code: str, client: ClientInfo) -> TokenPair:
@@ -845,11 +842,13 @@ def verify_mfa(db: Session, mfa_token: str, method: str, code: str, client: Clie
     user = _user_from_mfa_token(db, mfa_token, "mfa")
     keys = [(throttle.mfa_key(user.id), get_settings().login_lockout_threshold)]
     throttle.check(db, keys, now)
-    if not _check_second_factor(db, user, method, code, now, client.ip):
+    if not _check_second_factor(db, user, method, code, now):
         throttle.register_failure(db, keys, now)
         _record_security(db, user, client.ip, "auth.mfa_failed", f"2FA failed ({method})")
         db.commit()
         raise invalid_code()
+    if method == "recovery_code":
+        _record_security(db, user, client.ip, "auth.recovery_code_used", "Recovery code used")
     throttle.clear(db, keys)
     pair = create_session(db, user, method=_first_factor(mfa_token, "mfa"), mfa_verified=True,
                           ip=client.ip, ua=client.user_agent)
