@@ -25,6 +25,7 @@ from app.models.calendar import (
     StudyPlan,
 )
 from app.models.course_results import Assessment, AttendanceRecord, Grade, Submission
+from app.models.early_warning import AdvisorIntervention, EscalationAlert, ReportExport, StudentRiskScore
 from app.models.effort import EffortLog, StudentEstimate, TimeEntry, WorkloadEstimate
 from app.models.files import StoredFile
 from app.models.messages import Conversation, ConversationMember, DiscussionLike, Message
@@ -142,4 +143,8 @@ __all__ = [
     "ConversationMember",
     "DiscussionLike",
     "Message",
+    "AdvisorIntervention",
+    "EscalationAlert",
+    "ReportExport",
+    "StudentRiskScore",
 ]
