@@ -99,6 +99,19 @@ def _smtp_connect(settings: Any) -> smtplib.SMTP:
     return smtp
 
 
+def _send_by_smtp(settings: Any, message: EmailMessage, domain: str) -> bool:
+    """False if it failed. The logs get only the recipient's domain."""
+    subject = message["Subject"]
+    try:
+        with _smtp_connect(settings) as smtp:
+            smtp.send_message(message)
+        log.info("email_sent to=%s subject=%s", domain, subject)
+        return True
+    except Exception:
+        log.exception("email_delivery_failed to=%s subject=%s", domain, subject)
+        return False
+
+
 def deliver_email(to: str, subject: str, body: str, html: str) -> bool:
     """Send one message. True when handed to an SMTP server (or queued in the dev outbox),
     False when delivery failed — the caller decides whether that matters."""
@@ -110,20 +123,16 @@ def deliver_email(to: str, subject: str, body: str, html: str) -> bool:
     message.set_content(body)
     message.add_alternative(html, subtype="html")
 
+    domain = to.rsplit("@", 1)[-1]
     if settings.smtp_host:
-        try:
-            with _smtp_connect(settings) as smtp:
-                smtp.send_message(message)
-            log.info("email_sent to=%s subject=%s", to.rsplit("@", 1)[-1], subject)
+        if _send_by_smtp(settings, message, domain):
             return True
-        except Exception:
-            log.exception("email_delivery_failed to=%s subject=%s", to.rsplit("@", 1)[-1], subject)
-            if settings.env != "production":
-                DEV_OUTBOX.append({"to": to, "subject": subject, "body": body, "error": "delivery_failed"})
-            return False
+        if settings.env != "production":
+            DEV_OUTBOX.append({"to": to, "subject": subject, "body": body, "error": "delivery_failed"})
+        return False
 
     if settings.env == "production":
-        log.warning("email_not_sent_no_provider to_domain=%s subject=%s", to.rsplit("@", 1)[-1], subject)
+        log.warning("email_not_sent_no_provider to_domain=%s subject=%s", domain, subject)
         return False
     DEV_OUTBOX.append({"to": to, "subject": subject, "body": body})
     log.info("simulated email to=%s subject=%s\n%s", to, subject, body)
