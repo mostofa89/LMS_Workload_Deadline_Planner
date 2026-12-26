@@ -100,7 +100,8 @@ class Settings(BaseSettings):
         secret = value.get_secret_value()
         if len(secret) < 32 or secret == _PUBLISHED_JWT_SECRET:
             raise ValueError(f"Set {str(info.field_name).upper()} in .env to your own random value of at least "
-                             "32 characters. See .env.example.")
+                             "32 characters (see .env.example), then open a new terminal: an open one can keep the old "
+                             "value.")
         return value
 
     @field_validator("DATABASE_URL", mode="after")
