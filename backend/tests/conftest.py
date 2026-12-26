@@ -10,6 +10,7 @@ os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["ENV"] = "test"
 os.environ["SMTP_HOST"] = ""
 os.environ["JWT_SECRET"] = "for-tests-only-" + "j" * 32
+os.environ["ENCRYPTION_KEY"] = "for-tests-only-" + "e" * 32
 os.environ["RISK_MODEL_DIR"] = ""
 
 import pytest

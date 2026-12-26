@@ -57,6 +57,7 @@ Put these in `.env` at the repo root. The app doesn't start while a required sec
 | --- | --- |
 | `DATABASE_URL` | `postgresql+psycopg://postgres:postgres@localhost:5433/lms_workload_planner` |
 | `JWT_SECRET` | **required:** your own random string of at least 32 characters |
+| `ENCRYPTION_KEY` | **required:** another random string of at least 32 characters. **If you change it, every authenticator app stops working.** |
 | `JWT_AUDIENCE` | `lms-workload-planner` |
 | `JWT_ISSUER` | `lms-api` |
 | `TOKEN_PEPPER` | a random secret. **If you change it, every existing registration key stops working.** |

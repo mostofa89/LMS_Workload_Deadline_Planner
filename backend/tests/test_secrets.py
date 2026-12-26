@@ -12,7 +12,7 @@ from app.config import _PUBLISHED_JWT_SECRET, Settings, get_settings
 from app.controllers.security import create_jwt_token
 
 
-@pytest.mark.parametrize("name", ["JWT_SECRET"])
+@pytest.mark.parametrize("name", ["JWT_SECRET", "ENCRYPTION_KEY"])
 @pytest.mark.parametrize("value", [None, "", "too-short", _PUBLISHED_JWT_SECRET])
 def test_the_app_refuses_a_missing_short_or_published_secret(monkeypatch, name, value):
     monkeypatch.delenv(name)

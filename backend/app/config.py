@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import secrets
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,10 +10,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _PUBLISHED_JWT_SECRET = "insecure-dev-secret-key-for-jwt-signing-minimum-32-bytes!!"  # an old default: never use it
-
-
-def _generate_default_fernet_key() -> str:
-    return base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
 
 
 class Settings(BaseSettings):
@@ -44,7 +38,7 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr
     jwt_audience: str = "lms-workload-planner"
     jwt_issuer: str = "lms-api"
-    encryption_key: SecretStr = SecretStr(_generate_default_fernet_key())
+    encryption_key: SecretStr
     token_pepper: SecretStr = SecretStr("token-pepper-default-secret-string")
 
     # ---- passwords and sessions
@@ -99,7 +93,7 @@ class Settings(BaseSettings):
     apple_private_key: SecretStr = SecretStr("")  # contents of the .p8 key file
     sso_signup_minutes: int = 20
 
-    @field_validator("jwt_secret")
+    @field_validator("jwt_secret", "encryption_key")
     @classmethod
     def require_own_secret(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
         """The app doesn't start with a missing, short or published secret."""

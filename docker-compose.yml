@@ -35,6 +35,7 @@ services:
     environment:
       - DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/lms_workload_planner
       - JWT_SECRET=${JWT_SECRET:?Set it in .env. See .env.example}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?Set it in .env. See .env.example}
       - PUBLIC_APP_URL=http://localhost:3000
       - API_PUBLIC_URL=http://localhost:8080
       - RISK_MODEL_DIR=/risk-models
@@ -59,6 +60,7 @@ services:
     environment:
       - DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/lms_workload_planner
       - JWT_SECRET=${JWT_SECRET:?Set it in .env. See .env.example}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?Set it in .env. See .env.example}
     depends_on:
       db:
         condition: service_healthy
