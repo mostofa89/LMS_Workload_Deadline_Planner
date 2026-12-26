@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.controllers.course_access import Principal
@@ -19,7 +19,20 @@ from app.controllers.queries import user_names
 from app.controllers.reminders import template_overrides
 from app.controllers.tickets import OPEN_TICKET_STATES
 from app.database import utcnow
-from app.models import JobRun, Record, Role, SupportTicket, User, UserRole
+from app.models import (
+    AuthSession,
+    EmailVerificationToken,
+    JobRun,
+    NotificationDelivery,
+    OtpChallenge,
+    PasswordResetToken,
+    Record,
+    Role,
+    SupportTicket,
+    User,
+    UserRole,
+    WebauthnChallenge,
+)
 
 
 def audit_logs(db: Session, p: Principal, limit: int = 300) -> list[dict[str, Any]]:
@@ -118,3 +131,24 @@ def admin_overview(db: Session, p: Principal) -> dict[str, Any]:
             for k in TEMPLATES
         ],
     }
+
+
+def retention_cleanup(db: Session, now: datetime | None = None) -> dict[str, int]:
+    """Worker job (nightly): expired sessions, codes and links go after 30 days, passkey challenges after a day, and
+    the stored text of emails after a week."""
+    now = now or utcnow()
+    cutoff = now - timedelta(days=30)
+    done = {
+        model.__tablename__: db.execute(delete(model).where(model.expires_at < before)).rowcount
+        for model, before in (
+            (AuthSession, cutoff),
+            (OtpChallenge, cutoff),
+            (PasswordResetToken, cutoff),
+            (EmailVerificationToken, cutoff),
+            (WebauthnChallenge, now - timedelta(days=1)),
+        )
+    }
+    old = (NotificationDelivery.created_at < now - timedelta(days=7)) & NotificationDelivery.body.is_not(None)
+    waiting = NotificationDelivery.status.in_(("queued", "deferred"))
+    done["email_texts"] = db.execute(update(NotificationDelivery).where(old, ~waiting).values(body=None)).rowcount
+    return done

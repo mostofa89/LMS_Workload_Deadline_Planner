@@ -1,13 +1,15 @@
-"""Background scheduler for term-wide workload and deadline checks."""
+"""Background scheduler for term-wide workload and deadline checks, and for the jobs of `app.jobs`."""
 
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 
+from app import jobs
 from app.controllers.controls import scan_institution_deadlines
 from app.database import SessionLocal
 from app.models import Institution
@@ -55,4 +57,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    threading.Thread(target=jobs.run_forever, daemon=True).start()
     main()
