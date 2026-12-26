@@ -1,4 +1,4 @@
-"""Email delivery — transactional security mail and workload alerts.
+"""Email delivery — transactional security mail.
 
 Set `SMTP_HOST` in `.env` to switch from simulated delivery to a real server:
 
@@ -49,12 +49,6 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "subject": "Someone tried to create an account with your email",
         "body": "Someone tried to sign up for {app} with this email address, which already has an account. "
         "If it was you, sign in or reset your password: {link}. If not, you can ignore this email.",
-    },
-    "workload_alert": {
-        "subject": "[{app}] {alert_title}",
-        "body": "Hello {name},\n\n{message}\n\nContributing deadlines:\n{items}\n\n"
-        "Suggested alternative dates: {suggestions}\n\n"
-        "Open the workload planner for the full heatmap and to act on this alert.\n\n— {app}",
     },
 }
 
