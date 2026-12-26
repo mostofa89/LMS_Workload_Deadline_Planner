@@ -16,10 +16,10 @@ from app.models import Department, Institution, Term
 from tests.postgres import temporary_server
 
 COURSES = "/api/v1/academics"  # courses, sections, enrollments, assessments
-WORK = "/academics"  # extensions, late policies, submissions
-COMMUNITY = "/community"
-DASHBOARD = "/dashboard/me"
-REPORTS = "/reports"
+WORK = "/api/v1/academics"  # extensions, late policies, submissions
+COMMUNITY = "/api/v1/community"
+DASHBOARD = "/api/v1/dashboard/me"
+REPORTS = "/api/v1/reports"
 
 
 @pytest.fixture(scope="session")

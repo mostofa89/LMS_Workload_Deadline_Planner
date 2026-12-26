@@ -63,10 +63,10 @@ app.add_middleware(
 app.include_router(identity_router, prefix="/api/v1")
 app.include_router(workload_router, prefix="/api/v1")
 app.include_router(academic_router, prefix="/api/v1")
-app.include_router(extension_router)
-app.include_router(dashboard_router)
-app.include_router(discussions_router)
-app.include_router(reports_router)
+app.include_router(extension_router, prefix="/api/v1")
+app.include_router(dashboard_router, prefix="/api/v1")
+app.include_router(discussions_router, prefix="/api/v1")
+app.include_router(reports_router, prefix="/api/v1")
 
 
 @app.exception_handler(AppError)
