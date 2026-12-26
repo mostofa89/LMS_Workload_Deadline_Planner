@@ -47,7 +47,9 @@ def login_keys(email: str, ip: str | None) -> ThrottleKeys:
     return keys
 
 
-def check(db: Session, keys: ThrottleKeys, now: datetime, advice: str = " and try again, or reset your password.") -> None:
+def check(
+    db: Session, keys: ThrottleKeys, now: datetime, advice: str = " and try again, or reset your password."
+) -> None:
     for key, _ in keys:
         row = db.get(LoginThrottle, key)
         if row is None:

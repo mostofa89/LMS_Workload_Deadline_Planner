@@ -147,6 +147,7 @@ if __name__ == "__main__":
         parser.error("Provide both --csv and --output, or neither to rebuild the policy model.")
     if args.workload and args.csv:
         parser.error("Student outcome labels cannot train the personal workload policy.")
-    if args.output and (args.output.suffix != ".ubj" or args.output.resolve() in {POLICY.resolve(), WORKLOAD_POLICY.resolve()}):
+    own_policies = {POLICY.resolve(), WORKLOAD_POLICY.resolve()}
+    if args.output and (args.output.suffix != ".ubj" or args.output.resolve() in own_policies):
         parser.error("Choose a separate .ubj file for the outcome model.")
     train(args.csv, WORKLOAD_POLICY if args.workload else args.output or POLICY, workload=args.workload)

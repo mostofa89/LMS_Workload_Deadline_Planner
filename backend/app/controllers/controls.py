@@ -226,7 +226,6 @@ def _record_admin(
            summary=summary, **details)
 
 
-
 # ==================================================================================================
 # SIGN-UP                                                                                         ||
 # ==================================================================================================
@@ -353,18 +352,9 @@ def signup(
     _grant_signup_role(db, user, profile.account_type, key_row)
     if invite is not None:
         _link_from_invite(db, user, invite, now)
-    record(
-        db,
-        "access.self_signup",
-        category="access",
-        actor_id=user.id,
-        institution_id=inst_id,
-        target_type="user",
-        target_id=user.id,
-        ip=ip,
-        summary=f"Self sign-up ({profile.account_type})",
-        meta=_signup_details(profile.account_type, key_row, invite, identity),
-    )
+    record(db, "access.self_signup", category="access", actor_id=user.id, institution_id=inst_id, target_type="user",
+           target_id=user.id, ip=ip, summary=f"Self sign-up ({profile.account_type})",
+           meta=_signup_details(profile.account_type, key_row, invite, identity))
     if identity is None:
         issue_email_verification(db, user)
     db.commit()
@@ -566,7 +556,8 @@ def _issue_access(user: User, session: AuthSession) -> str:
         user.id,
         "access",
         timedelta(minutes=get_settings().access_token_minutes),
-        {"sid": str(session.id), "email": user.email, "inst": str(user.institution_id) if user.institution_id else None},
+        {"sid": str(session.id), "email": user.email,
+         "inst": str(user.institution_id) if user.institution_id else None},
     )
 
 
@@ -1019,7 +1010,9 @@ def remove_own_factor(db: Session, user: User, password: str, code: str, ip: str
 
 
 def mfa_status(db: Session, user: User) -> dict[str, Any]:
-    unused_codes = db.scalars(select(RecoveryCode.id).where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None)))
+    unused_codes = db.scalars(
+        select(RecoveryCode.id).where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None))
+    )
     return {
         "enrolled": bool(confirmed_factors(db, user.id)),
         "methods": mfa_methods(db, user),
@@ -1250,7 +1243,9 @@ def _check_state(returned: OAuthReturn, provider: str) -> str:
 def _user_for_identity(db: Session, identity: sso.Identity, email: str, ip: str | None) -> User | None:
     """The account this identity signs in to, if any. An account with the same address is linked to it
     when the provider has confirmed that address."""
-    link = db.scalar(select(SsoIdentity).where(SsoIdentity.provider == identity.provider, SsoIdentity.subject == identity.subject))
+    link = db.scalar(
+        select(SsoIdentity).where(SsoIdentity.provider == identity.provider, SsoIdentity.subject == identity.subject)
+    )
     user = db.get(User, link.user_id) if link is not None else None
     if user is not None or not (identity.email_verified and email):
         return user
@@ -1538,7 +1533,8 @@ def _override_row(db: Session, actor: Any, role_key: str) -> PermissionOverride 
     """The institution's overrides for a role, if it has any. The role must be one that this
     institution (or the platform) actually defines."""
     if actor.institution_id is None:
-        raise ValidationFailed("An institution is required to manage permission overrides.", code="INSTITUTION_REQUIRED")
+        raise ValidationFailed("An institution is required to manage permission overrides.",
+                               code="INSTITUTION_REQUIRED")
     role_exists = db.scalar(
         select(Role.id).where(
             Role.key == role_key,
@@ -2801,9 +2797,10 @@ def _card_data(card: ProjectCard) -> dict[str, Any]:
 
 def board_detail(db: Session, actor: Any, board_id: uuid.UUID) -> dict[str, Any]:
     board = _board(db, actor, board_id)
-    cards: dict[uuid.UUID, dict[str, Any]] = {c.id: dict(_card_data(c), comments=[], attachments=[]) for c in db.scalars(
-        select(ProjectCard).where(ProjectCard.board_id == board.id).order_by(ProjectCard.created_at)
-    )}
+    rows = db.scalars(select(ProjectCard).where(ProjectCard.board_id == board.id).order_by(ProjectCard.created_at))
+    cards: dict[uuid.UUID, dict[str, Any]] = {
+        card.id: dict(_card_data(card), comments=[], attachments=[]) for card in rows
+    }
     for event in db.scalars(select(BoardActivity).where(
         BoardActivity.board_id == board.id, BoardActivity.action == "comment_added"
     ).order_by(BoardActivity.created_at)):
@@ -3286,7 +3283,8 @@ def _explanations(signals: WarningSignals) -> dict[str, str]:
         explanations["missed_deadlines"] = (
             "Missed one deadline." if signals.missed == 1 else f"Missed {signals.missed} deadlines.")
     if signals.late:
-        explanations["late_frequency"] = f"{signals.late} of {signals.submitted} submissions arrived after the deadline."
+        explanations["late_frequency"] = (
+            f"{signals.late} of {signals.submitted} submissions arrived after the deadline.")
     if signals.low_tracking:
         explanations["low_tracking"] = (
             f"Logged less than {LOW_TRACKING_SHARE:.0%} of estimated hours across tracked assessments.")

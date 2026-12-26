@@ -38,12 +38,15 @@ class Record(UUIDPk, Timestamps, Base):
     category: Mapped[str] = mapped_column(String(60), default="general", index=True)
     action: Mapped[str] = mapped_column(String(100), index=True)
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    institution_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("institutions.id", ondelete="SET NULL"), nullable=True)
+    institution_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("institutions.id", ondelete="SET NULL"), nullable=True
+    )
     target_type: Mapped[str | None] = mapped_column(String(60), nullable=True)
     target_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)
     summary: Mapped[str] = mapped_column(String(500), default="")
     ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     meta: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
 
 #==============================================================================================
 # User, roles, permissions, and authentication.                                              ||
@@ -189,7 +192,9 @@ class GuardianLink(UUIDPk, Timestamps, Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     permitted_fields: Mapped[list[str]] = mapped_column(JSON, default=list)
     notify: Mapped[bool] = mapped_column(Boolean, default=False)
-    invite_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("guardian_invites.id", ondelete="SET NULL"), nullable=True)
+    invite_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("guardian_invites.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class GuardianInvite(UUIDPk, Timestamps, Base):
@@ -223,8 +228,6 @@ class RegistrationKey(UUIDPk, Timestamps, Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-
 
 
 # ==================================================================================================
@@ -396,7 +399,9 @@ class Course(UUIDPk, Timestamps, Base):
 
     institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"), index=True)
     term_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("terms.id", ondelete="CASCADE"), index=True)
-    program_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("programs.id", ondelete="SET NULL"), index=True, nullable=True)
+    program_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("programs.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     code: Mapped[str] = mapped_column(String(30))
     title: Mapped[str] = mapped_column(String(200))
     color: Mapped[str] = mapped_column(String(9), default="#3b4fd8", server_default="#3b4fd8")
@@ -413,7 +418,10 @@ class Section(UUIDPk, Timestamps, Base):
 
 class Enrollment(UUIDPk, Timestamps, Base):
     __tablename__ = "enrollments"
-    __table_args__ = (UniqueConstraint("section_id", "student_id"), Index("ix_enrollments_student_status", "student_id", "status"))
+    __table_args__ = (
+        UniqueConstraint("section_id", "student_id"),
+        Index("ix_enrollments_student_status", "student_id", "status"),
+    )
 
     section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), index=True)
     student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -440,7 +448,9 @@ class AssessmentSection(Base):
     __tablename__ = "assessment_sections"
 
     assessment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"), primary_key=True)
-    section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), primary_key=True, index=True)
+    section_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("sections.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
 
 
 class DeadlineScan(UUIDPk, Timestamps, Base):
@@ -498,7 +508,6 @@ class CardAttachment(UUIDPk, Base):
     card_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project_cards.id", ondelete="CASCADE"), index=True)
     filename: Mapped[str] = mapped_column(String(255))
     content: Mapped[bytes] = mapped_column(deferred=True)
-
 
 
 class AssessmentProgress(Timestamps, Base):

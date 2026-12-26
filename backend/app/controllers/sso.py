@@ -249,5 +249,6 @@ def available() -> list[dict[str, Any]]:
     for provider in PROVIDERS.values():
         if provider.key == "simulated" and not provider.configured():
             continue
-        providers.append({"key": provider.key, "label": provider.label, "status": "configured" if provider.configured() else "not_configured"})
+        status = "configured" if provider.configured() else "not_configured"
+        providers.append({"key": provider.key, "label": provider.label, "status": status})
     return providers

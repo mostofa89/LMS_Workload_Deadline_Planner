@@ -134,7 +134,6 @@ def refresh_token_from_request(request: Request, body: RefreshIn | None) -> tupl
     return raw, True
 
 
-
 #=============================================================================================
 # Google / Apple sign-in (binds the redirect to this browser).                              ||
 #=============================================================================================

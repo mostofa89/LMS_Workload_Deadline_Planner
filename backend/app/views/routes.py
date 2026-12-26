@@ -180,7 +180,8 @@ def refresh(
     if from_cookie:
         return _signed_in(response, pair)
 
-    return schemas.TokenOut(access_token=pair.access_token, expires_in=pair.expires_in, refresh_token=pair.refresh_token)
+    return schemas.TokenOut(access_token=pair.access_token, expires_in=pair.expires_in,
+                            refresh_token=pair.refresh_token)
 
 
 @identity_router.post("/logout", status_code=204)
@@ -220,7 +221,9 @@ def list_sessions(p: Principal = Depends(get_principal), db: Session = Depends(g
 
 
 @identity_router.delete("/sessions/{session_id}", status_code=204)
-def revoke_session(session_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> Response:
+def revoke_session(
+    session_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
+) -> Response:
     controls.revoke_own_session(db, _user(db, p), session_id, p.ip)
     return Response(status_code=204)
 
@@ -267,7 +270,9 @@ def mfa_enrollment_start(body: schemas.MfaTokenIn, db: Session = Depends(get_db)
 
 
 @identity_router.post("/mfa/enrollment/confirm", response_model=schemas.EnrollConfirmOut)
-def mfa_enrollment_confirm(body: schemas.EnrollConfirmIn, request: Request, response: Response, db: Session = Depends(get_db)) -> schemas.EnrollConfirmOut:
+def mfa_enrollment_confirm(
+    body: schemas.EnrollConfirmIn, request: Request, response: Response, db: Session = Depends(get_db)
+) -> schemas.EnrollConfirmOut:
     codes, pair = controls.complete_enrollment(db, body.mfa_token, body.code, _client(request))
     token = _signed_in(response, pair)
     return schemas.EnrollConfirmOut(recovery_codes=codes, access_token=token.access_token, expires_in=token.expires_in)
@@ -305,7 +310,8 @@ def totp_remove(
 def new_recovery_codes(
     body: schemas.CodeIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.RecoveryCodesOut:
-    return schemas.RecoveryCodesOut(recovery_codes=controls.regenerate_recovery_codes(db, _user(db, p), body.code, p.ip))
+    codes = controls.regenerate_recovery_codes(db, _user(db, p), body.code, p.ip)
+    return schemas.RecoveryCodesOut(recovery_codes=codes)
 
 
 #=============================================================================================

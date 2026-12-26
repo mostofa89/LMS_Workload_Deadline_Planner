@@ -72,11 +72,15 @@ SYSTEM_ROLES: dict[str, dict[str, Any]] = {
     "parent": {"name": "Parent / Guardian", "scope": "self", "caps": ["guardian.read"]},
     "instructor": {"name": "Instructor", "scope": "section", "caps": ["courses.read", "courses.write", "users.read"]},
     "teaching_assistant": {"name": "Teaching Assistant", "scope": "section", "caps": ["courses.read", "courses.write"]},
-    "coordinator": {"name": "Course Coordinator", "scope": "program", "caps": ["courses.read", "courses.write", "users.read"]},
-    "department_head": {"name": "Department Head", "scope": "department", "caps": ["courses.read", "courses.write", "users.read", "roles.read"]},
-    "advisor": {"name": "Academic Advisor", "scope": "institution", "caps": ["courses.read", "users.read", "advising.read"]},
+    "coordinator": {"name": "Course Coordinator", "scope": "program",
+                    "caps": ["courses.read", "courses.write", "users.read"]},
+    "department_head": {"name": "Department Head", "scope": "department",
+                        "caps": ["courses.read", "courses.write", "users.read", "roles.read"]},
+    "advisor": {"name": "Academic Advisor", "scope": "institution",
+                "caps": ["courses.read", "users.read", "advising.read"]},
     "exam_controller": {"name": "Exam Controller", "scope": "institution", "caps": ["courses.read"]},
-    "registrar": {"name": "Registrar", "scope": "institution", "caps": ["users.read", "users.write", "regkeys.manage", "courses.read"]},
+    "registrar": {"name": "Registrar", "scope": "institution",
+                  "caps": ["users.read", "users.write", "regkeys.manage", "courses.read"]},
     "support": {"name": "Support / Help Desk", "scope": "institution", "caps": ["users.read", "auth.manage"]},
     "admin": {"name": "System Administrator", "scope": "institution", "caps": sorted(KNOWN_CAPABILITIES)},
     "superadmin": {"name": "Super Administrator", "scope": "institution", "caps": sorted(KNOWN_CAPABILITIES)},
@@ -95,6 +99,7 @@ def check_caps_known(caps: list[str] | set[str]) -> None:
             "Unknown capability: " + ", ".join(unknown),
             code="UNKNOWN_CAPABILITY",
         )
+
 
 # Defaults for keys stored in `Institution.settings`.
 INSTITUTION_SETTING_DEFAULTS: dict[str, Any] = {
