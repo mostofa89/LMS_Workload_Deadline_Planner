@@ -2675,21 +2675,21 @@ def import_workload(db: Session, actor: Any, batch: Any) -> dict:
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
 
 
-def _team_sections(p: Any):
+def _team_sections(actor: Any):
     return select(Enrollment.section_id).where(
-        Enrollment.student_id == p.id, Enrollment.status == "active"
+        Enrollment.student_id == actor.id, Enrollment.status == "active"
     )
 
 
-def _monitor_sections(db: Session, p: Any) -> set[uuid.UUID]:
+def _monitor_sections(db: Session, actor: Any) -> set[uuid.UUID]:
     """Only teaching grants can authorize monitoring, even for users with other roles."""
-    staff = {"instructor", "teaching_assistant"} & set(p.roles)
-    if not staff or "courses.read" not in p.capabilities:
+    staff = {"instructor", "teaching_assistant"} & set(actor.roles)
+    if not staff or "courses.read" not in actor.capabilities:
         return set()
     grants = db.execute(
         select(UserRole.scope_type, UserRole.scope_id, UserRole.granted_capabilities)
         .join(Role, Role.id == UserRole.role_id)
-        .where(UserRole.user_id == p.id, Role.key.in_(staff))
+        .where(UserRole.user_id == actor.id, Role.key.in_(staff))
     )
     scopes = defaultdict(set)
     for kind, key, caps in grants:
@@ -2697,7 +2697,7 @@ def _monitor_sections(db: Session, p: Any) -> set[uuid.UUID]:
             scopes[kind].add(key)
     stmt = (select(Section.id).join(Course, Course.id == Section.course_id)
             .outerjoin(Program, Program.id == Course.program_id)
-            .where(Course.institution_id == p.institution_id))
+            .where(Course.institution_id == actor.institution_id))
     if not scopes["institution"]:
         stmt = stmt.where(
             Section.id.in_(scopes["section"]) | Course.program_id.in_(scopes["program"])
@@ -2706,22 +2706,22 @@ def _monitor_sections(db: Session, p: Any) -> set[uuid.UUID]:
     return set(db.scalars(stmt))
 
 
-def _boards(db: Session, p: Any, edit: bool = False):
-    if not p.institution_id:
+def _boards(db: Session, actor: Any, edit: bool = False):
+    if not actor.institution_id:
         raise PermissionDenied()
     stmt = (select(ProjectBoard).join(Section, Section.id == ProjectBoard.section_id)
-            .join(Course, Course.id == Section.course_id).where(Course.institution_id == p.institution_id))
-    if edit and "student" not in p.roles:
+            .join(Course, Course.id == Section.course_id).where(Course.institution_id == actor.institution_id))
+    if edit and "student" not in actor.roles:
         raise PermissionDenied()
-    scope = ProjectBoard.section_id.in_(_monitor_sections(db, p) if not edit else set())
-    if "student" in p.roles:
-        membership = select(BoardMember.board_id).where(BoardMember.user_id == p.id)
-        scope = scope | (ProjectBoard.id.in_(membership) & ProjectBoard.section_id.in_(_team_sections(p)))
+    scope = ProjectBoard.section_id.in_(_monitor_sections(db, actor) if not edit else set())
+    if "student" in actor.roles:
+        membership = select(BoardMember.board_id).where(BoardMember.user_id == actor.id)
+        scope = scope | (ProjectBoard.id.in_(membership) & ProjectBoard.section_id.in_(_team_sections(actor)))
     return stmt.where(scope)
 
 
-def _board(db, p, board_id, edit=False):
-    stmt = _boards(db, p, edit).where(ProjectBoard.id == board_id)
+def _board(db, actor, board_id, edit=False):
+    stmt = _boards(db, actor, edit).where(ProjectBoard.id == board_id)
     board = db.scalar(stmt.with_for_update(of=ProjectBoard) if edit else stmt)
     if board is None:
         raise NotFound("Board not found.")
@@ -2741,10 +2741,10 @@ def _board_summary(board):
     return {"id": board.id, "section_id": board.section_id, "title": board.title, "columns": board.columns}
 
 
-def _activity(db, p, board, action, card=None, **details):
+def _activity(db, actor, board, action, card=None, **details):
     if card:
         details["card_title"] = card.title
-    event = BoardActivity(board_id=board.id, actor_id=p.id, action=action, details=details,
+    event = BoardActivity(board_id=board.id, actor_id=actor.id, action=action, details=details,
                           card_id=card.id if card else None)
     db.add(event)
     board.updated_at = utcnow()
@@ -2752,29 +2752,29 @@ def _activity(db, p, board, action, card=None, **details):
     return event
 
 
-def board_sections(db, p):
-    if "student" not in p.roles or not p.institution_id:
+def board_sections(db, actor):
+    if "student" not in actor.roles or not actor.institution_id:
         raise PermissionDenied()
     rows = db.execute(
         select(Section.id, Section.code, Course.code, Term.code).select_from(Section)
         .join(Course, Course.id == Section.course_id).join(Term, Term.id == Course.term_id)
-        .where(Section.id.in_(_team_sections(p)), Course.institution_id == p.institution_id)
+        .where(Section.id.in_(_team_sections(actor)), Course.institution_id == actor.institution_id)
     )
     return [{"id": sid, "section": section, "course": course, "term": term}
             for sid, section, course, term in rows]
 
 
-def create_board(db, p, body):
-    if body.section_id not in {section["id"] for section in board_sections(db, p)}:
+def create_board(db, actor, body):
+    if body.section_id not in {section["id"] for section in board_sections(db, actor)}:
         raise PermissionDenied()
-    emails = {normalize_email(str(email)) for email in body.member_emails} | {normalize_email(p.email)}
+    emails = {normalize_email(str(email)) for email in body.member_emails} | {normalize_email(actor.email)}
     ids = set(db.scalars(
         select(User.id).join(Enrollment, Enrollment.student_id == User.id)
         .join(UserRole, UserRole.user_id == User.id).join(Role, Role.id == UserRole.role_id)
-        .where(User.institution_id == p.institution_id, User.status == "active", User.email.in_(emails),
+        .where(User.institution_id == actor.institution_id, User.status == "active", User.email.in_(emails),
                Enrollment.section_id == body.section_id, Enrollment.status == "active", Role.key == "student")
     ))
-    if len(ids) != len(emails) or p.id not in ids:
+    if len(ids) != len(emails) or actor.id not in ids:
         raise ValidationFailed("All members must be active students enrolled in this section.")
     columns = [{"id": str(uuid.uuid4()), "name": name, "done": name == "Done"}
                for name in ("To Do", "In Progress", "Review", "Done")]
@@ -2782,16 +2782,16 @@ def create_board(db, p, body):
     db.add(board)
     db.flush()
     db.add_all(BoardMember(board_id=board.id, user_id=uid) for uid in ids)
-    _activity(db, p, board, "board_created", members=sorted(map(str, ids)))
-    return board_detail(db, p, board.id)
+    _activity(db, actor, board, "board_created", members=sorted(map(str, ids)))
+    return board_detail(db, actor, board.id)
 
 
-def list_boards(db, p):
-    return [_board_summary(b) for b in db.scalars(_boards(db, p).order_by(ProjectBoard.updated_at.desc()))]
+def list_boards(db, actor):
+    return [_board_summary(b) for b in db.scalars(_boards(db, actor).order_by(ProjectBoard.updated_at.desc()))]
 
 
-def update_columns(db, p, board_id, body):
-    board = _board(db, p, board_id, edit=True)
+def update_columns(db, actor, board_id, body):
+    board = _board(db, actor, board_id, edit=True)
     existing = {c["id"] for c in board.columns}
     columns = []
     for col in body.columns:
@@ -2805,7 +2805,7 @@ def update_columns(db, p, board_id, body):
                                                ProjectCard.column_id.not_in(keys)).limit(1)):
         raise Conflict("Move all cards out of a column before removing it.")
     board.columns = columns
-    _activity(db, p, board, "columns_updated", columns=columns)
+    _activity(db, actor, board, "columns_updated", columns=columns)
     return _board_summary(board)
 
 
@@ -2815,8 +2815,8 @@ def _card_data(card):
             "estimated_hours": card.estimated_hours, "labels": card.labels, "checklist": card.checklist}
 
 
-def board_detail(db, p, board_id):
-    board = _board(db, p, board_id)
+def board_detail(db, actor, board_id):
+    board = _board(db, actor, board_id)
     cards = {c.id: dict(_card_data(c), comments=[], attachments=[]) for c in db.scalars(
         select(ProjectCard).where(ProjectCard.board_id == board.id).order_by(ProjectCard.created_at)
     )}
@@ -2834,8 +2834,8 @@ def board_detail(db, p, board_id):
             "cards": list(cards.values())}
 
 
-def board_activity(db, p, board_id, offset, limit):
-    board = _board(db, p, board_id)
+def board_activity(db, actor, board_id, offset, limit):
+    board = _board(db, actor, board_id)
     rows = db.execute(
         select(BoardActivity, User.full_name).outerjoin(User, User.id == BoardActivity.actor_id)
         .where(BoardActivity.board_id == board.id)
@@ -2869,7 +2869,7 @@ def _card_values(db, board, body, partial):
     return values
 
 
-def _apply_card_changes(db, p, board, card, body, values):
+def _apply_card_changes(db, actor, board, card, body, values):
     changes = {}
     encoded = body.model_dump(mode="json")
     for key, value in values.items():
@@ -2883,43 +2883,43 @@ def _apply_card_changes(db, p, board, card, body, values):
             setattr(card, key, value)
     if changes:
         action = "card_moved" if "column_id" in changes else "card_updated"
-        _activity(db, p, board, action, card, changes=changes)
+        _activity(db, actor, board, action, card, changes=changes)
 
 
-def save_card(db, p, board_id, body, card_id=None):
-    board = _board(db, p, board_id, edit=True)
+def save_card(db, actor, board_id, body, card_id=None):
+    board = _board(db, actor, board_id, edit=True)
     values = _card_values(db, board, body, partial=card_id is not None)
     if card_id is None:
         card = ProjectCard(board_id=board.id, **values)
         db.add(card)
         db.flush()
-        _activity(db, p, board, "card_created", card, column_id=card.column_id)
+        _activity(db, actor, board, "card_created", card, column_id=card.column_id)
     else:
         card = _card(db, board, card_id)
-        _apply_card_changes(db, p, board, card, body, values)
+        _apply_card_changes(db, actor, board, card, body, values)
     return _card_data(card)
 
 
-def _board_and_card(db, p, board_id, card_id, edit=False):
-    board = _board(db, p, board_id, edit)
+def _board_and_card(db, actor, board_id, card_id, edit=False):
+    board = _board(db, actor, board_id, edit)
     return board, _card(db, board, card_id)
 
 
-def delete_card(db, p, board_id, card_id):
-    board, card = _board_and_card(db, p, board_id, card_id, edit=True)
-    _activity(db, p, board, "card_deleted", card)
+def delete_card(db, actor, board_id, card_id):
+    board, card = _board_and_card(db, actor, board_id, card_id, edit=True)
+    _activity(db, actor, board, "card_deleted", card)
     db.execute(delete(CardAttachment).where(CardAttachment.card_id == card.id))
     db.delete(card)
 
 
-def comment_card(db, p, board_id, card_id, body):
-    board, card = _board_and_card(db, p, board_id, card_id, edit=True)
-    event = _activity(db, p, board, "comment_added", card, text=body.text)
-    return {"id": event.id, "actor_id": p.id, "text": body.text, "created_at": event.created_at}
+def comment_card(db, actor, board_id, card_id, body):
+    board, card = _board_and_card(db, actor, board_id, card_id, edit=True)
+    event = _activity(db, actor, board, "comment_added", card, text=body.text)
+    return {"id": event.id, "actor_id": actor.id, "text": body.text, "created_at": event.created_at}
 
 
-def attach_file(db, p, board_id, card_id, upload):
-    board, card = _board_and_card(db, p, board_id, card_id, edit=True)
+def attach_file(db, actor, board_id, card_id, upload):
+    board, card = _board_and_card(db, actor, board_id, card_id, edit=True)
     name = (upload.filename or "").strip()
     if not name or len(name) > 255 or not name.isprintable() or "/" in name or "\\" in name:
         raise ValidationFailed("Invalid filename.")
@@ -2929,7 +2929,7 @@ def attach_file(db, p, board_id, card_id, upload):
     file = CardAttachment(card_id=card.id, filename=name, content=data)
     db.add(file)
     db.flush()
-    _activity(db, p, board, "file_attached", card, filename=name, attachment_id=str(file.id))
+    _activity(db, actor, board, "file_attached", card, filename=name, attachment_id=str(file.id))
     return {"id": file.id, "filename": name}
 
 
@@ -2942,20 +2942,20 @@ def _attachment(db, card, attachment_id):
     return file
 
 
-def card_file(db, p, board_id, card_id, attachment_id):
-    _, card = _board_and_card(db, p, board_id, card_id)
+def card_file(db, actor, board_id, card_id, attachment_id):
+    _, card = _board_and_card(db, actor, board_id, card_id)
     return _attachment(db, card, attachment_id)
 
 
-def remove_card_file(db, p, board_id, card_id, attachment_id):
-    board, card = _board_and_card(db, p, board_id, card_id, edit=True)
+def remove_card_file(db, actor, board_id, card_id, attachment_id):
+    board, card = _board_and_card(db, actor, board_id, card_id, edit=True)
     file = _attachment(db, card, attachment_id)
-    _activity(db, p, board, "file_removed", card, filename=file.filename, attachment_id=str(file.id))
+    _activity(db, actor, board, "file_removed", card, filename=file.filename, attachment_id=str(file.id))
     db.delete(file)
 
 
-def _scheduled_cards(db, p, start, end):
-    visible = _boards(db, p).with_only_columns(ProjectBoard.id)
+def _scheduled_cards(db, actor, start, end):
+    visible = _boards(db, actor).with_only_columns(ProjectBoard.id)
     stmt = (select(ProjectCard, ProjectBoard, Course).select_from(ProjectCard)
             .join(ProjectBoard, ProjectBoard.id == ProjectCard.board_id)
             .join(Section, Section.id == ProjectBoard.section_id).join(Course, Course.id == Section.course_id)
@@ -2969,13 +2969,13 @@ def _scheduled_cards(db, p, start, end):
         yield card, board, course, done
 
 
-def project_calendar(db, p, start, end):
+def project_calendar(db, actor, start, end):
     if start and end and start >= end:
         raise ValidationFailed("Choose an end date after the start date.")
     return [{"id": card.id, "title": card.title, "board_id": board.id, "board": board.title,
              "course_code": course.code, "assignee_id": card.assignee_id, "done": done,
              "due_at": as_utc(card.due_at), "estimated_hours": card.estimated_hours}
-            for card, board, course, done in _scheduled_cards(db, p, start, end)]
+            for card, board, course, done in _scheduled_cards(db, actor, start, end)]
 
 
 # FEATURE 22: AT-RISK STUDENT EARLY WARNING
