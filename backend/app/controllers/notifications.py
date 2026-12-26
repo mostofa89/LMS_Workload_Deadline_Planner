@@ -268,6 +268,23 @@ def _assessment_students(db: Session, assessment: Assessment) -> set:
     return set(db.scalars(select(Enrollment.student_id).where(Enrollment.section_id.in_(target_sections))))
 
 
+def _send_reminder(db: Session, student: User, assessment: Assessment, course: Course, actor_id) -> None:
+    send_app_email(
+        db, to=student.email, template="deadline_reminder",
+        key=f"reminder:{assessment.id}:{student.id}",
+        context={
+            "name": student.full_name,
+            "title": assessment.title,
+            "type": assessment.type,
+            "course_code": course.code,
+            "course_title": course.title,
+            "due": as_utc(assessment.due_at).strftime("%a %d %b %Y at %H:%M UTC"),
+            "hours": assessment.estimated_hours,
+        },
+        actor_id=actor_id, institution_id=course.institution_id,
+    )
+
+
 def run_deadline_reminders(db: Session, *, within_hours: int = 48, actor_id=None, now=None) -> dict[str, Any]:
     """Email every student about deadlines closing within `within_hours` (default two days).
 
@@ -291,20 +308,7 @@ def run_deadline_reminders(db: Session, *, within_hours: int = 48, actor_id=None
             if student is None or not _email_enabled(db, sid):
                 skipped += 1
                 continue
-            send_app_email(
-                db, to=student.email, template="deadline_reminder",
-                key=f"reminder:{assessment.id}:{sid}",
-                context={
-                    "name": student.full_name,
-                    "title": assessment.title,
-                    "type": assessment.type,
-                    "course_code": course.code,
-                    "course_title": course.title,
-                    "due": as_utc(assessment.due_at).strftime("%a %d %b %Y at %H:%M UTC"),
-                    "hours": assessment.estimated_hours,
-                },
-                actor_id=actor_id, institution_id=course.institution_id,
-            )
+            _send_reminder(db, student, assessment, course, actor_id)
             sent += 1
     record(db, "notification.deadline_reminders", category="notification", actor_id=actor_id,
            summary=f"Deadline reminders: {sent} sent, {skipped} skipped (no email channel)",
