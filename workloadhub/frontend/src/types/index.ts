@@ -22,6 +22,8 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  phone?: string | null;
+  timezone?: string;
   role: Role;
   roleName: string;
   department?: string;

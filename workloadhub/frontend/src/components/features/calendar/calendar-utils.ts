@@ -1,6 +1,6 @@
 // Feature F6 / FR-06 — Unified Deadline Calendar (Owner: Member 2)
 
-import type { CalendarEvent, EventType } from "@/types";
+import type { CalendarEvent, EventType, Role } from "@/types";
 
 // ============================================================
 // Calendar module — consistent event-type colour system.
@@ -49,6 +49,106 @@ export const STATUS_TONES: Record<
 };
 
 /** Assignments render a link back to the assignment detail page. */
-export function eventLink(ev: Pick<CalendarEvent, "id">): string | null {
-  return ev.id.startsWith("ev-a") ? `/assignments/${ev.id.slice(5)}` : null;
+export function eventLink(
+  ev: Pick<CalendarEvent, "id">,
+  role: Role | undefined
+): string | null {
+  if (role !== "student") {
+    return null;
+  }
+
+  let assignmentId: string;
+
+  if (ev.id.startsWith("a-")) {
+    assignmentId = ev.id.slice(2);
+  } else if (ev.id.startsWith("ev-a-")) {
+    assignmentId = ev.id.slice(5);
+  } else {
+    return null;
+  }
+
+  if (!assignmentId) {
+    return null;
+  }
+
+  return `/assignments/${encodeURIComponent(assignmentId)}`;
+}
+
+
+
+export interface CalendarFilters {
+  courseId: string;
+  type: string;
+  status: "all" | NonNullable<CalendarEvent["status"]>;
+}
+
+export function filterCalendarEvents(
+  events: CalendarEvent[],
+  filters: CalendarFilters
+): CalendarEvent[] {
+  return events.filter((event) => {
+    const matchesCourse =
+      filters.courseId === "all" ||
+      event.courseId === filters.courseId;
+
+    const matchesType =
+      filters.type === "all" ||
+      event.type === filters.type;
+
+    const matchesStatus =
+      filters.status === "all" ||
+      (event.status ?? "upcoming") === filters.status;
+
+    return (
+      matchesCourse &&
+      matchesType &&
+      matchesStatus
+    );
+  });
+}
+
+
+
+
+export function eventHint(
+  event: Pick<CalendarEvent, "type">
+): string {
+  switch (event.type) {
+    case "project_milestone":
+      return "This is a project deadline. It cannot be rescheduled here.";
+
+    case "exam":
+      return "This examination follows the published schedule.";
+
+    case "study_session":
+      return "This event represents personal study time.";
+
+    default:
+      return "This deadline cannot be rescheduled here.";
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+export function canEditPersonalCalendar(
+  role: Role | undefined,
+  hasPlannerAccess: boolean
+): boolean {
+  return role === "student" && hasPlannerAccess;
+}
+
+export function calendarQueryKey(
+  resource: "calendar-events" | "courses" | "assessments",
+  userId: string,
+  role: Role
+) {
+  return [resource, userId, role] as const;
 }

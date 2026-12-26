@@ -66,3 +66,67 @@ describe("constants", () => {
     for (const [prefix] of PAGE_PERMISSIONS) expect(prefix.startsWith("/")).toBe(true);
   });
 });
+
+
+
+
+
+
+
+describe("Feature 4: Section schedule API", () => {
+  it("sends the section schedule to the backend", async () => {
+    setAccessToken("test-token");
+
+    const spy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(json(201, {}));
+
+    const body = {
+      code: "02",
+      cohort_id: null,
+      schedule: [
+        {
+          weekday: 0,
+          start: "10:00",
+          end: "11:30",
+          room: "R101",
+        },
+      ],
+    };
+
+    await extendedApi.createSection("course-1", body);
+
+    const [url, init] = spy.mock.calls[0];
+
+    expect(url).toBe(
+      `${API_BASE}/courses/course-1/sections`
+    );
+
+    expect(init?.method).toBe("POST");
+
+    expect(
+      JSON.parse(String(init?.body))
+    ).toEqual(body);
+  });
+
+  it("supports sections without a schedule", async () => {
+    setAccessToken("test-token");
+
+    const spy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(json(201, {}));
+
+    await extendedApi.createSection("course-1", {
+      code: "03",
+      cohort_id: null,
+    });
+
+    expect(
+      JSON.parse(String(spy.mock.calls[0][1]?.body))
+    ).toEqual({
+      code: "03",
+      cohort_id: null,
+      schedule: [],
+    });
+  });
+});
