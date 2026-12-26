@@ -3071,6 +3071,12 @@ def import_progress(db: Session, actor: Any, body: Any) -> dict:
     return {"term_id": body.term_id, "observations": len(incoming)}
 
 
+MIN_TRACKING_SAMPLES = 2
+LOW_TRACKING_SHARE = 0.25  # of the estimated hours
+GRADE_DROP_POINTS = 10
+REPEATED_REQUESTS = 2  # extension requests before they count against the student
+HIGH_RISK_SCORE, MEDIUM_RISK_SCORE = 60, 30
+
 # Capabilities a role needs to see warnings. The other roles need courses.read and users.read.
 _WARNING_CAPS = {
     "advisor": {"advising.read"},
@@ -3149,6 +3155,14 @@ def _authorized_roster(db: Session, actor: Any, term_id):
     return _warning_roster(actor.institution_id, term_id).where(or_(*access))
 
 
+@dataclass(frozen=True)
+class WarningPeriod:
+    """Deadlines from `since` up to `now` count."""
+
+    since: datetime
+    now: datetime
+
+
 @dataclass
 class WarningSignals:
     """What the observations of one student add up to."""
@@ -3160,37 +3174,54 @@ class WarningSignals:
     tracked: float = 0.0
     estimated: float = 0.0
     tracking_samples: int = 0
+    low_tracking: bool = False
     grades: dict[uuid.UUID, list[tuple[datetime, float]]] = field(default_factory=lambda: defaultdict(list))
+    grade_declines: int | None = None
     available: set[str] = field(default_factory=set)
     latest: datetime | None = None
 
 
-def _count_signals(observations: list, since: datetime, now: datetime) -> WarningSignals:
+def _effective_due(assessment: Assessment, progress: AssessmentProgress) -> datetime:
+    """The deadline, or a later one if an extension was approved."""
+    due = as_utc(assessment.due_at)
+    return max(due, as_utc(progress.extended_due_at)) if progress.extended_due_at else due
+
+
+def _count_observation(
+    signals: WarningSignals, assessment: Assessment, progress: AssessmentProgress, due: datetime
+) -> None:
+    observed = as_utc(progress.observed_at)
+    signals.latest = max(signals.latest, observed) if signals.latest else observed
+    if progress.submission_status == "submitted":
+        signals.available.update(("missed_deadlines", "late_frequency"))
+        signals.submitted += 1
+        signals.late += int(as_utc(progress.submitted_at) > due)
+    elif progress.submission_status == "not_submitted" and observed > due:
+        signals.available.add("missed_deadlines")
+        signals.missed += 1
+    if progress.tracked_hours is not None and assessment.estimated_hours > 0 and observed >= due:
+        signals.tracking_samples += 1
+        signals.tracked += progress.tracked_hours
+        signals.estimated += assessment.estimated_hours
+    if progress.grade_percent is not None:
+        signals.grades[assessment.course_id].append((due, progress.grade_percent))
+    if progress.extension_requests is not None:
+        signals.available.add("extension_requests")
+        signals.requests += progress.extension_requests
+
+
+def _count_signals(observations: list, period: WarningPeriod) -> WarningSignals:
     signals = WarningSignals()
     for assessment, progress in observations:
-        due = as_utc(assessment.due_at)
-        if progress.extended_due_at:
-            due = max(due, as_utc(progress.extended_due_at))
-        observed = as_utc(progress.observed_at)
-        if not since <= due <= now:
-            continue
-        signals.latest = max(signals.latest, observed) if signals.latest else observed
-        if progress.submission_status == "submitted":
-            signals.available.update(("missed_deadlines", "late_frequency"))
-            signals.submitted += 1
-            signals.late += int(as_utc(progress.submitted_at) > due)
-        elif progress.submission_status == "not_submitted" and observed > due:
-            signals.available.add("missed_deadlines")
-            signals.missed += 1
-        if progress.tracked_hours is not None and assessment.estimated_hours > 0 and observed >= due:
-            signals.tracking_samples += 1
-            signals.tracked += progress.tracked_hours
-            signals.estimated += assessment.estimated_hours
-        if progress.grade_percent is not None:
-            signals.grades[assessment.course_id].append((due, progress.grade_percent))
-        if progress.extension_requests is not None:
-            signals.available.add("extension_requests")
-            signals.requests += progress.extension_requests
+        due = _effective_due(assessment, progress)
+        if period.since <= due <= period.now:
+            _count_observation(signals, assessment, progress, due)
+    if signals.tracking_samples >= MIN_TRACKING_SAMPLES:
+        signals.available.add("low_tracking")
+        signals.low_tracking = signals.tracked < signals.estimated * LOW_TRACKING_SHARE
+    signals.grade_declines = _grade_declines(signals.grades)
+    if signals.grade_declines is not None:
+        signals.available.add("grade_decline")
     return signals
 
 
@@ -3207,70 +3238,77 @@ def _grade_declines(grades: dict[uuid.UUID, list[tuple[datetime, float]]]) -> in
         compared += 1
         scores = [sum(values) / len(values) for _, values in sorted(by_due.items())]
         size = len(scores) // 2
-        if sum(scores[:size]) / size - sum(scores[-size:]) / size >= 10:
+        if sum(scores[:size]) / size - sum(scores[-size:]) / size >= GRADE_DROP_POINTS:
             declines += 1
     return declines if compared else None
 
 
-def _suggested_actions(
-    level: str | None, signals: WarningSignals, declines: int | None, low_tracking: bool
-) -> list[str]:
+def _suggested_actions(level: str | None, signals: WarningSignals) -> list[str]:
     actions = []
     if level in ("Medium", "High"):
         actions.append("Arrange a private check-in to discuss barriers and agree on next steps.")
-    if signals.missed or signals.late or signals.requests >= 2:
+    if signals.missed or signals.late or signals.requests >= REPEATED_REQUESTS:
         actions.append("Review upcoming deadlines together and consider reducing or redistributing workload.")
-    if declines or level == "High":
+    if signals.grade_declines or level == "High":
         actions.append("Offer a referral to tutoring or student support with the student's agreement.")
-    if low_tracking:
+    if signals.low_tracking:
         actions.append("Check whether the student studies offline before interpreting low recorded activity.")
     if level is None:
         actions.append("Check LMS data coverage before assessing risk.")
     return actions
 
 
-def _student_warning(student_id, name, observations, since, now, institution_id):
-    """Score distinct assessments by effective deadline, including approved extensions."""
-    signals = _count_signals(observations, since, now)
+def _explanations(signals: WarningSignals) -> dict[str, str]:
+    """Why each signal counts against the student, by signal."""
     explanations = {}
-
     if signals.missed:
         explanations["missed_deadlines"] = (
             "Missed one deadline." if signals.missed == 1 else f"Missed {signals.missed} deadlines.")
     if signals.late:
         explanations["late_frequency"] = f"{signals.late} of {signals.submitted} submissions arrived after the deadline."
-    low_tracking = signals.tracking_samples >= 2 and signals.tracked < signals.estimated * 0.25
-    if signals.tracking_samples >= 2:
-        signals.available.add("low_tracking")
-        if low_tracking:
-            explanations["low_tracking"] = "Logged less than 25% of estimated hours across tracked assessments."
-    declines = _grade_declines(signals.grades)
-    if declines is not None:
-        signals.available.add("grade_decline")
-    if declines:
-        explanations["grade_decline"] = "Average grades fell by at least 10 percentage points within a course."
-    if signals.requests >= 2:
+    if signals.low_tracking:
+        explanations["low_tracking"] = (
+            f"Logged less than {LOW_TRACKING_SHARE:.0%} of estimated hours across tracked assessments.")
+    if signals.grade_declines:
+        explanations["grade_decline"] = (
+            f"Average grades fell by at least {GRADE_DROP_POINTS} percentage points within a course.")
+    if signals.requests >= REPEATED_REQUESTS:
         explanations["extension_requests"] = f"Recorded {signals.requests} extension requests."
+    return explanations
 
+
+def _score_signals(
+    signals: WarningSignals, period: WarningPeriod, institution_id: uuid.UUID
+) -> tuple[Any, str, list[dict]]:
+    """The score, how it was worked out, and the reasons for it."""
+    values = (signals.missed, signals.late / signals.submitted if signals.submitted else 0,
+              int(signals.low_tracking), int(bool(signals.grade_declines)), signals.requests)
+    score, method, impacts = risk_model.predict(
+        values, institution_id, (period.now - period.since).days,
+        complete=signals.available.issuperset(risk_model.SIGNALS),
+    )
+    explanations = _explanations(signals)
+    trained = method == "xgboost_outcomes"
+    if trained and signals.requests == 1 and impacts[-1] > 0:
+        explanations["extension_requests"] = "Recorded one extension request."
+    reasons = [{"signal": key, "points": impact, "explanation": explanations[key]}
+               for key, impact in zip(risk_model.SIGNALS, impacts) if key in explanations]
+    if trained and not reasons and score:
+        reasons.append({"signal": "baseline", "points": score,
+                        "explanation": "The model estimated baseline risk without an elevated signal."})
+    return score, method, reasons
+
+
+def _student_warning(observations: list, period: WarningPeriod, institution_id: uuid.UUID) -> dict:
+    """Score distinct assessments by effective deadline, including approved extensions."""
+    signals = _count_signals(observations, period)
     score, method, reasons = None, "unscored", []
     if signals.available:
-        values = (signals.missed, signals.late / signals.submitted if signals.submitted else 0,
-                  int(low_tracking), int(bool(declines)), signals.requests)
-        score, method, impacts = risk_model.predict(
-            values, institution_id, (now - since).days, complete=signals.available.issuperset(risk_model.SIGNALS)
-        )
-        if method == "xgboost_outcomes" and signals.requests == 1 and impacts[-1] > 0:
-            explanations["extension_requests"] = "Recorded one extension request."
-        reasons = [{"signal": key, "points": impact, "explanation": explanations[key]}
-                   for key, impact in zip(risk_model.SIGNALS, impacts) if key in explanations]
-        if method == "xgboost_outcomes" and not reasons and score:
-            reasons.append({"signal": "baseline", "points": score,
-                            "explanation": "The model estimated baseline risk without an elevated signal."})
+        score, method, reasons = _score_signals(signals, period, institution_id)
     level = _warning_level(score)
-    return {"student_id": student_id, "name": name, "score": score, "level": level, "scoring_method": method,
-            "reasons": reasons, "available_signals": sorted(signals.available),
-            "last_observed_at": signals.latest,
-            "suggested_actions": _suggested_actions(level, signals, declines, low_tracking)}
+    return {"score": score, "level": level, "scoring_method": method, "reasons": reasons,
+            "available_signals": sorted(signals.available), "last_observed_at": signals.latest,
+            "suggested_actions": _suggested_actions(level, signals)}
 
 
 def early_warnings(db: Session, actor: Any, *, term_id=None, student_id=None, days=42,
@@ -3291,8 +3329,12 @@ def early_warnings(db: Session, actor: Any, *, term_id=None, student_id=None, da
     observations = defaultdict(list)
     for assessment, progress in db.execute(rows).unique():
         observations[progress.student_id].append((assessment, progress))
-    warnings = [_student_warning(sid, name, observations[sid], since, now, actor.institution_id)
-                for sid, name in students.items()]
+    period = WarningPeriod(since, now)
+    warnings = [
+        {"student_id": student, "name": name,
+         **_student_warning(observations[student], period, actor.institution_id)}
+        for student, name in students.items()
+    ]
     if level:
         warnings = [item for item in warnings if (item["level"] or "Unscored") == level]
     warnings.sort(key=lambda item: (item["score"] is None, -(item["score"] or 0),
@@ -3322,7 +3364,7 @@ _WORK_TYPES = {
 def _warning_level(score):
     if score is None:
         return None
-    return "High" if score >= 60 else "Medium" if score >= 30 else "Low"
+    return "High" if score >= HIGH_RISK_SCORE else "Medium" if score >= MEDIUM_RISK_SCORE else "Low"
 
 
 def _personal_result(role, row, now):
