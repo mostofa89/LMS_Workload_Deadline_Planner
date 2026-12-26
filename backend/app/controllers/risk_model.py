@@ -6,9 +6,12 @@ import argparse
 import csv
 import logging
 import os
+import uuid
+from collections.abc import Sequence
 from functools import lru_cache
 from itertools import product
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -21,13 +24,13 @@ OUTCOME_WINDOW_DAYS = 42  # an institution's own model only fits observations ov
 log = logging.getLogger(__name__)
 
 
-def policy_points(values):
+def policy_points(values: Sequence[float]) -> tuple:
     missed, late, low, decline, requests = values
     return (min(30, 15 * missed), max(1, round(20 * late)) if late else 0,
             15 * low, 20 * decline, 15 if requests >= 2 else 0)
 
 
-def _outcome_row(row, line):
+def _outcome_row(row: dict[str, str], line: int) -> tuple[list[float], int]:
     """The checked signals and the outcome label from one line of the CSV file."""
     values = [float(row[key]) for key in SIGNALS]
     missed, late, low, decline, requests = values
@@ -38,7 +41,7 @@ def _outcome_row(row, line):
     return values, int(row["missed_next_14d"])
 
 
-def _training_data(source):
+def _training_data(source: Path | None) -> tuple[list, list]:
     if source is None:
         # Full grid of policy examples, never presented as observed student outcomes.
         rows = list(product(range(4), [i / 100 for i in range(101)], (0, 1), (0, 1), range(4)))
@@ -51,19 +54,19 @@ def _training_data(source):
     return rows, labels
 
 
-def workload_points(values):
+def workload_points(values: Sequence[float]) -> tuple:
     overdue, late, excess, blocked, urgent = values
     return (min(30, 10 * overdue), round(20 * late), min(25, round(25 * excess)),
             min(15, 5 * blocked), min(10, 2 * urgent))
 
 
-def _workload_training_data():
+def _workload_training_data() -> tuple[list, list]:
     """Full grid of examples of the personal workload policy."""
     rows = list(product(range(4), [i / 20 for i in range(21)], [i / 25 for i in range(26)], range(4), range(6)))
     return rows, [sum(workload_points(row)) for row in rows]
 
 
-def train(source: Path | None, destination: Path, *, workload=False):
+def train(source: Path | None, destination: Path, *, workload: bool = False) -> None:
     import xgboost as xgb
 
     if workload:
@@ -85,7 +88,7 @@ def train(source: Path | None, destination: Path, *, workload=False):
 
 
 @lru_cache(maxsize=16)
-def _load(path, method, signals=SIGNALS):
+def _load(path: Path, method: str, signals: tuple[str, ...] = SIGNALS) -> Any:
     try:
         import xgboost as xgb
 
@@ -99,7 +102,9 @@ def _load(path, method, signals=SIGNALS):
         return None
 
 
-def predict(values, institution_id, days, *, complete):
+def predict(
+    values: Sequence[float], institution_id: uuid.UUID, days: int, *, complete: bool
+) -> tuple[int, str, Sequence]:
     """Return score, method and the independent score drop from neutralizing each signal."""
     directory = os.getenv("RISK_MODEL_DIR")
     outcome = Path(directory) / f"{institution_id}.ubj" if directory else None
@@ -113,7 +118,7 @@ def predict(values, institution_id, days, *, complete):
     return _score(model, values)
 
 
-def predict_workload(values):
+def predict_workload(values: Sequence[float]) -> tuple[int, str, Sequence]:
     model = _load(WORKLOAD_POLICY, POLICY_METHOD, WORKLOAD_SIGNALS)
     if model is None:
         points = workload_points(values)
@@ -121,8 +126,7 @@ def predict_workload(values):
     return _score(model, values)
 
 
-def _score(model, values):
-    # One batch for the original vector and five single-signal counterfactuals.
+def _score(model: Any, values: Sequence[float]) -> tuple[int, str, list[int]]:
     matrix = np.tile(np.asarray(values, dtype=np.float32), (len(values) + 1, 1))
     np.fill_diagonal(matrix[1:], 0)
     scores = model.inplace_predict(matrix)

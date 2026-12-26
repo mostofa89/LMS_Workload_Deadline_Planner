@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import smtplib
 import ssl
+import uuid
 from collections import deque
 from email.message import EmailMessage
 from html import escape
@@ -154,8 +155,8 @@ def send_app_email(
     template: str,
     context: dict[str, Any],
     key: str,
-    actor_id=None,
-    institution_id=None,
+    actor_id: uuid.UUID | None = None,
+    institution_id: uuid.UUID | None = None,
 ) -> bool:
     """Render one of `TEMPLATES`, deliver it and leave an audit record (no secrets in meta)."""
     texts = TEMPLATES[template]
