@@ -146,6 +146,15 @@ class ClientInfo:
     user_agent: str | None
 
 
+@dataclass(frozen=True)
+class OAuthReturn:
+    """What the browser brings back from Google/Apple. `binder` comes from its own cookie."""
+
+    code: str
+    state: str | None
+    binder: str | None
+
+
 def _expired(value: datetime | None, now: datetime) -> bool:
     value = as_utc(value)
     return value is not None and value <= now
@@ -1176,14 +1185,14 @@ def sso_start(provider: str) -> tuple[str, str]:
     return adapter.authorization_url(state, nonce), binder
 
 
-def _check_state(state: str | None, binder: str | None, provider: str) -> str:
+def _check_state(returned: OAuthReturn, provider: str) -> str:
     """Validates the returned state against this browser's binder. Returns the nonce."""
-    claims = decode_jwt_token(state or "", "oauth_state")
+    claims = decode_jwt_token(returned.state or "", "oauth_state")
     if (
         claims is None
-        or not binder
+        or not returned.binder
         or claims.get("prv") != provider
-        or not constant_time_equals(str(claims.get("bh", "")), token_digest("oauth:" + binder))
+        or not constant_time_equals(str(claims.get("bh", "")), token_digest("oauth:" + returned.binder))
     ):
         raise AppError("That sign-in attempt expired or didn't start in this browser. Start again.",
                        code="OAUTH_STATE_INVALID", status_code=400)
@@ -1208,13 +1217,11 @@ def _user_for_identity(db: Session, identity: sso.Identity, email: str, ip: str 
     return user
 
 
-def sso_sign_in(
-    db: Session, provider: str, code: str, state: str | None, binder: str | None, client: ClientInfo
-) -> LoginOutcome:
+def sso_sign_in(db: Session, provider: str, returned: OAuthReturn, client: ClientInfo) -> LoginOutcome:
     adapter = _provider(provider)
-    nonce = _check_state(state, binder, provider)
+    nonce = _check_state(returned, provider)
     try:
-        identity: sso.Identity = adapter.exchange(code[:2000], nonce)
+        identity: sso.Identity = adapter.exchange(returned.code[:2000], nonce)
     except sso.SsoFailed as exc:
         record(db, "auth.sso_failed", category="security", ip=client.ip, summary=f"{provider} sign-in failed",
                meta={"reason": str(exc)[:100]})

@@ -406,7 +406,8 @@ def sso_callback(
     state: str = Query(max_length=4000),
     db: Session = Depends(get_db),
 ) -> schemas.LoginOut:
-    out = controls.sso_sign_in(db, provider, code, state, request.cookies.get(OAUTH_COOKIE), _client(request))
+    returned = controls.OAuthReturn(code, state, request.cookies.get(OAUTH_COOKIE))
+    out = controls.sso_sign_in(db, provider, returned, _client(request))
     clear_oauth_cookie(response)
     return _login_out(response, out)
 
