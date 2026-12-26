@@ -82,12 +82,10 @@ def _validate_milestone_dependencies(
     project: Assessment, milestone: Milestone | None, depends_on: list[uuid.UUID]
 ) -> list[uuid.UUID]:
     if len(depends_on) != len(set(depends_on)):
-        raise ValidationFailed(status_code=422, message="Duplicate milestone dependencies are not allowed.")
+        raise ValidationFailed("Duplicate milestone dependencies are not allowed.")
     siblings = [m.id for m in project.milestones]
     if not set(depends_on) <= set(siblings) or (milestone and milestone.id in depends_on):
-        raise ValidationFailed(
-            status_code=422, message="Dependencies must be other milestones of the same project."
-        )
+        raise ValidationFailed("Dependencies must be other milestones of the same project.")
     return siblings
 
 
@@ -125,11 +123,9 @@ def save_milestone(
     ensure_writable(db, section)
 
     if a.kind != "project":
-        raise ValidationFailed(status_code=422, message="Milestones are available for projects.")
+        raise ValidationFailed("Milestones are available for projects.")
     if fields["due_at"] > a.due_at:
-        raise ValidationFailed(
-            status_code=422, message="A milestone must be due on or before the project's due date."
-        )
+        raise ValidationFailed("A milestone must be due on or before the project's due date.")
 
     changes = fields.copy()
     depends_on = changes.pop("depends_on")
@@ -141,9 +137,7 @@ def save_milestone(
         setattr(milestone, key, value)
     db.flush()
     if _depends_cycle(db, milestone.id, depends_on, siblings):
-        raise ValidationFailed(
-            status_code=422, message="These dependencies would create a loop.", code="DEPENDENCY_CYCLE"
-        )
+        raise ValidationFailed("These dependencies would create a loop.", code="DEPENDENCY_CYCLE")
     _replace_milestone_dependencies(db, milestone.id, depends_on)
     audit(
         db,

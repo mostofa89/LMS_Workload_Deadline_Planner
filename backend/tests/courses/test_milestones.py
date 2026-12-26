@@ -113,9 +113,9 @@ def test_invalid_dependencies(client, world, project, db, kind):
     before = client.get(url(project), headers=h).json()
     data = body(project, "Invalid", 3, deps)
     rejected = client.put(edit(second), headers=h, json=data)
-    assert rejected.status_code == 422 and rejected.json()["code"] == "VALIDATION_FAILED"
+    assert rejected.status_code == 400 and rejected.json()["code"] == "VALIDATION_FAILED"
     if kind != "self":
-        assert client.post(url(project), headers=h, json=data).status_code == 422
+        assert client.post(url(project), headers=h, json=data).status_code == 400
     assert client.get(url(project), headers=h).json() == before
     assert len(audits(db, project)) == 2
 
@@ -131,7 +131,7 @@ def test_cycle_rolls_back_flushed_edit_and_edges(client, world, project, db, ind
     before_audits = {r.id for r in audits(db, project)}
     changed = dict(body(project, "Rejected", 8, [end]), weight=90, progress=95, deliverable="Changed")
     response = client.put(edit(a), headers=h, json=changed)
-    assert response.status_code == 422 and response.json()["code"] == "DEPENDENCY_CYCLE"
+    assert response.status_code == 400 and response.json()["code"] == "DEPENDENCY_CYCLE"
     assert client.get(url(project), headers=h).json() == before
     assert db.scalar(
         select(MilestoneDependency.depends_on_id).where(MilestoneDependency.milestone_id == uuid.UUID(a))
@@ -166,11 +166,11 @@ def test_parent_deadline_and_project_kind(client, world, project, db):
     mid = create(client, world, project, "Equal", 0)
     late = body(project, days=-1)
     for response in (client.post(url(project), headers=h, json=late), client.put(edit(mid), headers=h, json=late)):
-        assert response.status_code == 422 and response.json()["code"] == "VALIDATION_FAILED"
+        assert response.status_code == 400 and response.json()["code"] == "VALIDATION_FAILED"
     assert len(audits(db, project)) == 1
     project.kind = "quiz"
     db.flush()
-    assert client.post(url(project), headers=h, json=body(project)).status_code == 422
+    assert client.post(url(project), headers=h, json=body(project)).status_code == 400
 
 
 def test_scope_and_ta_narrowing(client, world, project, db):

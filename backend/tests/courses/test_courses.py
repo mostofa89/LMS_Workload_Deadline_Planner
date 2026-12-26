@@ -96,7 +96,7 @@ def test_roster_enroll_and_drop(client, world, db):  # type: ignore[no-untyped-d
     )
     assert r.status_code == 201
     bad = client.post(f"{API}/sections/{world.s1.id}/enrollments", headers=h, json={"email": world.ta.email})
-    assert bad.status_code == 422 and bad.json()["code"] == "NOT_A_STUDENT"
+    assert bad.status_code == 400 and bad.json()["code"] == "NOT_A_STUDENT"
     assert (
         client.delete(f"{API}/sections/{world.s1.id}/enrollments/{world.other_student.id}", headers=h).status_code
         == 204
@@ -119,7 +119,7 @@ def test_roster_csv_error_order(client, world):  # type: ignore[no-untyped-def]
         (b"email\nx\n" + b"x\n" * MAX_IMPORT_ROWS, "CSV_TOO_LARGE"),
     ):
         response = upload(content)
-        assert response.status_code == 422
+        assert response.status_code == 400
         assert response.json()["code"] == code
 
     report = upload(b"email\nmissing@example.com\ninvalid\nMISSING@example.com\n").json()
@@ -490,7 +490,7 @@ def test_duplicate_and_missing_course_inputs(client, world, db):
         client.patch(
             f"{API}/terms/{world.term.id}", headers=h, json={"start_date": world.term.end_date.isoformat()}
         ).status_code
-        == 422
+        == 400
     )
     path = f"{API}/courses/{world.c1.id}/sections"
     meeting = {"weekday": 2, "start": "09:00", "end": "10:00", "room": "R1"}
@@ -515,7 +515,7 @@ def test_ta_scope_narrowing(client, world):
     h = world.h(world.instructor)
     assert (
         client.put(path + "/staff", headers=h, json=dict(body, granted_capabilities=["term.manage"])).status_code
-        == 422
+        == 400
     )
     assert (
         client.put(path + "/staff", headers=h, json=dict(body, granted_capabilities=["course.read"])).status_code

@@ -30,7 +30,7 @@ P = Depends(course_caller)
 async def read_upload_limited(file: UploadFile, limit: int, message: str) -> bytes:
     data = await file.read(limit + 1)
     if len(data) > limit:
-        raise ValidationFailed(message, code="FILE_TOO_LARGE", status_code=422)
+        raise ValidationFailed(message, code="FILE_TOO_LARGE")
     return data
 
 

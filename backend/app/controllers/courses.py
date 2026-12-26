@@ -30,8 +30,7 @@ from app.controllers.course_queries import (
     role_keys_by_user,
     user_by_email,
 )
-from app.controllers.exceptions import Conflict, NotFound, PermissionDenied
-from app.controllers.exceptions import ValidationFailed as InputError
+from app.controllers.exceptions import Conflict, NotFound, PermissionDenied, ValidationFailed
 from app.controllers.roles import get_role
 from app.database import utcnow
 from app.models import (
@@ -51,13 +50,6 @@ from app.models import (
 )
 
 MAX_IMPORT_ROWS = 5000
-
-
-class ValidationFailed(InputError):
-    """F04 validates domain inputs with 422 while retaining the destination error envelope."""
-
-    def __init__(self, message: str, code: str = "VALIDATION_FAILED"):
-        super().__init__(message, code=code, status_code=422)
 
 
 def departments(db: Session, p: Principal) -> list[Department]:
