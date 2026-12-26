@@ -1787,6 +1787,13 @@ def update_institution_settings(db: Session, actor: Any, settings_patch: dict[st
 # FEATURE 12: WEEKLY WORKLOAD HEATMAP
 # ==================================================================================================
 
+def _caller(db: Session, actor: Any) -> User:
+    user = db.get(User, actor.id)
+    if user is None:
+        raise PermissionDenied()
+    return user
+
+
 def _zone(user: User):
     try:
         return ZoneInfo(user.timezone or "UTC")
@@ -1976,9 +1983,7 @@ def _day_summary(
 def _cells(db: Session, actor: Any, days: list[date], sections: set[uuid.UUID], self_only: bool) -> list[dict]:
     if not days:
         return []
-    user = db.get(User, actor.id)
-    if user is None:
-        raise PermissionDenied()
+    user = _caller(db, actor)
     tz = _zone(user)
     first, last = days[0], days[-1]
     settings = institution_settings(db, actor.institution_id)
@@ -2031,9 +2036,7 @@ def heatmap_cells(db: Session, actor: Any, weeks: int = 4, start: date | None = 
     if not 1 <= weeks <= 16:
         raise ValidationFailed("Choose between 1 and 16 weeks.", code="BAD_WEEKS")
     sections, self_only = _visible_sections(db, actor)
-    user = db.get(User, actor.id)
-    if user is None:
-        raise PermissionDenied()
+    user = _caller(db, actor)
     today = utcnow().astimezone(_zone(user)).date()
     if start is not None and start.weekday() != 0:
         raise ValidationFailed("The heatmap start date must be a Monday.", code="BAD_WEEK_START")
