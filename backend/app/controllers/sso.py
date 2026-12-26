@@ -26,6 +26,7 @@ from app.controllers.security import constant_time_equals
 
 @dataclass(frozen=True)
 class Identity:
+    provider: str
     subject: str
     email: str
     email_verified: bool
@@ -135,7 +136,7 @@ class Google:
         })
         claims = _verify_id_token(str(tokens.get("id_token", "")), jwks_url=self.JWKS_URL,
                                   audience=s.google_client_id, issuers=self.ISSUERS, nonce=nonce)
-        return Identity(str(claims["sub"]), str(claims.get("email", "")), _truthy(claims.get("email_verified")),
+        return Identity(self.key, str(claims["sub"]), str(claims.get("email", "")), _truthy(claims.get("email_verified")),
                         str(claims.get("name", "")))
 
 
@@ -195,7 +196,7 @@ class Apple:
         claims = _verify_id_token(str(tokens.get("id_token", "")), jwks_url=self.JWKS_URL,
                                   audience=s.apple_client_id, issuers=self.ISSUERS, nonce=nonce)
         # Apple sends the person's name only to the browser, on first consent (see the /return route).
-        return Identity(str(claims["sub"]), str(claims.get("email", "")), _truthy(claims.get("email_verified")))
+        return Identity(self.key, str(claims["sub"]), str(claims.get("email", "")), _truthy(claims.get("email_verified")))
 
 
 class Simulated:
@@ -215,7 +216,7 @@ class Simulated:
         parts = code.split("|")
         if len(parts) != 3 or "@" not in parts[0]:
             raise SsoFailed("simulated code must be 'email|full name|subject'")
-        return Identity(parts[2], parts[0], True, parts[1])
+        return Identity(self.key, parts[2], parts[0], True, parts[1])
 
 
 PROVIDERS: dict[str, Any] = {p.key: p for p in (Google(), Apple(), Simulated())}

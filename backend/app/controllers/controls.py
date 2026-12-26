@@ -275,22 +275,20 @@ def signup(
     email: str,
     password: str | None,
     ip: str | None = None,
-    sso_identity: sso.Identity | None = None,
-    sso_provider: str | None = None,
+    identity: sso.Identity | None = None,
 ) -> User | None:
-
     now = utcnow()
     email = normalize_email(email)
     full_name = " ".join(profile.full_name.split())
     if not full_name:
         raise ValidationFailed("Enter your name.", code="NAME_REQUIRED")
-    if sso_identity is None:
+    if identity is None:
         _require_strong_password(password or "", email)
 
     key_row, invite, inst_id = _redeem_signup_code(db, profile, email, ip, now)
 
     existing = _user_by_email(db, email)
-    if existing is not None and sso_identity is not None:
+    if existing is not None and identity is not None:
         # The provider proved this person owns the address, so saying so reveals nothing.
         raise Conflict("An account with this email already exists. Sign in instead.", code="ACCOUNT_EXISTS")
     if existing is not None:
@@ -304,7 +302,7 @@ def signup(
         full_name=full_name[:200],
         timezone=profile.timezone or "UTC",
     )
-    _create_account(db, user, password, sso_identity, sso_provider, now)
+    _create_account(db, user, password, identity, now)
     _grant_signup_role(db, user, profile.account_type, key_row)
     if invite is not None:
         _link_from_invite(db, user, invite, now)
@@ -323,10 +321,10 @@ def signup(
             "role": key_row.role_key if key_row else "parent",
             "registration_key_id": str(key_row.id) if key_row else None,
             "guardian_invite_id": str(invite.id) if invite else None,
-            "sso_provider": sso_provider,
+            "sso_provider": identity.provider if identity else None,
         },
     )
-    if sso_identity is None:
+    if identity is None:
         issue_email_verification(db, user)
     db.commit()
     return user
@@ -440,22 +438,17 @@ def _email_existing_account(db: Session, user: User, now: datetime) -> None:
 
 
 def _create_account(
-    db: Session,
-    user: User,
-    password: str | None,
-    sso_identity: sso.Identity | None,
-    sso_provider: str | None,
-    now: datetime,
+    db: Session, user: User, password: str | None, identity: sso.Identity | None, now: datetime
 ) -> None:
     """Saves the new user with a password or a Google/Apple identity, and default preferences."""
-    if sso_identity is None:
+    if identity is None:
         _set_password(user, password or "", now)
     else:
         user.email_verified_at = now  # verified by the provider
     db.add(user)
     db.flush()
-    if sso_identity is not None:
-        db.add(SsoIdentity(user_id=user.id, provider=sso_provider, subject=sso_identity.subject, email=user.email))
+    if identity is not None:
+        db.add(SsoIdentity(user_id=user.id, provider=identity.provider, subject=identity.subject, email=user.email))
     db.add(UserPreferences(user_id=user.id))
 
 
@@ -1197,10 +1190,10 @@ def _check_state(state: str | None, binder: str | None, provider: str) -> str:
     return str(claims["nonce"])
 
 
-def _user_for_identity(db: Session, provider: str, identity: sso.Identity, email: str, ip: str | None) -> User | None:
+def _user_for_identity(db: Session, identity: sso.Identity, email: str, ip: str | None) -> User | None:
     """The account this identity signs in to, if any. An account with the same address is linked to it
     when the provider has confirmed that address."""
-    link = db.scalar(select(SsoIdentity).where(SsoIdentity.provider == provider, SsoIdentity.subject == identity.subject))
+    link = db.scalar(select(SsoIdentity).where(SsoIdentity.provider == identity.provider, SsoIdentity.subject == identity.subject))
     user = db.get(User, link.user_id) if link is not None else None
     if user is None and identity.email_verified and email:
         user = _user_by_email(db, email)
@@ -1210,8 +1203,8 @@ def _user_for_identity(db: Session, provider: str, identity: sso.Identity, email
                 # did. Their password must not keep working on the real owner's account.
                 user.password_hash = None
                 revoke_all_sessions(db, user.id, "unverified_account_claimed")
-            db.add(SsoIdentity(user_id=user.id, provider=provider, subject=identity.subject, email=email))
-            _record_security(db, user, ip, "auth.sso_linked", f"{provider} account linked by verified email")
+            db.add(SsoIdentity(user_id=user.id, provider=identity.provider, subject=identity.subject, email=email))
+            _record_security(db, user, ip, "auth.sso_linked", f"{identity.provider} account linked by verified email")
     return user
 
 
@@ -1228,7 +1221,7 @@ def sso_sign_in(
         db.commit()
         raise AppError("That sign-in couldn't be completed. Start again.", code="SSO_FAILED", status_code=400) from exc
     email = normalize_email(identity.email)
-    user = _user_for_identity(db, provider, identity, email, client.ip)
+    user = _user_for_identity(db, identity, email, client.ip)
     if user is None:
         if not (identity.email_verified and email):
             raise AppError("Your account with this provider has no confirmed email address.",
@@ -1265,8 +1258,7 @@ def sso_signup(db: Session, profile: SignupProfile, *, signup_token: str, client
         email=str(claims["email"]),
         password=None,
         ip=client.ip,
-        sso_identity=sso.Identity(subject, str(claims["email"]), True, str(claims.get("name", ""))),
-        sso_provider=provider,
+        identity=sso.Identity(provider, subject, str(claims["email"]), True, str(claims.get("name", ""))),
     )
     assert user is not None  # with an SSO identity, signup either creates the user or raises
     outcome = _finish_sign_in(db, user, f"sso:{provider}", client)
