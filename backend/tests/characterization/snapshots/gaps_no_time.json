@@ -1,0 +1,1178 @@
+{
+ "calls": [
+  {
+   "call": "GET /workload/clashes",
+   "status": 200,
+   "body": {
+    "terms": [
+     {
+      "id": "<id 1>",
+      "code": "T",
+      "alerts": [
+       {
+        "type": "deadline_clash",
+        "severity": "high",
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "course_codes": [
+         "CS",
+         "CS"
+        ],
+        "due_at": [
+         "2026-03-18T12:00:00+00:00",
+         "2026-03-18T12:00:00+00:00"
+        ],
+        "affected_students": 1,
+        "within_hours": 0.0,
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-16T12:00:00+00:00",
+         "<id 3>": "2026-03-16T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-12",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-16T12:00:00+00:00",
+         "<id 3>": "2026-03-16T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-13",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-16T12:00:00+00:00",
+         "<id 3>": "2026-03-16T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-14",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-16T12:00:00+00:00",
+         "<id 3>": "2026-03-16T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-15",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-16T12:00:00+00:00",
+         "<id 3>": "2026-03-16T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-16",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-16T12:00:00+00:00",
+         "<id 3>": "2026-03-16T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-17",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-16T12:00:00+00:00",
+         "<id 3>": "2026-03-16T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-18",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-16T12:00:00+00:00",
+         "<id 3>": "2026-03-16T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "weekly_overload",
+        "severity": "high",
+        "week_start": "2026-03-09",
+        "affected_students": 1,
+        "hours": 8.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-16T12:00:00+00:00",
+         "<id 3>": "2026-03-16T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "weekly_overload",
+        "severity": "high",
+        "week_start": "2026-03-16",
+        "affected_students": 1,
+        "hours": 6.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-16T12:00:00+00:00",
+         "<id 3>": "2026-03-16T12:00:00+00:00"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/heatmap?weeks=2",
+   "status": 200,
+   "body": {
+    "week_start": "2026-03-09",
+    "weeks": 2,
+    "students": 1,
+    "days": [
+     {
+      "date": "2026-03-09",
+      "day": "Monday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-10",
+      "day": "Tuesday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-11",
+      "day": "Wednesday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-12",
+      "day": "Thursday",
+      "hours": 2.0,
+      "combined_hours": 2.0,
+      "assignments": 2,
+      "deadlines": [
+       "Exam",
+       "Project"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 2>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Project",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.5,
+      "intensity": 0.5,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-13",
+      "day": "Friday",
+      "hours": 2.0,
+      "combined_hours": 2.0,
+      "assignments": 2,
+      "deadlines": [
+       "Exam",
+       "Project"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 2>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Project",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.5,
+      "intensity": 0.5,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-14",
+      "day": "Saturday",
+      "hours": 2.0,
+      "combined_hours": 2.0,
+      "assignments": 2,
+      "deadlines": [
+       "Exam",
+       "Project"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 2>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Project",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.5,
+      "intensity": 0.5,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-15",
+      "day": "Sunday",
+      "hours": 2.0,
+      "combined_hours": 2.0,
+      "assignments": 2,
+      "deadlines": [
+       "Exam",
+       "Project"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 2>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Project",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.5,
+      "intensity": 0.5,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-16",
+      "day": "Monday",
+      "hours": 2.0,
+      "combined_hours": 2.0,
+      "assignments": 2,
+      "deadlines": [
+       "Exam",
+       "Project"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 2>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Project",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.5,
+      "intensity": 0.5,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-17",
+      "day": "Tuesday",
+      "hours": 2.0,
+      "combined_hours": 2.0,
+      "assignments": 2,
+      "deadlines": [
+       "Exam",
+       "Project"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 2>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Project",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.5,
+      "intensity": 0.5,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-18",
+      "day": "Wednesday",
+      "hours": 2.0,
+      "combined_hours": 2.0,
+      "assignments": 2,
+      "deadlines": [
+       "Exam",
+       "Project"
+      ],
+      "courses": [
+       "CS"
+      ],
+      "tasks": [
+       {
+        "id": "<id 2>",
+        "title": "Exam",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       },
+       {
+        "id": "<id 3>",
+        "title": "Project",
+        "course_code": "CS",
+        "course_title": "Computing",
+        "hours": 1.0,
+        "hours_per_student": 1.0,
+        "due_at": "2026-03-18T12:00:00+00:00"
+       }
+      ],
+      "students": 1,
+      "ratio": 0.5,
+      "intensity": 0.5,
+      "level": "moderate"
+     },
+     {
+      "date": "2026-03-19",
+      "day": "Thursday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-20",
+      "day": "Friday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-21",
+      "day": "Saturday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     },
+     {
+      "date": "2026-03-22",
+      "day": "Sunday",
+      "hours": 0,
+      "combined_hours": 0,
+      "assignments": 0,
+      "deadlines": [],
+      "courses": [],
+      "tasks": [],
+      "students": 1,
+      "ratio": 0.0,
+      "intensity": 0.0,
+      "level": "light"
+     }
+    ]
+   }
+  },
+  {
+   "call": "GET /workload/clashes",
+   "status": 200,
+   "body": {
+    "terms": [
+     {
+      "id": "<id 1>",
+      "code": "T",
+      "alerts": [
+       {
+        "type": "deadline_clash",
+        "severity": "high",
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "course_codes": [
+         "CS",
+         "CS"
+        ],
+        "due_at": [
+         "2026-03-18T12:00:00+00:00",
+         "2026-03-18T12:00:00+00:00"
+        ],
+        "affected_students": 2,
+        "within_hours": 0.0,
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-11T12:00:00+00:00",
+         "<id 3>": "2026-03-11T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-12",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-11T12:00:00+00:00",
+         "<id 3>": "2026-03-11T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-13",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-11T12:00:00+00:00",
+         "<id 3>": "2026-03-11T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-14",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-11T12:00:00+00:00",
+         "<id 3>": "2026-03-11T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-15",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-11T12:00:00+00:00",
+         "<id 3>": "2026-03-11T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-16",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-11T12:00:00+00:00",
+         "<id 3>": "2026-03-11T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-17",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-11T12:00:00+00:00",
+         "<id 3>": "2026-03-11T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "daily_overload",
+        "severity": "high",
+        "date": "2026-03-18",
+        "affected_students": 1,
+        "hours": 2.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-11T12:00:00+00:00",
+         "<id 3>": "2026-03-11T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "weekly_overload",
+        "severity": "high",
+        "week_start": "2026-03-09",
+        "affected_students": 1,
+        "hours": 8.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-11T12:00:00+00:00",
+         "<id 3>": "2026-03-11T12:00:00+00:00"
+        }
+       },
+       {
+        "type": "weekly_overload",
+        "severity": "high",
+        "week_start": "2026-03-16",
+        "affected_students": 1,
+        "hours": 6.0,
+        "threshold_hours": 0.0,
+        "assessment_ids": [
+         "<id 2>",
+         "<id 3>"
+        ],
+        "titles": [
+         "Exam",
+         "Project"
+        ],
+        "assessments": [
+         {
+          "id": "<id 2>",
+          "title": "Exam",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         },
+         {
+          "id": "<id 3>",
+          "title": "Project",
+          "course_code": "CS",
+          "due_at": "2026-03-18T12:00:00+00:00"
+         }
+        ],
+        "suggestions": {
+         "<id 2>": "2026-03-11T12:00:00+00:00",
+         "<id 3>": "2026-03-11T12:00:00+00:00"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 5>",
+   "target_type": "session",
+   "target_id": "<id 6>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 7>",
+   "institution_id": "<id 5>",
+   "target_type": "session",
+   "target_id": "<id 8>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 9>",
+   "institution_id": "<id 5>",
+   "target_type": "session",
+   "target_id": "<id 10>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 11>",
+   "institution_id": "<id 5>",
+   "target_type": "session",
+   "target_id": "<id 12>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 5>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 3,
+    "assessments": 0
+   }
+  },
+  {
+   "action": "academic.workload_imported",
+   "category": "academic",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 5>",
+   "target_type": "term",
+   "target_id": "<id 1>",
+   "summary": "Imported workload records for T",
+   "ip": null,
+   "meta": {
+    "courses": 1,
+    "sections": 2,
+    "enrollments": 0,
+    "assessments": 2
+   }
+  }
+ ],
+ "emails": []
+}
