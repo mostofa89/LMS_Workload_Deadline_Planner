@@ -15,11 +15,14 @@ from app.models.academic import (
     Term,
 )
 from app.models.calendar import (
+    ClashRecord,
+    DeadlineChangeRequest,
     DueDateOverride,
     ExamSession,
     Milestone,
     MilestoneDependency,
     StudyBlock,
+    StudyPlan,
 )
 from app.models.course_results import Assessment, AttendanceRecord, Grade, Submission
 from app.models.effort import EffortLog, StudentEstimate, TimeEntry, WorkloadEstimate
@@ -131,4 +134,7 @@ __all__ = [
     "NotificationDelivery",
     "StoredFile",
     "WorkloadEstimate",
+    "ClashRecord",
+    "DeadlineChangeRequest",
+    "StudyPlan",
 ]

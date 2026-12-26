@@ -23,15 +23,20 @@ from app.views import (
     workload_router,
 )
 from app.views.assignment_routes import router as assignment_router
+from app.views.balancing_routes import router as balancing_router
 from app.views.calendar_routes import router as calendar_router
+from app.views.clash_routes import router as clash_router
 from app.views.course_routes import router as course_router
 from app.views.estimate_routes import router as estimate_router
 from app.views.extension_request_routes import router as extension_request_router
 from app.views.milestone_routes import router as milestone_router
+from app.views.planner_routes import router as planner_router
 from app.views.profile_routes import router as profile_router
 from app.views.reminder_routes import router as reminder_router
 from app.views.settings_routes import router as settings_router
+from app.views.student_workload_routes import router as student_workload_router
 from app.views.submission_routes import router as submission_router
+from app.views.time_tracking_routes import router as time_tracking_router
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s [%(name)s] %(message)s")
 log = logging.getLogger("app.startup")
@@ -88,6 +93,11 @@ app.include_router(settings_router, prefix="/api/v1")
 app.include_router(assignment_router, prefix="/api/v1")
 app.include_router(extension_request_router, prefix="/api/v1")
 app.include_router(submission_router, prefix="/api/v1")
+app.include_router(student_workload_router, prefix="/api/v1")
+app.include_router(clash_router, prefix="/api/v1")
+app.include_router(planner_router, prefix="/api/v1")
+app.include_router(balancing_router, prefix="/api/v1")
+app.include_router(time_tracking_router, prefix="/api/v1")
 
 
 @app.exception_handler(AppError)

@@ -23,8 +23,9 @@ from app.controllers.notification_templates import (
     validate_template_overrides,
 )
 from app.controllers.notifications import deliver_email, html_wrapper
-from app.controllers.queries import join_section_course, load_users, overrides_for, submissions_for
+from app.controllers.queries import join_section_course, load_users, overrides_for, student_work_items, submissions_for
 from app.controllers.settings import get_setting, reset_setting, set_setting
+from app.controllers.workload import week_summary
 from app.database import utcnow
 from app.models import (
     Assessment,
@@ -373,3 +374,30 @@ def process_deliveries(db: Session, now: datetime | None = None, limit: int = 20
         deliver(db, delivery, now)
     db.flush()
     return len(due)
+
+
+def send_digests(db: Session, now: datetime | None = None) -> int:
+    """Worker job: a daily (or Monday-weekly) summary of the coming week for users who asked for one."""
+    now = now or utcnow()
+    rows = db.execute(
+        select(User, UserPreferences)
+        .join(UserPreferences, UserPreferences.user_id == User.id)
+        .where(UserPreferences.digest.in_(("daily", "weekly")), User.status == "active")
+    ).all()
+    users = [u for u, pref in rows if pref.digest == "daily" or now.weekday() == 0]
+    if not users:
+        return 0
+    items = student_work_items(db, users, now - timedelta(days=8), now + timedelta(days=8), include_submitted=False)
+    sent = 0
+    for user in users:
+        week = week_summary(db, user, now.astimezone(zone(user.timezone)).date(), items[user.id])
+        summary = (
+            f"This week: about {week['hours']:.1f} hours of estimated work, {week['major_due_count']} major deadlines. "
+            f"Your week looks {week['level']}."
+        )
+        period = user.preferences.digest if user.preferences else "daily"
+        if notify(
+            db, user, "digest", {"period": period, "summary": summary}, idempotency_key=f"digest:{user.id}:{now.date()}"
+        ):
+            sent += 1
+    return sent

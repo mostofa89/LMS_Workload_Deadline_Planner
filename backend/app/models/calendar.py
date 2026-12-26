@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
+    JSON,
+    Boolean,
     CheckConstraint,
     DateTime,
     Float,
@@ -13,6 +16,7 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -65,6 +69,21 @@ class DueDateOverride(UUIDPk, Timestamps, Base):
     )
 
 
+class StudyPlan(UUIDPk, Timestamps, Base):
+    """One run of the study planner for a student. The newest is `active`; earlier ones stay as `superseded`."""
+
+    __tablename__ = "study_plans"
+    __table_args__ = (Index("ix_study_plans_student_created", "student_id", "created_at"),)
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(12), default="active")
+    horizon_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    horizon_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    blocks_created: Mapped[int] = mapped_column(Integer, default=0)
+    blocks_kept: Mapped[int] = mapped_column(Integer, default=0)
+    unscheduled: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    notes: Mapped[list[str]] = mapped_column(JSON, default=list)
+
+
 class StudyBlock(UUIDPk, Timestamps, Base):
     __tablename__ = "study_blocks"
     __table_args__ = (
@@ -72,9 +91,12 @@ class StudyBlock(UUIDPk, Timestamps, Base):
         CheckConstraint("end_at > start_at", name="positive"),
     )
     student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("study_plans.id", ondelete="SET NULL"), index=True)
     assessment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"))
     start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(12), default="suggested")  # suggested | accepted
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)  # moved or accepted: a new plan keeps it
 
 
 class ExamSession(UUIDPk, Timestamps, Base):
@@ -90,3 +112,30 @@ class ExamSession(UUIDPk, Timestamps, Base):
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     duration_minutes: Mapped[int] = mapped_column(Integer, default=120)
     room: Mapped[str] = mapped_column(String(60), default="")
+
+
+class ClashRecord(UUIDPk, Base):
+    """Two major assessments that clash, found by the regular check of the whole term (`run_key` names one check)."""
+
+    __tablename__ = "clash_records"
+    __table_args__ = (Index("ix_clash_run", "run_key"),)
+    institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"), index=True)
+    run_key: Mapped[str] = mapped_column(String(40))
+    assessment_a_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"))
+    assessment_b_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"))
+    affected_students: Mapped[int] = mapped_column(Integer)
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str] = mapped_column(Text, default="")
+
+
+class DeadlineChangeRequest(UUIDPk, Timestamps, Base):
+    """An instructor asks for another due date, to balance the work of several courses."""
+
+    __tablename__ = "deadline_change_requests"
+    assessment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"), index=True)
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    proposed_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open | accepted | declined
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decision_comment: Mapped[str | None] = mapped_column(Text)

@@ -224,3 +224,15 @@ def student_work_items(
                     )
                 )
     return out
+
+
+def teaching(role_key: str = "instructor") -> Any:
+    """(section_id, user_id) of everyone with this role in a section; for instructors also the section's main one."""
+    rows: Any = (
+        select(UserRole.scope_id.label("section_id"), UserRole.user_id)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(Role.key == role_key, UserRole.scope_type == "section", UserRole.scope_id.is_not(None))
+    )
+    if role_key == "instructor":
+        rows = rows.union(select(Section.id, Section.instructor_id).where(Section.instructor_id.is_not(None)))
+    return rows.subquery()

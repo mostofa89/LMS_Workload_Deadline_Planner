@@ -71,14 +71,19 @@ class EffortLog(UUIDPk, Timestamps, Base):
 
 
 class TimeEntry(UUIDPk, Timestamps, Base):
-    """Accumulated time for an assessment, without timer workflow state."""
+    """Time a student worked, from the timer or typed in. `state` is `stopped` once it is finished."""
 
     __tablename__ = "time_entries"
     __table_args__ = (
         Index("ix_time_entries_student_assessment", "student_id", "assessment_id"),
+        Index("ix_time_entries_student_started", "student_id", "started_at"),
         CheckConstraint("accumulated_seconds >= 0", name="time_entry_nonnegative"),
     )
     student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     assessment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("assessments.id", ondelete="SET NULL"))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     accumulated_seconds: Mapped[int] = mapped_column(Integer, default=0)
+    state: Mapped[str] = mapped_column(String(10), default="stopped", server_default="stopped")
+    source: Mapped[str] = mapped_column(String(10), default="manual", server_default="manual")  # timer | manual
+    note: Mapped[str] = mapped_column(String(300), default="", server_default="")
