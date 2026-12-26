@@ -1,4 +1,4 @@
-"""Email delivery — transactional security mail, workload alerts and deadline reminders.
+"""Email delivery — transactional security mail and workload alerts.
 
 Set `SMTP_HOST` in `.env` to switch from simulated delivery to a real server:
 
@@ -17,18 +17,16 @@ import logging
 import smtplib
 import ssl
 from collections import deque
-from datetime import timedelta
 from email.message import EmailMessage
 from html import escape
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.controllers.audit import record
 from app.database import as_utc, utcnow
-from app.models import Assessment, AssessmentSection, Course, Enrollment, User, UserPreferences
+from app.models import User
 
 log = logging.getLogger("app.email")
 
@@ -58,12 +56,6 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "body": "Hello {name},\n\n{message}\n\nContributing deadlines:\n{items}\n\n"
         "Suggested alternative dates: {suggestions}\n\n"
         "Open the workload planner for the full heatmap and to act on this alert.\n\n— {app}",
-    },
-    "deadline_reminder": {
-        "subject": "[{app}] Due soon: {course_code} — {title}",
-        "body": "Hello {name},\n\n{title} ({type}) for {course_code} — {course_title} is due {due}.\n"
-        "Estimated effort: {hours} h.\n\n"
-        "Open the planner to schedule study time, or request an extension if you need one.\n\n— {app}",
     },
     "email_test": {
         "subject": "[{app}] Test email — your SMTP setup works",
@@ -238,81 +230,3 @@ def send_test_email(db: Session, actor: User, to: str | None = None) -> dict[str
         actor_id=actor.id, institution_id=actor.institution_id,
     )
     return {"to": target, "delivered": ok, "configuration": status}
-
-
-#==============================================================================================
-# Deadline reminders (demonstrates the Feature 17 email channel end to end)                   ||
-#==============================================================================================
-
-
-def _email_enabled(db: Session, user_id) -> bool:
-    prefs = db.get(UserPreferences, user_id)
-    return prefs is None or (prefs.channels or {}).get("email", True)
-
-
-def _course_students(db: Session, course_id) -> list:
-    """Every student enrolled in any section of the course."""
-    from app.models import Section
-    section_ids = [s.id for s in db.scalars(select(Section.id).where(Section.course_id == course_id))]
-    if not section_ids:
-        return []
-    return list(db.scalars(select(Enrollment.student_id).where(Enrollment.section_id.in_(section_ids))))
-
-
-def _assessment_students(db: Session, assessment: Assessment) -> set:
-    """The students in the assessment's sections, or in the whole course if it names none."""
-    target_sections = list(db.scalars(
-        select(AssessmentSection.section_id).where(AssessmentSection.assessment_id == assessment.id)))
-    if not target_sections:
-        return set(_course_students(db, assessment.course_id))
-    return set(db.scalars(select(Enrollment.student_id).where(Enrollment.section_id.in_(target_sections))))
-
-
-def _send_reminder(db: Session, student: User, assessment: Assessment, course: Course, actor_id) -> None:
-    send_app_email(
-        db, to=student.email, template="deadline_reminder",
-        key=f"reminder:{assessment.id}:{student.id}",
-        context={
-            "name": student.full_name,
-            "title": assessment.title,
-            "type": assessment.type,
-            "course_code": course.code,
-            "course_title": course.title,
-            "due": as_utc(assessment.due_at).strftime("%a %d %b %Y at %H:%M UTC"),
-            "hours": assessment.estimated_hours,
-        },
-        actor_id=actor_id, institution_id=course.institution_id,
-    )
-
-
-def run_deadline_reminders(db: Session, *, within_hours: int = 48, actor_id=None, now=None) -> dict[str, Any]:
-    """Email every student about deadlines closing within `within_hours` (default two days).
-
-    One message per assessment; the student's `email` channel is respected. Intended for the
-    nightly script, also exposed as POST /api/v1/workload/reminders/run."""
-    now = as_utc(now or utcnow())
-    horizon = now + timedelta(hours=within_hours)
-    stmt = (
-        select(Assessment, Course)
-        .join(Course, Course.id == Assessment.course_id)
-        .where(Assessment.due_at >= now, Assessment.due_at <= horizon)
-        .order_by(Assessment.due_at)
-    )
-    sent = skipped = 0
-    assessments_hit = 0
-    rows = db.execute(stmt).all()  # materialize before writes below touch the session
-    for assessment, course in rows:
-        assessments_hit += 1
-        for sid in sorted(_assessment_students(db, assessment), key=str):
-            student = db.get(User, sid)
-            if student is None or not _email_enabled(db, sid):
-                skipped += 1
-                continue
-            _send_reminder(db, student, assessment, course, actor_id)
-            sent += 1
-    record(db, "notification.deadline_reminders", category="notification", actor_id=actor_id,
-           summary=f"Deadline reminders: {sent} sent, {skipped} skipped (no email channel)",
-           meta={"sent": sent, "skipped": skipped, "assessments": assessments_hit,
-                 "within_hours": within_hours})
-    return {"emails_sent": sent, "recipients_skipped": skipped,
-            "assessments_in_window": assessments_hit, "within_hours": within_hours}
