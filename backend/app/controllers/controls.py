@@ -1217,27 +1217,36 @@ def _user_for_identity(db: Session, identity: sso.Identity, email: str, ip: str 
     return user
 
 
-def sso_sign_in(db: Session, provider: str, returned: OAuthReturn, client: ClientInfo) -> LoginOutcome:
+def _provider_identity(db: Session, provider: str, returned: OAuthReturn, ip: str | None) -> sso.Identity:
     adapter = _provider(provider)
     nonce = _check_state(returned, provider)
     try:
-        identity: sso.Identity = adapter.exchange(returned.code[:2000], nonce)
+        return adapter.exchange(returned.code[:2000], nonce)
     except sso.SsoFailed as exc:
-        record(db, "auth.sso_failed", category="security", ip=client.ip, summary=f"{provider} sign-in failed",
+        record(db, "auth.sso_failed", category="security", ip=ip, summary=f"{provider} sign-in failed",
                meta={"reason": str(exc)[:100]})
         db.commit()
         raise AppError("That sign-in couldn't be completed. Start again.", code="SSO_FAILED", status_code=400) from exc
+
+
+def _offer_signup(identity: sso.Identity, email: str) -> LoginOutcome:
+    """No account yet: the signed token carries the confirmed identity to `sso_signup`."""
+    if not (identity.email_verified and email):
+        raise AppError("Your account with this provider has no confirmed email address.",
+                       code="SSO_EMAIL_UNVERIFIED", status_code=400)
+    token = create_jwt_token(
+        _NO_USER, "sso_signup", timedelta(minutes=get_settings().sso_signup_minutes),
+        {"prv": identity.provider, "sid": identity.subject, "email": email, "name": identity.name},
+    )
+    return LoginOutcome(signup_token=token, signup_email=email, signup_name=identity.name or None)
+
+
+def sso_sign_in(db: Session, provider: str, returned: OAuthReturn, client: ClientInfo) -> LoginOutcome:
+    identity = _provider_identity(db, provider, returned, client.ip)
     email = normalize_email(identity.email)
     user = _user_for_identity(db, identity, email, client.ip)
     if user is None:
-        if not (identity.email_verified and email):
-            raise AppError("Your account with this provider has no confirmed email address.",
-                           code="SSO_EMAIL_UNVERIFIED", status_code=400)
-        token = create_jwt_token(
-            _NO_USER, "sso_signup", timedelta(minutes=get_settings().sso_signup_minutes),
-            {"prv": provider, "sid": identity.subject, "email": email, "name": identity.name},
-        )
-        return LoginOutcome(signup_token=token, signup_email=email, signup_name=identity.name or None)
+        return _offer_signup(identity, email)
     if user.status != "active":
         db.commit()
         raise AppError("This account is disabled. Contact your institution.", code="ACCOUNT_DISABLED",
