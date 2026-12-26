@@ -1,5 +1,5 @@
 /* ============================================================
-   WorkloadHub — public landing page styles (route "/").
+   DeadlineX — public landing page styles (route "/").
    Ported from the former static public/index.html. Every rule is scoped under
    .landing so nothing leaks into the app screens; dark mode follows the app's
    .dark class on <html> (set by THEME_BOOT_SCRIPT and lib/theme.ts).

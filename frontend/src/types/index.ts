@@ -1,7 +1,7 @@
 // Shared — used by several features (not tied to one of F1–F25)
 
 // ============================================================
-// WorkloadHub — Global TypeScript domain model
+// DeadlineX — Global TypeScript domain model
 // Single source of truth for all feature modules.
 // ============================================================
 
@@ -197,6 +197,33 @@ export interface ClashAlert {
   combinedWorkloadHours: number;
   recommendation: string;
   suggestedAlternativeDates: string[];
+}
+
+/** A clash or overload somewhere in the term (the Alerts page). Which fields are filled depends on `type`. */
+export interface TermAlert {
+  type: "deadline_clash" | "daily_overload" | "weekly_overload";
+  severity: "critical" | "high" | "medium";
+  assessments: { id: string; title: string; course_code: string; due_at: string }[];
+  affected_students: number;
+  within_hours?: number;
+  date?: string;
+  week_start?: string;
+  hours?: number;
+  threshold_hours?: number;
+  /** A better date per assessment id. */
+  suggestions?: Record<string, string | null>;
+}
+
+export interface EarlyWarning {
+  student_id: string;
+  name: string;
+  score: number | null;
+  level: "Low" | "Medium" | "High" | null;
+  scoring_method: "xgboost_policy" | "xgboost_outcomes" | "rules" | "unscored";
+  reasons: { signal: string; points: number; explanation: string }[];
+  suggested_actions: string[];
+  available_signals: string[];
+  last_observed_at: string | null;
 }
 
 export interface StudyBlock {

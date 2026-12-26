@@ -7,20 +7,20 @@ import { SectionHead } from "./section-head";
 
 const FAQS = [
   {
-    q: "How is WorkloadHub different from a generic project manager?",
-    a: "Generic boards treat every task the same. WorkloadHub is built around course operations — lessons with stages, cohorts with progress, and deadlines tied to launches — so the workspace already speaks your language from day one.",
+    q: "How is DeadlineX different from a generic project manager?",
+    a: "Generic boards treat every task the same. DeadlineX is built around course operations — lessons with stages, cohorts with progress, and deadlines tied to launches — so the workspace already speaks your language from day one.",
   },
   {
     q: "Can I import my existing course outline?",
-    a: "Yes. Paste an outline, upload a CSV, or connect your docs, and WorkloadHub maps lessons into a pipeline you can rearrange. Most creators are fully set up in under an hour.",
+    a: "Yes. Paste an outline, upload a CSV, or connect your docs, and DeadlineX maps lessons into a pipeline you can rearrange. Most creators are fully set up in under an hour.",
   },
   {
     q: "How do student seats work?",
     a: "Students are always free. You only pay for workspace seats — you and any collaborators — so your pricing scales with your team, never with your audience.",
   },
   {
-    q: "Does WorkloadHub replace my LMS?",
-    a: "It works alongside whatever hosts your videos. Keep your content where it lives; WorkloadHub becomes the control room for planning, students, deadlines, and launches.",
+    q: "Does DeadlineX replace my LMS?",
+    a: "It works alongside whatever hosts your videos. Keep your content where it lives; DeadlineX becomes the control room for planning, students, deadlines, and launches.",
   },
   {
     q: "Is there a free trial?",

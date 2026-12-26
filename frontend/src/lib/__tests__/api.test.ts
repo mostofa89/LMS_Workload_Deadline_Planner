@@ -48,6 +48,13 @@ describe("api client", () => {
     expect(v).not.toBeInstanceOf(AuthError);
   });
 
+  it("reads DeadlineX's error format: message, code and details", async () => {
+    const body = { error: "This date clashes.", code: "PUBLISH_WARNINGS", details: { warnings: ["exam"] } };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(json(409, body));
+    const err = await extendedApi.getUsers().catch((e) => e);
+    expect(err).toMatchObject({ status: 409, message: body.error, code: body.code, details: body.details });
+  });
+
   it("keeps the access token out of web storage", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(json(200, { status: "authenticated", access_token: "abc" }));
     await authApi.login("a@b.edu", "pw");

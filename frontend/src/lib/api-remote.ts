@@ -3,7 +3,7 @@
 // Shared — used by several features (not tied to one of F1–F25)
 
 // ============================================================
-// WorkloadHub — FastAPI client (the only data layer)
+// DeadlineX — FastAPI client (the only data layer)
 // ------------------------------------------------------------
 // One base URL: NEXT_PUBLIC_API_BASE_URL, default "/api/v1" (same origin; the
 // Next server proxies /api/* to FastAPI, see next.config.ts).
@@ -19,7 +19,7 @@
 // ============================================================
 
 import type {
-  Announcement, AppNotification, Assessment, Assignment, AuditLog, CalendarEvent, ClashAlert,
+  Announcement, AppNotification, Assessment, Assignment, AuditLog, CalendarEvent, ClashAlert, EarlyWarning, TermAlert,
   Course, DeadlineSwapRequest, Discussion, Exam, ExtensionRequest, GradingQueueItem,
   InstructorWorkload, KanbanTask, KanbanActivity, Module, Role, SemesterInfo, StudentRisk, StudyBlock,
   Submission, SubmissionAnalytics, SupportTicket, SystemThreshold, TimerSession,
@@ -77,7 +77,11 @@ async function parseError(res: Response, path: string): Promise<ApiError> {
   let details: unknown;
   try {
     const body = await res.json();
-    if (body?.error) {
+    if (typeof body?.error === "string") {
+      message = body.error;
+      code = body.code;
+      details = body.details;
+    } else if (body?.error) {
       message = body.error.message ?? message;
       code = body.error.code;
       details = body.error.details;
@@ -530,6 +534,7 @@ export const remoteApi = {
   getWorkloadCalendar: (month: string) => get<WorkloadCalendar>(`${A}/workload/calendar?month=${month}`),
   getWorkloadByCourse: () => get<WorkloadByCourse[]>(`${A}/workload/by-course`),
   getClashAlerts: () => get<ClashAlert[]>(`${A}/workload/clashes`),
+  getTermAlerts: () => get<{ terms: { id: string; code: string; alerts: TermAlert[] }[] }>("/workload/clashes"),
 
   // planner
   getStudyBlocks: () => get<StudyBlock[]>(`${A}/study-blocks`),
@@ -593,6 +598,17 @@ export const remoteApi = {
 
   // people / risk
   getStudentsAtRisk: () => get<StudentRisk[]>(`${A}/students-at-risk`),
+  /** Every student the caller may see, highest score first. */
+  getEarlyWarnings: async () => {
+    type Page = { as_of: string; since: string; total: number; students: EarlyWarning[] };
+    const students: EarlyWarning[] = [];
+    let page: Page;
+    do {
+      page = await get<Page>(`/workload/early-warning/students?limit=200&offset=${students.length}`);
+      students.push(...page.students);
+    } while (page.students.length && students.length < page.total);
+    return { ...page, students };
+  },
 
   // teaching
   getGradingQueue: () => get<GradingQueueItem[]>(`${A}/grading-queue`),

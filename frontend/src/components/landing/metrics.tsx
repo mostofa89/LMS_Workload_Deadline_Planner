@@ -2,7 +2,7 @@
 // (landing-effects.tsx); the server-rendered text is the final value, so it reads correctly without JS.
 
 const METRICS = [
-  { count: 12400, decimals: 0, text: "12,400", suffix: "+", label: "Course creators run their work on WorkloadHub" },
+  { count: 12400, decimals: 0, text: "12,400", suffix: "+", label: "Course creators run their work on DeadlineX" },
   { count: 2.4, decimals: 1, text: "2.4", suffix: "M", label: "Students learning inside creator cohorts" },
   { count: 96, decimals: 0, text: "96", suffix: "%", label: "Launches shipped on or before deadline day" },
   { count: 4.9, decimals: 1, text: "4.9", suffix: "/5", label: "Average rating from paying creators" },
@@ -13,7 +13,7 @@ export function Metrics() {
     <section className="metrics" aria-labelledby="metrics-title">
       <div className="lp-container">
         <h2 id="metrics-title" className="sr-only">
-          WorkloadHub by the numbers
+          DeadlineX by the numbers
         </h2>
         <div className="metric-grid" data-stagger>
           {METRICS.map((m) => (

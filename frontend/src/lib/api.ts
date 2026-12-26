@@ -1,7 +1,7 @@
 // Shared — used by several features (not tied to one of F1–F25)
 
 // ============================================================
-// WorkloadHub — public API surface. The frontend holds no data of its own: `api` is the FastAPI
+// DeadlineX — public API surface. The frontend holds no data of its own: `api` is the FastAPI
 // client in ./api-remote. The server enforces every permission.
 // ============================================================
 

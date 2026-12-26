@@ -1,7 +1,7 @@
 // Shared — used by several features (not tied to one of F1–F25)
 
 // ============================================================
-// WorkloadHub — client date helpers (pure functions, no data)
+// DeadlineX — client date helpers (pure functions, no data)
 // ============================================================
 
 export function iso(daysFromNow: number, hour = 12, minute = 0): string {

@@ -1,7 +1,7 @@
 // Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 // The brand half of every sign-in / sign-up screen: the keyhole still with two breathing light layers, the
 // headline, a marquee of frosted-glass cards (what each role gets: no invented quotes or customers), the roles
-// WorkloadHub is built for, and the copyright line. Styles: auth-shell.module.css.
+// DeadlineX is built for, and the copyright line. Styles: auth-shell.module.css.
 
 import Link from "next/link";
 import type { LucideIcon } from "lucide-react";
@@ -91,13 +91,13 @@ export function RiseText({ text }: { text: string }) {
 
 export function BrandPanel() {
   return (
-    <aside className={s.brand} aria-label="About WorkloadHub">
+    <aside className={s.brand} aria-label="About DeadlineX">
       <div className={cn(s.inset, s.top)}>
-        <Link className={s.logo} href="/" aria-label="WorkloadHub home">
+        <Link className={s.logo} href="/" aria-label="DeadlineX home">
           <span className={s.logoMark} aria-hidden="true">
             <GraduationCap strokeWidth={2.4} />
           </span>
-          <span className={s.logoWord}>workloadhub.</span>
+          <span className={s.logoWord}>deadlinex.</span>
         </Link>
       </div>
 
@@ -138,7 +138,7 @@ export function BrandPanel() {
       </div>
 
       <div className={cn(s.inset, s.bottom)}>
-        <p className={s.legal}>© 2026 WorkloadHub. Your data stays with your institution.</p>
+        <p className={s.legal}>© 2026 DeadlineX. Your data stays with your institution.</p>
       </div>
     </aside>
   );

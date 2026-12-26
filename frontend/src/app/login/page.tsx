@@ -141,7 +141,7 @@ function LoginInner() {
         </div>
       )}
 
-      <p className={a.switch}>New to WorkloadHub? <Link href="/signup">Create an account</Link></p>
+      <p className={a.switch}>New to DeadlineX? <Link href="/signup">Create an account</Link></p>
     </AuthShell>
   );
 }

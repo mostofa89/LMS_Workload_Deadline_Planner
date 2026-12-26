@@ -57,7 +57,7 @@ export function Footer() {
           ))}
         </div>
         <div className="foot-bottom">
-          <p>© 2026 WorkloadHub. All rights reserved.</p>
+          <p>© 2026 DeadlineX. All rights reserved.</p>
           <ul className="socials" aria-label="Social links">
             {SOCIALS.map((s) => (
               <li key={s}>

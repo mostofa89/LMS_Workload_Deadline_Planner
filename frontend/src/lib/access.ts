@@ -28,6 +28,16 @@ type Rule = { prefix: string; allows: (user: User, perms: Permissions) => boolea
 /** Role workspaces (each role's home), plus the few pages shared across roles. Most specific first. */
 const ROLE_RULES: Rule[] = [
   {
+    prefix: "/alerts",
+    allows: (u, p) => !!p["courses.access"] && u.role !== "parent",
+    reason: "Workload alerts are for students and staff who work with courses.",
+  },
+  {
+    prefix: "/early-warning",
+    allows: (u) => u.role !== "student" && u.role !== "parent",
+    reason: "Early warning scores are for staff who support students.",
+  },
+  {
     prefix: "/instructor/grading",
     allows: (_u, p) => !!p["grading.grade"],
     reason: "The gradebook needs the grading permission.",

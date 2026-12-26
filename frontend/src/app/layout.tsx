@@ -12,11 +12,11 @@ import { THEME_BOOT_SCRIPT } from "@/lib/theme";
 
 // Google Sans (SIL OFL 1.1) is self-hosted from @fontsource: no request to a font CDN.
 export const metadata: Metadata = {
-  title: "WorkloadHub — LMS Workload & Deadline Planner",
+  title: "DeadlineX — LMS Workload & Deadline Planner",
   description:
     "Academic workload planning, deadline coordination and early-warning analytics.",
   keywords: ["LMS", "workload planner", "deadline", "academic", "university", "dashboard"],
-  authors: [{ name: "WorkloadHub" }],
+  authors: [{ name: "DeadlineX" }],
 };
 
 export const viewport: Viewport = {

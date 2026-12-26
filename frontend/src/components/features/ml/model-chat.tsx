@@ -170,7 +170,7 @@ export function FloatingModelChat({ role }: { role: Role }) {
                   <Bot className="h-5 w-5" />
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold">WorkloadHub Assistant</p>
+                  <p className="truncate text-sm font-semibold">DeadlineX Assistant</p>
                   <p className="truncate text-[11px] text-white/75">About your {modelName}</p>
                 </div>
               </div>

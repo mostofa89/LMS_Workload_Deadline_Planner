@@ -35,7 +35,7 @@ export function Hero() {
           </h1>
 
           <p className="hero-sub" data-hero="3">
-            WorkloadHub puts every course&apos;s assessments on one calendar, shows each student their real weekly
+            DeadlineX puts every course&apos;s assessments on one calendar, shows each student their real weekly
             load, flags deadline clashes before staff publish, and helps advisors reach students early.
           </p>
 

@@ -33,7 +33,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen items-center justify-center bg-background">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="h-6 w-6 animate-spin text-brand" />
-          <p className="text-xs text-muted-foreground">Loading WorkloadHub…</p>
+          <p className="text-xs text-muted-foreground">Loading DeadlineX…</p>
         </div>
       </div>
     );
@@ -67,7 +67,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </main>
           <footer className="mt-auto border-t border-border/60 bg-card/50">
             <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2 px-4 py-3 text-[11px] text-muted-foreground lg:px-6">
-              <p>© 2026 WorkloadHub · Academic Workload & Deadline Planner</p>
+              <p>© 2026 DeadlineX · Academic Workload & Deadline Planner</p>
               <p className="flex items-center gap-3">
                 {semester && semester.weeksTotal > 0 && <span>{semester.current} · Week {semester.weeksElapsed} of {semester.weeksTotal}</span>}
               </p>

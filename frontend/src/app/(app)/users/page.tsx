@@ -12,7 +12,7 @@ export default function UsersPage() {
     <PageTransition className="space-y-5">
       <PageHeader
         title="Users"
-        subtitle="Everyone with access to the institution's WorkloadHub workspace"
+        subtitle="Everyone with access to the institution's DeadlineX workspace"
       />
       <UsersTable />
     </PageTransition>

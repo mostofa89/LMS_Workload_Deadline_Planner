@@ -5,7 +5,7 @@ import { SectionHead } from "./section-head";
 const QUOTES = [
   {
     quote:
-      "WorkloadHub is the first tool that tells me the week before things burn. Four cohorts run calmer than one used to.",
+      "DeadlineX is the first tool that tells me the week before things burn. Four cohorts run calmer than one used to.",
     initials: "MC",
     avatar: "",
     name: "Maya Chen",
@@ -34,7 +34,7 @@ export function Testimonials() {
         <SectionHead
           eyebrow="Loved by creators"
           titleId="stories-title"
-          title="Course creators ship calmer with WorkloadHub"
+          title="Course creators ship calmer with DeadlineX"
           lede="From solo educators to bootcamp teams, thousands plan lessons and launch cohorts here every week."
         />
         <div className="quote-grid" data-stagger>

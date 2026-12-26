@@ -3,7 +3,7 @@
 import type { Role, PermissionKey } from "@/types";
 
 // ============================================================
-// WorkloadHub — shared constants: palette, roles, navigation
+// DeadlineX — shared constants: palette, roles, navigation
 // ============================================================
 
 export const BRAND = {

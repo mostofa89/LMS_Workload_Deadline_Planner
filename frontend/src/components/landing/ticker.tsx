@@ -53,7 +53,7 @@ export function Ticker() {
     <div
       className="ticker"
       role="region"
-      aria-label="The WorkloadHub learning cycle: Discover, Learn, Practice, Apply, Reflect, Grow"
+      aria-label="The DeadlineX learning cycle: Discover, Learn, Practice, Apply, Reflect, Grow"
     >
       <div
         ref={trackRef}

@@ -21,7 +21,11 @@ const LABELS: Record<string, string> = {
   instructor: "Instructor", grading: "Gradebook", "teaching-assistant": "Teaching Assistant",
   coordinator: "Course Coordinator", "department-head": "Department Head", advisor: "Academic Advisor",
   parent: "Parent Portal", registrar: "Registrar", admin: "Administration", support: "Helpdesk",
-  submit: "Submit", students: "Students",
+  submit: "Submit", students: "Students", workload: "Workload", alerts: "Alerts", "early-warning": "Early Warning",
+  users: "Users", terms: "Terms", assessments: "Assessments", advisees: "Advisees", examinations: "Examinations",
+  "course-management": "Course Management", "registration-keys": "Registration Keys",
+  "roles-permissions": "Roles & Permissions", "ml-models": "ML Models", "audit-log": "Audit Log",
+  "super-admin": "Super Administration",
 };
 
 export function Breadcrumbs() {

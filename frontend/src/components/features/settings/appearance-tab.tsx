@@ -20,7 +20,7 @@ import { applyTheme as applyThemeToPage, currentTheme } from "@/lib/theme";
 const DENSITY_KEY = "workloadhub.density";
 
 const ACCENTS = [
-  { name: "WorkloadHub blue", hex: "#1A56DB", active: true },
+  { name: "DeadlineX blue", hex: "#1A56DB", active: true },
   { name: "Navy", hex: "#0C2B64", active: false },
   { name: "Amber", hex: "#F59E0B", active: false },
   { name: "Violet", hex: "#8B5CF6", active: false },
@@ -74,7 +74,7 @@ export function AppearanceTab() {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       {/* Theme */}
-      <SettingsCard title="Theme" description="Choose how WorkloadHub looks on this device" action={<Palette className="h-4 w-4 text-brand" />}>
+      <SettingsCard title="Theme" description="Choose how DeadlineX looks on this device" action={<Palette className="h-4 w-4 text-brand" />}>
         <RadioGroup value={theme} onValueChange={(v) => applyTheme(v as "light" | "dark")} className="grid grid-cols-2 gap-3">
           {(
             [

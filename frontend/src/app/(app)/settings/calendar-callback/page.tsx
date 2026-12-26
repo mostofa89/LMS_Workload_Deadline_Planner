@@ -13,7 +13,7 @@ import { useOAuthCallback, CallbackStatus } from "@/components/common/oauth-call
 // Where Google sends the browser back after its calendar consent screen
 // (/settings/calendar-callback?code=…&state=…). The code and state go to the server, which checks
 // them against the signed-in user's connection attempt, stores the grant and creates the
-// "WorkloadHub deadlines" calendar. A first sync then runs straight away.
+// "DeadlineX deadlines" calendar. A first sync then runs straight away.
 // ============================================================
 
 const BACK = "/settings?tab=integrations";
@@ -33,7 +33,7 @@ function Callback() {
       const first = await api.syncCalendar(conn.id);
       void qc.invalidateQueries({ queryKey: ["calendar-connections"] });
       if (first.error) toast.warning("Google Calendar connected, but the first sync didn't finish", { description: first.error });
-      else toast.success("Google Calendar connected", { description: `${first.created} deadline${first.created === 1 ? "" : "s"} added to “WorkloadHub deadlines”.` });
+      else toast.success("Google Calendar connected", { description: `${first.created} deadline${first.created === 1 ? "" : "s"} added to “DeadlineX deadlines”.` });
       router.replace(BACK);
     },
   );
@@ -46,7 +46,7 @@ function Callback() {
       backHref={BACK}
       backLabel="Back to calendar settings"
       busyTitle="Connecting Google Calendar…"
-      busyHint="Creating your WorkloadHub calendar and adding your deadlines."
+      busyHint="Creating your DeadlineX calendar and adding your deadlines."
     />
   );
 }

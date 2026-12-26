@@ -15,7 +15,7 @@ import { api, errorMessage, type CalendarConnection, type CalendarProviderInfo }
 // Settings — calendar integrations.
 // The server says which providers are LIVE (GET /calendar-providers):
 // - live (Google, once its credentials are set): "Connect" opens Google's consent screen, which
-//   returns to /settings/calendar-callback. Deadlines then go into a separate "WorkloadHub deadlines"
+//   returns to /settings/calendar-callback. Deadlines then go into a separate "DeadlineX deadlines"
 //   calendar in the person's Google account.
 // - simulated: connecting records a connection and "syncing" exercises the same code path without
 //   contacting anyone. The UI says so plainly.
@@ -71,8 +71,8 @@ export function IntegrationsTab() {
         <div role="note" className="flex items-start gap-2 rounded-lg border border-info/30 bg-info-soft px-3 py-2.5 text-xs text-foreground/80">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" />
           <span>
-            Google Calendar is live: your deadlines and study blocks go into a separate calendar named “WorkloadHub deadlines” in your Google account.
-            WorkloadHub can&apos;t see or change your other calendars. Providers marked “simulated” don&apos;t leave this app.
+            Google Calendar is live: your deadlines and study blocks go into a separate calendar named “DeadlineX deadlines” in your Google account.
+            DeadlineX can&apos;t see or change your other calendars. Providers marked “simulated” don&apos;t leave this app.
           </span>
         </div>
       ) : (
