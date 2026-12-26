@@ -100,6 +100,7 @@ from app.models import (
 
 ASSESSMENT_TYPES = ("exam", "project", "presentation", "assignment", "quiz", "lab")
 RECOVERY_CODE_COUNT = 10
+TOTP_STEP_SECONDS = 30
 EMAIL_REQUEST_LIMIT = 5  # emails per address before a wait
 
 
@@ -777,14 +778,13 @@ def _verify_totp(factor: MfaFactor, code: str, now: datetime) -> bool:
     if not secret or not code.isdigit() or len(code) != 6:
         return False
     totp = pyotp.TOTP(secret)
-    current = int(now.timestamp()) // 30
-    for step in (current - 1, current, current + 1):
-        if constant_time_equals(totp.at(step * 30), code):
-            if factor.last_used_step is not None and step <= factor.last_used_step:
-                return False  # replay of an already-used code
-            factor.last_used_step = step
-            return True
-    return False
+    current = int(now.timestamp()) // TOTP_STEP_SECONDS
+    steps = (current - 1, current, current + 1)
+    step = next((s for s in steps if constant_time_equals(totp.at(s * TOTP_STEP_SECONDS), code)), None)
+    if step is None or (factor.last_used_step is not None and step <= factor.last_used_step):
+        return False  # wrong, or a replay of an already-used code
+    factor.last_used_step = step
+    return True
 
 
 def _recovery_digest(code: str) -> str:
