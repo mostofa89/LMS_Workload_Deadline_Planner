@@ -155,6 +155,11 @@ def _require_strong_password(password: str, email: str) -> None:
         raise ValidationFailed(" ".join(problems), code="WEAK_PASSWORD")
 
 
+def _user_by_email(db: Session, email: str) -> User | None:
+    """`email` must already be normalized."""
+    return db.scalar(select(User).where(User.email == email))
+
+
 # ==================================================================================================
 # SIGN-UP                                                                                         ||
 # ==================================================================================================
@@ -262,7 +267,7 @@ def signup(
 
     key_row, invite, inst_id = _redeem_signup_code(db, profile, email, ip, now)
 
-    existing = db.scalar(select(User).where(User.email == email))
+    existing = _user_by_email(db, email)
     if existing is not None and sso_identity is not None:
         # The provider proved this person owns the address, so saying so reveals nothing.
         raise Conflict("An account with this email already exists. Sign in instead.", code="ACCOUNT_EXISTS")
@@ -675,7 +680,7 @@ def login(db: Session, email: str, password: str, client: ClientInfo) -> LoginOu
     now = utcnow()
     keys = throttle.login_keys(email, client.ip)
     throttle.check(db, keys, now)
-    user = db.scalar(select(User).where(User.email == normalize_email(email)))
+    user = _user_by_email(db, normalize_email(email))
     password_ok = verify_password(password, user.password_hash if user else None)
     if not password_ok or user is None or user.status != "active":
         throttle.register_failure(db, keys, now)
@@ -999,7 +1004,7 @@ def resend_email_verification(db: Session, email: str) -> None:
     keys = [("verify:" + token_digest(normalize_email(email))[:60], 5)]
     throttle.check(db, keys, now, advice=" before asking for another email.")
     throttle.register_failure(db, keys, now)  # counts requests
-    user = db.scalar(select(User).where(User.email == normalize_email(email)))
+    user = _user_by_email(db, normalize_email(email))
     if user is not None and user.status == "active" and user.email_verified_at is None:
         issue_email_verification(db, user)
     db.commit()
@@ -1034,7 +1039,7 @@ def confirm_email_verification_code(db: Session, email: str, code: str, ip: str 
     email = normalize_email(email)
     keys = [("verifycode:" + token_digest(email)[:60], 10), ("verifycode-ip:" + (ip or "unknown")[:60], 50)]
     throttle.check(db, keys, now)
-    user = db.scalar(select(User).where(User.email == email))
+    user = _user_by_email(db, email)
     token = None
     if user is not None:
         token = db.scalar(
@@ -1077,7 +1082,7 @@ def request_password_reset(db: Session, email: str, ip: str | None) -> None:
     keys = [("reset:" + token_digest(normalize_email(email))[:60], 5)]
     throttle.check(db, keys, now, advice=" before asking for another email.")
     throttle.register_failure(db, keys, now)  # counts requests, not failures
-    user = db.scalar(select(User).where(User.email == normalize_email(email)))
+    user = _user_by_email(db, normalize_email(email))
     if user is None or user.status != "active":
         db.commit()
         return
@@ -1179,7 +1184,7 @@ def _user_for_identity(db: Session, provider: str, identity: sso.Identity, email
     link = db.scalar(select(SsoIdentity).where(SsoIdentity.provider == provider, SsoIdentity.subject == identity.subject))
     user = db.get(User, link.user_id) if link is not None else None
     if user is None and identity.email_verified and email:
-        user = db.scalar(select(User).where(User.email == email))
+        user = _user_by_email(db, email)
         if user is not None:
             if user.email_verified_at is None:
                 # Whoever created this account never proved they own the address; the provider just
@@ -1636,7 +1641,7 @@ def create_user(
     full_name = " ".join(full_name.split())
     if not full_name:
         raise ValidationFailed("Enter a full name.", code="NAME_REQUIRED")
-    if db.scalar(select(User).where(User.email == email)):
+    if _user_by_email(db, email):
         raise Conflict("A user with that email already exists.", code="EMAIL_EXISTS")
 
     user = _add_user(db, actor, email, full_name, tz)
