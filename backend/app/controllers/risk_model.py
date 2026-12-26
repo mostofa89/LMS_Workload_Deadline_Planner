@@ -25,23 +25,25 @@ def policy_points(values):
             15 * low, 20 * decline, 15 if requests >= 2 else 0)
 
 
+def _outcome_row(row, line):
+    """The checked signals and the outcome label from one line of the CSV file."""
+    values = [float(row[key]) for key in SIGNALS]
+    missed, late, low, decline, requests = values
+    if not (np.isfinite(values).all() and min(values) >= 0 and missed.is_integer()
+            and late <= 1 and low in (0, 1) and decline in (0, 1) and requests.is_integer()
+            and row["missed_next_14d"] in ("0", "1")):
+        raise ValueError(f"Invalid input on line {line}")
+    return values, int(row["missed_next_14d"])
+
+
 def _training_data(source):
     if source is None:
         # Full grid of policy examples, never presented as observed student outcomes.
         rows = list(product(range(4), [i / 100 for i in range(101)], (0, 1), (0, 1), range(4)))
         return rows, [sum(policy_points(row)) for row in rows]
-    rows, labels = [], []
     with source.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream)
-        for line, row in enumerate(reader, 2):
-            values = [float(row[key]) for key in SIGNALS]
-            missed, late, low, decline, requests = values
-            if not (np.isfinite(values).all() and min(values) >= 0 and missed.is_integer()
-                    and late <= 1 and low in (0, 1) and decline in (0, 1) and requests.is_integer()
-                    and row["missed_next_14d"] in ("0", "1")):
-                raise ValueError(f"Invalid input on line {line}")
-            rows.append(values)
-            labels.append(int(row["missed_next_14d"]))
+        examples = [_outcome_row(row, line) for line, row in enumerate(csv.DictReader(stream), 2)]
+    rows, labels = [values for values, _ in examples], [label for _, label in examples]
     if len(set(labels)) != 2:
         raise ValueError("Outcome training requires both positive and negative labels.")
     return rows, labels
