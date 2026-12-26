@@ -78,7 +78,7 @@ def test_an_access_token_that_names_nobody(api):
 
 
 def test_an_old_password_hash_is_renewed_at_sign_in(api, person, db):
-    sam = person("sam", password_hash=PasswordHasher(time_cost=1, memory_cost=8).hash(PASSWORD))
+    sam = person("sam", password_hash=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash(PASSWORD))
     assert login(api, "sam").status_code == 200
     assert "m=8," not in db.scalar(select(User.password_hash).where(User.id == sam.id))
     assert login(api, "sam").status_code == 200
