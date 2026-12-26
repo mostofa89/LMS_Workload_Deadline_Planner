@@ -3379,10 +3379,29 @@ _WORK_TYPES = {
 }
 
 
+# An explanation and a suggested action for each of `risk_model.WORKLOAD_SIGNALS`.
+_WORKLOAD_ADVICE = (
+    ("Some tasks are overdue.", "Reprioritize overdue work for {work}."),
+    ("Some completed tasks were late.", "Reserve time before the next deadline."),
+    ("Planned hours exceed available time.", "Reduce planned hours or request help."),
+    ("Tasks are waiting on dependencies.", "Follow up on blocked work."),
+    ("Deadlines are due within 48 hours.", "Schedule the most urgent tasks first."),
+)
+SNAPSHOT_DAYS = 7  # how long a saved workload counts
+
+
 def _warning_level(score):
     if score is None:
         return None
     return "High" if score >= HIGH_RISK_SCORE else "Medium" if score >= MEDIUM_RISK_SCORE else "Low"
+
+
+def _workload_values(snapshot: dict) -> tuple:
+    """One value for each of `risk_model.WORKLOAD_SIGNALS`."""
+    planned, capacity = snapshot["planned_hours"], snapshot["available_hours"]
+    excess = max(0, planned / capacity - 1) if capacity else int(planned > 0)
+    late = snapshot["completed_late"] / max(1, snapshot["completed"])
+    return snapshot["overdue"], late, excess, snapshot["blocked"], snapshot["due_in_48h"]
 
 
 def _personal_result(role, row, now):
@@ -3391,26 +3410,17 @@ def _personal_result(role, row, now):
               "level": None, "scoring_method": "unscored", "reasons": [], "suggested_actions": []}
     if row is not None:
         result.update(snapshot=row.snapshot, updated_at=as_utc(row.updated_at))
-    if row is None or as_utc(row.updated_at) <= now - timedelta(days=7):
+    if row is None or as_utc(row.updated_at) <= now - timedelta(days=SNAPSHOT_DAYS):
         result["suggested_actions"] = [f"Update your weekly workload for {work}."]
         return result
-    data = row.snapshot
-    planned, capacity = data["planned_hours"], data["available_hours"]
-    excess = max(0, planned / capacity - 1) if capacity else int(planned > 0)
-    late = data["completed_late"] / max(1, data["completed"])
-    values = (data["overdue"], late, excess, data["blocked"], data["due_in_48h"])
+    values = _workload_values(row.snapshot)
     score, method, impacts = risk_model.predict_workload(values)
-    messages = (
-        ("Some tasks are overdue.", f"Reprioritize overdue work for {work}."),
-        ("Some completed tasks were late.", "Reserve time before the next deadline."),
-        ("Planned hours exceed available time.", "Reduce planned hours or request help."),
-        ("Tasks are waiting on dependencies.", "Follow up on blocked work."),
-        ("Deadlines are due within 48 hours.", "Schedule the most urgent tasks first."),
-    )
-    for signal, value, impact, (explanation, action) in zip(risk_model.WORKLOAD_SIGNALS, values, impacts, messages):
+    for signal, value, impact, (explanation, action) in zip(
+        risk_model.WORKLOAD_SIGNALS, values, impacts, _WORKLOAD_ADVICE
+    ):
         if value:
             result["reasons"].append({"signal": signal, "points": impact, "explanation": explanation})
-            result["suggested_actions"].append(action)
+            result["suggested_actions"].append(action.format(work=work))
     result.update(score=score, level=_warning_level(score), scoring_method=method)
     return result
 
