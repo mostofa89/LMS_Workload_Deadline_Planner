@@ -317,6 +317,15 @@ def _redeem_signup_code(
     raise ValidationFailed("Choose a valid account type.", code="INVALID_ACCOUNT_TYPE")
 
 
+def _check_key_role(profile: SignupProfile, key_role: str) -> None:
+    if profile.account_type == "student":
+        if key_role != "student":
+            raise ValidationFailed("That key is for a staff role. Choose the staff account type.",
+                                   code="ROLE_KEY_MISMATCH")
+    elif key_role == "student" or (profile.role_key is not None and profile.role_key != key_role):
+        raise ValidationFailed("That signup key is for a different role.", code="ROLE_KEY_MISMATCH")
+
+
 def _redeem_registration_key(
     db: Session, profile: SignupProfile, email: str, guess_keys: throttle.ThrottleKeys, now: datetime
 ) -> RegistrationKey:
@@ -339,13 +348,7 @@ def _redeem_registration_key(
         throttle.register_failure(db, guess_keys, now)
         db.commit()
         raise signup_rejected()
-    if profile.account_type == "student":
-        if key_row.role_key != "student":
-            raise ValidationFailed("That key is for a staff role. Choose the staff account type.",
-                                   code="ROLE_KEY_MISMATCH")
-    else:
-        if key_row.role_key == "student" or (profile.role_key is not None and profile.role_key != key_row.role_key):
-            raise ValidationFailed("That signup key is for a different role.", code="ROLE_KEY_MISMATCH")
+    _check_key_role(profile, key_row.role_key)
     inst_id = key_row.institution_id
     if profile.institution_id is not None and profile.institution_id != inst_id:
         raise PermissionDenied("This key isn't valid for the selected institution.", code="INSTITUTION_MISMATCH")
