@@ -34,6 +34,7 @@ test("a new student signs up with a key from the admin, and a second person can'
   await openMenu(page, "Registration keys");
   await page.getByLabel("Role", { exact: true }).click();
   await page.getByRole("option", { name: "Student", exact: true }).click();
+  await page.getByLabel("How many people can use the key").fill("1");
   await page.getByRole("button", { name: "Generate key" }).click();
   const key = (await page.locator("code").first().innerText()).trim();
 

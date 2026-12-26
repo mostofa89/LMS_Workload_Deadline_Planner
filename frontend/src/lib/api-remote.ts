@@ -736,7 +736,7 @@ export const extendedApi = {
     post<UserGrant>(`/auth/admin/users/${userId}/roles`, { role_key: role, scope_type: scopeType, scope_id: scopeId }),
   removeRole: (userId: string, grantId: string) => del<null>(`/auth/admin/users/${userId}/roles/${grantId}`),
   getRegistrationKeys: () => get<RegistrationKey[]>(`${A}/registration-keys`),
-  createRegistrationKey: (role: Role, note: string) => post<RegistrationKey>(`${A}/registration-keys`, { role, note }),
+  createRegistrationKey: (role: Role, note: string, maxUses: number) => post<RegistrationKey>(`${A}/registration-keys`, { role, note, max_uses: maxUses }),
   revokeRegistrationKey: (id: string) => post<RegistrationKey>(`${A}/registration-keys/${id}/revoke`),
   deleteRegistrationKey: (id: string) => del<{ deleted: boolean }>(`${A}/registration-keys/${id}`),
 

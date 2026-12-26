@@ -139,7 +139,7 @@ Keys aren't listed here, because this repository is public. Make your own:
 
 1. Sign in as an administrator and open **Registration keys**.
 2. Choose the role and press **Generate key**.
-3. Copy the key at once: it is shown one time. It works for one signup, for 14 days.
+3. Copy the key at once: it is shown one time. It works for 14 days, for as many signups as the **Limit** box says (100 unless you change it). Use 1 for an administrator key.
 
 On the sign-up form, the account type and role must match the key; otherwise it says "That signup key is for a different role". For a site on Render or Vercel, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 

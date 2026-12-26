@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/common/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState } from "@/components/common/states";
@@ -24,6 +25,7 @@ import { PageTransition } from "@/components/common/page-transition";
 export default function RegistrationKeysPage() {
   const qc = useQueryClient();
   const [role, setRole] = useState<Role>("instructor");
+  const [uses, setUses] = useState("100");
   const [fresh, setFresh] = useState<string | null>(null);
   const onErr = (e: unknown) => toast.error(errorMessage(e));
   const keysQ = useQuery({ queryKey: ["registration-keys"], queryFn: () => api.getRegistrationKeys() });
@@ -31,7 +33,7 @@ export default function RegistrationKeysPage() {
   const invalidate = () => qc.invalidateQueries({ queryKey: ["registration-keys"] });
 
   const createM = useMutation({
-    mutationFn: () => api.createRegistrationKey(role, "Issued from admin console"),
+    mutationFn: () => api.createRegistrationKey(role, "Issued from admin console", Number(uses)),
     onSuccess: (k) => { setFresh(k.key); toast.success("Registration key created"); invalidate(); },
     onError: onErr,
   });
@@ -47,20 +49,25 @@ export default function RegistrationKeysPage() {
   });
 
   const keys = keysQ.data ?? [];
+  const usesOk = /^\d+$/.test(uses) && Number(uses) >= 1 && Number(uses) <= 500;
   const paged = usePagination(keys);
 
   return (
     <PageTransition className="space-y-5">
       <PageHeader
         title="Registration keys"
-        subtitle="Single-use keys that let new students and staff sign up into a chosen role (guardians sign up with a code from their student)"
+        subtitle="Keys that let new students and staff sign up into a chosen role (guardians sign up with a code from their student)"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Select value={role} onValueChange={(v) => setRole(v as Role)}>
               <SelectTrigger className="h-9 w-44 text-xs" aria-label="Role"><SelectValue /></SelectTrigger>
               <SelectContent>{ROLES.filter((r) => r.role !== "parent").map((r) => <SelectItem key={r.role} value={r.role} className="text-xs">{r.label}</SelectItem>)}</SelectContent>
             </Select>
-            <Button size="sm" className="h-9 gap-1.5 bg-brand text-xs text-white hover:bg-brand/90" onClick={() => createM.mutate()} disabled={createM.isPending}>
+            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              Limit
+              <Input type="number" min={1} max={500} value={uses} onChange={(e) => setUses(e.target.value)} aria-label="How many people can use the key (1 to 500)" aria-invalid={!usesOk} className="h-9 w-20 text-xs" />
+            </label>
+            <Button size="sm" className="h-9 gap-1.5 bg-brand text-xs text-white hover:bg-brand/90" onClick={() => createM.mutate()} disabled={createM.isPending || !usesOk}>
               <Plus className="h-3.5 w-3.5" /> Generate key
             </Button>
           </div>
@@ -82,6 +89,7 @@ export default function RegistrationKeysPage() {
                   <TableHead className="text-xs">Key</TableHead>
                   <TableHead className="text-xs">Role</TableHead>
                   <TableHead className="text-xs">Status</TableHead>
+                  <TableHead className="text-xs">Used</TableHead>
                   <TableHead className="text-xs">Created</TableHead>
                   <TableHead className="text-xs">Note</TableHead>
                   <TableHead className="text-right text-xs">Actions</TableHead>
@@ -97,6 +105,7 @@ export default function RegistrationKeysPage() {
                         {k.status}
                       </Badge>
                     </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{k.uses} of {k.maxUses}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">{new Date(k.createdAt).toLocaleDateString()}</TableCell>
                     <TableCell className="max-w-48 truncate text-xs text-muted-foreground">{k.note}</TableCell>
                     <TableCell className="text-right">
