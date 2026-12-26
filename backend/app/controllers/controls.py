@@ -18,6 +18,7 @@ from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from functools import lru_cache
 from itertools import product
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -1901,6 +1902,38 @@ def create_user(db: Session, actor: Any, body: Any) -> User:
         grant_role(db, actor, user, body.role_key, scope_type, None)
     issue_email_verification(db, user)
     db.commit()
+    return user
+
+
+def administrators(db: Session, institution_id: uuid.UUID) -> list[User]:
+    """Everyone with administrator access, disabled accounts included."""
+    return list(db.scalars(
+        select(User).where(User.institution_id == institution_id, User.roles.any(
+            UserRole.role.has(Role.key.in_(("admin", "superadmin")))))
+    ))
+
+
+def recover_admin(db: Session, institution_id: uuid.UUID, email: str, password: str) -> User:
+    """Creates the administrator of an institution that has none. It checks nobody's permissions, so only
+    `app/recover_admin.py` may call it, never a request. The caller commits."""
+    # The lock makes a second run wait, so that it sees the administrator of the first.
+    institution = db.scalar(select(Institution).where(Institution.id == institution_id).with_for_update())
+    if institution is None:
+        raise NotFound("We couldn't find that institution.")
+    if administrators(db, institution.id):
+        raise Conflict("This institution already has an administrator.", code="ADMIN_EXISTS")
+    email = normalize_email(email)
+    _require_strong_password(password, email)
+    if _user_by_email(db, email):
+        raise Conflict("A user with that email already exists.", code="EMAIL_EXISTS")
+
+    now = utcnow()
+    user = User(institution_id=institution.id, email=email, full_name="Administrator", email_verified_at=now)
+    _create_account(db, user, password, None, now)
+    operator = SimpleNamespace(id=None, institution_id=institution.id, ip=None, roles=["superadmin"])
+    grant_role(db, operator, user, "admin", "institution", None)
+    _record_admin(db, operator, "access.admin_recovered", "Administrator created on the server's command line",
+                  target_type="user", target_id=user.id)
     return user
 
 

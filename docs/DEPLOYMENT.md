@@ -26,6 +26,38 @@ New users must confirm their email address before they can sign in, so email has
 - **Resend:** set `RESEND_API_KEY` and `EMAIL_FROM`. Writing to anyone but yourself needs your own domain, as in step 1 of the setup below.
 - **No email, only for a presentation with invented accounts:** set `REQUIRE_EMAIL_VERIFICATION` to `false`. Anyone can then sign up with an address that isn't theirs, and password reset emails don't arrive. Also set `MFA_EMAIL_OTP_ENABLED` to `false`, so that roles with two-step verification go straight to setting up an authenticator app.
 
+## The institution exists, but it has no administrator
+
+`python -m app.recover_admin` creates one administrator for an existing institution. It keeps all data: it only adds that account, its role and two audit entries. It refuses if the institution already has an administrator, even a disabled one, and it never changes an existing account. It asks for the password without showing it.
+
+Have a new password ready, with at least 20 characters, 10 of them different, and an email address that has no account yet. Deploy the version with this command first. Then run it once:
+
+**On a paid Render service:** open the backend service → **Shell** and run:
+
+```bash
+python -m app.recover_admin
+```
+
+**On a free Render service:** [free services have no Shell](https://render.com/docs/ssh), so run it on your own computer. In Render, open the database and copy its **External Database URL**. It contains the database password: don't send it to anyone or save it in a file. In a new macOS terminal (zsh):
+
+```bash
+cd ~/LMS_Workload_Deadline_Planner/backend
+source ../.venv/bin/activate
+export PGSSLMODE=require
+read -rs "DATABASE_URL?Paste the External Database URL and press Enter: " && export DATABASE_URL
+python -m app.recover_admin
+unset DATABASE_URL PGSSLMODE
+```
+
+Check the first line it prints: `Database:` must show a name ending in `render.com`, not `localhost`. If it can't connect, allow your IP address in the database's access control settings and remove it again afterwards.
+
+To verify:
+
+1. The command ends with `Done. DeadlineX has an administrator.`
+2. Sign in on the website with that email and password. The menu shows **Administration**.
+3. In **Administration** → **Audit Logs**, find the entry "Administrator created on the server's command line".
+4. Run the command again. It must say that the institution already has an administrator.
+
 ## Setup
 
 1. In Resend Free, add a sending subdomain of your domain. Copy the DNS records Resend gives you into your DNS provider and wait for verification. Create a sending-only key restricted to that domain. Put it directly into Render. Use a sender address on the verified domain. [Resend domain guide](https://resend.com/docs/dashboard/domains/introduction)
