@@ -42,6 +42,7 @@ from app.controllers.roles import (
     institution_setting,
     institution_settings,
     role_prefix,
+    setting_value,
     user_role_keys,
 )
 from app.controllers.security import (
@@ -1852,20 +1853,25 @@ def _visible_sections(db: Session, actor: Any) -> tuple[set[uuid.UUID], bool]:
 
 
 def _spread_days(settings: dict) -> int:
-    return max(1, min(int(settings.get("workload.spread_days", 7)), 30))
+    return max(1, min(int(setting_value(settings, "workload.spread_days")), 30))
+
+
+def _daily_ratio(settings: dict, name: str) -> float:
+    """One of the daily workload ratios. An institution may have stored only some of them."""
+    default = INSTITUTION_SETTING_DEFAULTS["workload.daily_thresholds"][name]
+    return float(settings.get("workload.daily_thresholds", {}).get(name, default))
 
 
 def _heavy_limit(settings: dict) -> float:
-    return float(settings.get("workload.daily_thresholds", {}).get("heavy_max", 1.0)) or 1.0
+    return _daily_ratio(settings, "heavy_max") or 1.0
 
 
 def _load_level(ratio: float, settings: dict) -> str:
-    thresholds = settings.get("workload.daily_thresholds", {})
     if ratio > _heavy_limit(settings):
         return "overloaded"
-    if ratio >= float(thresholds.get("moderate_max", 0.8)):
+    if ratio >= _daily_ratio(settings, "moderate_max"):
         return "heavy"
-    if ratio >= float(thresholds.get("light_max", 0.5)):
+    if ratio >= _daily_ratio(settings, "light_max"):
         return "moderate"
     return "light"
 
@@ -2109,13 +2115,13 @@ class ClashRules:
         except (ZoneInfoNotFoundError, ValueError):
             tz = timezone.utc
         return cls(
-            major_types={str(value).casefold() for value in settings.get("clash.major_types", ["exam", "project", "presentation"])},
-            window_hours=max(1, min(int(settings.get("clash.window_hours", 24)), 168)),
+            major_types={str(value).casefold() for value in setting_value(settings, "clash.major_types")},
+            window_hours=max(1, min(int(setting_value(settings, "clash.window_hours")), 168)),
             spread_days=_spread_days(settings),
-            suggestion_days=max(1, min(int(settings.get("clash.suggestion_days", 7)), 30)),
+            suggestion_days=max(1, min(int(setting_value(settings, "clash.suggestion_days")), 30)),
             heavy_limit=_heavy_limit(settings),
             daily_hours=settings.get("workload.daily_threshold_hours", float("inf")),
-            weekly_hours=float(settings.get("workload.weekly_threshold_hours", 20.0)),
+            weekly_hours=float(setting_value(settings, "workload.weekly_threshold_hours")),
             tz=tz,
         )
 
