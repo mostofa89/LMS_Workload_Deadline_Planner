@@ -156,6 +156,11 @@ def _require_strong_password(password: str, email: str) -> None:
         raise ValidationFailed(" ".join(problems), code="WEAK_PASSWORD")
 
 
+def _set_password(user: User, password: str, now: datetime) -> None:
+    user.password_hash = hash_password(password)
+    user.password_changed_at = now
+
+
 def _user_by_email(db: Session, email: str) -> User | None:
     """`email` must already be normalized."""
     return db.scalar(select(User).where(User.email == email))
@@ -434,7 +439,7 @@ def _create_account(
 ) -> None:
     """Saves the new user with a password or a Google/Apple identity, and default preferences."""
     if sso_identity is None:
-        user.password_hash, user.password_changed_at = hash_password(password or ""), now
+        _set_password(user, password or "", now)
     else:
         user.email_verified_at = now  # verified by the provider
     db.add(user)
@@ -1120,8 +1125,7 @@ def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | N
     _require_strong_password(new_password, user.email)
     # Every outstanding reset link for this user stops working.
     _use_up_tokens(db, PasswordResetToken, user.id, now)
-    user.password_hash = hash_password(new_password)
-    user.password_changed_at = now
+    _set_password(user, new_password, now)
     user.email_verified_at = user.email_verified_at or now  # the link arrived in their inbox
     revoke_all_sessions(db, user.id, "password_reset")
     _record_security(db, user, ip, "auth.password_reset_completed", "Password reset; all sessions signed out")
@@ -1134,8 +1138,7 @@ def change_password(
     if not verify_password(current, user.password_hash):
         raise AppError("Your current password is incorrect.", code="INVALID_CREDENTIALS", status_code=400)
     _require_strong_password(new, user.email)
-    user.password_hash = hash_password(new)
-    user.password_changed_at = utcnow()
+    _set_password(user, new, utcnow())
     revoke_all_sessions(db, user.id, "password_changed", except_id=session_id)
     _record_security(db, user, ip, "auth.password_changed", "Password changed; other sessions signed out")
     db.commit()
