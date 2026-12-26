@@ -22,6 +22,7 @@ from app.database import as_utc
 from app.models import LoginThrottle
 
 ThrottleKeys = list[tuple[str, int]]
+IP_LIMIT_FACTOR = 5  # many students share a campus NAT address
 
 
 def _email_key(email: str) -> str:
@@ -38,12 +39,11 @@ def account_keys(user: Any) -> list[str]:
 
 
 def login_keys(email: str, ip: str | None) -> ThrottleKeys:
-    """By account (email digest, so unknown emails are throttled too) and by client IP. The IP limit
-    is higher because many students share a campus NAT address."""
+    """By account (email digest, so unknown emails are throttled too) and by client IP, with a higher limit."""
     threshold = get_settings().login_lockout_threshold
     keys = [(_email_key(email), threshold)]
     if ip:
-        keys.append(("ip:" + ip[:60], threshold * 5))
+        keys.append(("ip:" + ip[:60], threshold * IP_LIMIT_FACTOR))
     return keys
 
 

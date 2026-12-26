@@ -102,6 +102,8 @@ ASSESSMENT_TYPES = ("exam", "project", "presentation", "assignment", "quiz", "la
 RECOVERY_CODE_COUNT = 10
 TOTP_STEP_SECONDS = 30
 OTP_RESEND_SECONDS = 30
+GUESSES_PER_IP = 50  # wrong sign-up or confirmation codes before a lockout
+GUESSES_PER_EMAIL = 10
 EMAIL_REQUEST_LIMIT = 5  # emails per address before a wait
 
 
@@ -353,7 +355,7 @@ def _redeem_signup_code(
     db: Session, profile: SignupProfile, email: str, ip: str | None, now: datetime
 ) -> tuple[RegistrationKey | None, GuardianInvite | None, uuid.UUID | None]:
     """The registration key or the guardian invite (the other is None), and the institution it is for."""
-    guess_keys = [("signupcode:" + (ip or "unknown")[:60], 50)]
+    guess_keys = [("signupcode:" + (ip or "unknown")[:60], GUESSES_PER_IP)]
     throttle.check(db, guess_keys, now)
     if profile.account_type in ("student", "staff"):
         key_row = _redeem_registration_key(db, profile, email, guess_keys, now)
@@ -1109,7 +1111,8 @@ def confirm_email_verification_code(db: Session, email: str, code: str, ip: str 
     throttled per email and per IP, and each code allows five wrong tries."""
     now = utcnow()
     email = normalize_email(email)
-    keys = [("verifycode:" + token_digest(email)[:60], 10), ("verifycode-ip:" + (ip or "unknown")[:60], 50)]
+    keys = [("verifycode:" + token_digest(email)[:60], GUESSES_PER_EMAIL),
+            ("verifycode-ip:" + (ip or "unknown")[:60], GUESSES_PER_IP)]
     throttle.check(db, keys, now)
     user = _user_by_email(db, email)
     token = _emailed_code(db, user.id, email) if user is not None else None
