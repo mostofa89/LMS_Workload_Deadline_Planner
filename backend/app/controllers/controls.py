@@ -1896,29 +1896,25 @@ def _load_level(ratio: float, settings: dict) -> str:
     return "light"
 
 
-def _active_students(
-    db: Session, actor: Any, user: User, sections: set[uuid.UUID], self_only: bool
-) -> tuple[dict[uuid.UUID, tuple[User, UserPreferences | None]], dict[uuid.UUID, set[uuid.UUID]]]:
-    """The enrolled students with their preferences, and the student IDs of each section."""
-    enrol_rows = list(
-        db.execute(
-            select(Enrollment.student_id, Enrollment.section_id, User, UserPreferences)
-            .join(User, User.id == Enrollment.student_id)
-            .outerjoin(UserPreferences, UserPreferences.user_id == User.id)
-            .where(Enrollment.section_id.in_(sections), Enrollment.status == "active")
-            .where(User.institution_id == actor.institution_id)
-        )
-    )
-    students: dict[uuid.UUID, tuple[User, UserPreferences | None]] = {}
-    section_students: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
-    for student_id, section_id, student, prefs in enrol_rows:
-        if self_only and student_id != actor.id:
+def _section_members(
+    db: Session, institution_id: uuid.UUID, section_ids: set[uuid.UUID], self_id: uuid.UUID | None
+) -> tuple[dict[uuid.UUID, set[uuid.UUID]], dict[uuid.UUID, UserPreferences | None]]:
+    """The active students of each section, and every student's preferences. Only `self_id`, if given."""
+    enrollments = db.execute(
+        select(Enrollment.student_id, Enrollment.section_id, UserPreferences)
+        .join(User, User.id == Enrollment.student_id)
+        .outerjoin(UserPreferences, UserPreferences.user_id == User.id)
+        .where(Enrollment.section_id.in_(section_ids), Enrollment.status == "active",
+               User.institution_id == institution_id)
+    ).all()
+    members_by_section: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    prefs_by_student: dict[uuid.UUID, UserPreferences | None] = {}
+    for student_id, section_id, prefs in enrollments:
+        if self_id is not None and student_id != self_id:
             continue
-        students[student_id] = (student, prefs)
-        section_students[section_id].add(student_id)
-    if self_only and user.id not in students:
-        students[user.id] = (user, user.preferences)
-    return students, section_students
+        members_by_section[section_id].add(student_id)
+        prefs_by_student[student_id] = prefs
+    return members_by_section, prefs_by_student
 
 
 def _spread_effort(
@@ -1964,14 +1960,14 @@ def _day_summary(
     day: date,
     tasks: Any,
     total: float,
-    students: dict[uuid.UUID, tuple[User, UserPreferences | None]],
+    students: dict[uuid.UUID, UserPreferences | None],
     settings: dict,
     self_only: bool,
 ) -> dict:
     tasks = sorted(tasks, key=lambda task: (task["course_code"], task["title"]))
     available = sum(
         max(0.0, float(prefs.daily_available_hours or 0.0)) if prefs else 4.0
-        for _, prefs in students.values()
+        for prefs in students.values()
     ) or (4.0 if self_only else 0.0)
     ratio = total / available if available else 0.0
     mean = total / max(1, len(students))
@@ -2000,7 +1996,9 @@ def _cells(db: Session, actor: Any, days: list[date], sections: set[uuid.UUID], 
     settings = institution_settings(db, actor.institution_id)
     spread = _spread_days(settings)
 
-    students, section_students = _active_students(db, actor, user, sections, self_only)
+    section_students, students = _section_members(db, actor.institution_id, sections, actor.id if self_only else None)
+    if self_only and user.id not in students:
+        students[user.id] = user.preferences
 
     local_start = datetime.combine(first, time.min, tzinfo=tz).astimezone(timezone.utc)
     # Effort spreads backward, so later deadlines can contribute to the visible days.
@@ -2160,19 +2158,7 @@ def _load_tasks(
         return [], {}
 
     section_ids = {section_id for _, _, section_id in rows}
-    enrollments = db.execute(
-        select(Enrollment.student_id, Enrollment.section_id, UserPreferences)
-        .join(User, User.id == Enrollment.student_id)
-        .outerjoin(UserPreferences, UserPreferences.user_id == User.id)
-        .where(Enrollment.section_id.in_(section_ids), Enrollment.status == "active", User.institution_id == institution_id)
-    ).all()
-    members_by_section: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
-    prefs_by_student: dict[uuid.UUID, UserPreferences | None] = {}
-    for student_id, section_id, prefs in enrollments:
-        if self_id is not None and student_id != self_id:
-            continue
-        members_by_section[section_id].add(student_id)
-        prefs_by_student[student_id] = prefs
+    members_by_section, prefs_by_student = _section_members(db, institution_id, section_ids, self_id)
 
     task_data: dict[uuid.UUID, dict] = {}
     for assessment, course, section_id in rows:
