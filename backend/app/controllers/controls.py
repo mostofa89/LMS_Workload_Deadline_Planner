@@ -110,6 +110,7 @@ MAX_START_DISTANCE_DAYS = 5 * 366
 MAX_INTENSITY = 1.5  # where the heatmap's colour scale ends
 SAME_DAY_HOURS = 48  # deadlines further apart are never on the same local day
 HOURS_TOLERANCE = 1e-9  # hours are sums of fractions, so allow for rounding
+CLASH_WEIGHT, DAILY_PEAK_WEIGHT = 100_000, 100  # one clash outweighs any overload when scoring a date
 RECOVERY_CODE_COUNT = 10
 KEY_MAX_USES, KEY_MAX_DAYS, INVITE_MAX_DAYS = 500, 90, 30
 TOTP_STEP_SECONDS = 30
@@ -2284,45 +2285,49 @@ class TermLoad:
     weekly: dict[tuple[uuid.UUID, date], float]
 
 
-def _date_score(task: dict, candidate_at: datetime, load: TermLoad) -> float:
-    """How bad a date is: clashes first, then the busiest day, then the busiest week."""
-    candidate_day = candidate_at.astimezone(load.rules.tz).date()
-    original_day = task["due_at"].astimezone(load.rules.tz).date()
-    daily_hours = task["hours"] / load.rules.spread_days
-    current_days, proposed_days = (
-        _study_days(due_day, load.rules.spread_days, load.term.start_date, load.term.end_date)
-        for due_day in (original_day, candidate_day)
+def _clash_count(task: dict, moved_to: datetime, load: TermLoad) -> int:
+    """With how many other major assessments the task would clash on that date."""
+    if task["type"].casefold() not in load.rules.major_types:
+        return 0
+    return sum(
+        1 for other in load.major
+        if other["id"] != task["id"] and task["members"] & other["members"]
+        and load.rules.clash(moved_to, other["due_at"])
     )
-    clashes = sum(
-        1 for other in load.major if task["type"].casefold() in load.rules.major_types and other["id"] != task["id"]
-        and bool(task["members"] & other["members"])
-        and load.rules.clash(candidate_at, other["due_at"])
-    )
-    peak_ratio = 0.0
-    weekly_peak_ratio = 0.0
+
+
+def _peak_ratios(task: dict, moved_to: date, load: TermLoad) -> tuple[float, float]:
+    """The hours of the busiest student on the busiest day and in the busiest week that the task
+    touches, as a share of that student's limits."""
+    rules, term = load.rules, load.term
+    daily_hours = task["hours"] / rules.spread_days
+    due_day = task["due_at"].astimezone(rules.tz).date()
+    current_days = _study_days(due_day, rules.spread_days, term.start_date, term.end_date)
+    proposed_days = _study_days(moved_to, rules.spread_days, term.start_date, term.end_date)
+    weekly_change: dict[date, float] = defaultdict(float)
+    for day in current_days:
+        weekly_change[_monday(day)] -= daily_hours
+    for day in proposed_days:
+        weekly_change[_monday(day)] += daily_hours
+
+    daily_peak = weekly_peak = 0.0
     for student_id in task["members"]:
-        capacity, weekly_capacity = load.limits[student_id]
-        weekly_delta: dict[date, float] = defaultdict(float)
-        for day in current_days:
-            weekly_delta[_monday(day)] -= daily_hours
-        for day in proposed_days:
+        daily_limit, weekly_limit = load.limits[student_id]
+        for day in proposed_days if daily_limit > 0 else ():
             projected = load.daily.get((student_id, day), 0.0)
             # Remove this task's current contribution before placing its proposed date.
             if day in current_days:
                 projected -= daily_hours
-            projected += daily_hours
-            if capacity > 0:
-                peak_ratio = max(peak_ratio, projected / capacity)
-            weekly_delta[_monday(day)] += daily_hours
-        if weekly_capacity > 0:
-            weekly_peak_ratio = max(
-                weekly_peak_ratio,
-                max(
-                    (load.weekly.get((student_id, monday), 0.0) + delta for monday, delta in weekly_delta.items()),
-                    default=0.0,
-                ) / weekly_capacity,
-            )
-    return clashes * 100_000 + peak_ratio * 100 + weekly_peak_ratio
+            daily_peak = max(daily_peak, (projected + daily_hours) / daily_limit)
+        for monday, change in weekly_change.items() if weekly_limit > 0 else ():
+            weekly_peak = max(weekly_peak, (load.weekly.get((student_id, monday), 0.0) + change) / weekly_limit)
+    return daily_peak, weekly_peak
+
+
+def _date_score(task: dict, candidate_at: datetime, load: TermLoad) -> float:
+    """How bad a date is: clashes first, then the busiest day, then the busiest week."""
+    daily_peak, weekly_peak = _peak_ratios(task, candidate_at.astimezone(load.rules.tz).date(), load)
+    return _clash_count(task, candidate_at, load) * CLASH_WEIGHT + daily_peak * DAILY_PEAK_WEIGHT + weekly_peak
 
 
 def _suggest_date(task: dict, load: TermLoad) -> str | None:
