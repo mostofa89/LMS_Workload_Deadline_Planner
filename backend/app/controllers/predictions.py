@@ -2653,7 +2653,7 @@ def chat_system_prompt(role: str, card: dict[str, Any]) -> str:
         "4. Values named probability, risk or share are 0-1 fractions: write them as percents (0.05 is 5%).\n"
         "5. 'rank' 1 is the top priority, then 2, then 3. For \"what next\", give the next rank.\n"
         "6. You can't change anything (deadlines, grades, tickets, plans). If asked, suggest making a request in "
-        "WorkloadHub (for example an extension request).\n"
+        "DeadlineX (for example an extension request).\n"
         "7. The forecast is advisory and never decides grades, deadlines, discipline or eligibility. If method is "
         "'rule_fallback', the numbers come from simple rules, not a trained model.\n"
         "8. Keep it short: at most 5 sentences or a short list, plain and friendly."

@@ -8,7 +8,7 @@ import random
 import re
 import uuid
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, or_, select, union, update
@@ -42,7 +42,7 @@ from app.controllers.security import (
     section_ids_stmt,
     user_by_email,
 )
-from app.database import utcnow
+from app.database import as_utc, utcnow
 from app.models import (
     AdvisorAssignment,
     Announcement,
@@ -442,28 +442,13 @@ MODERATOR_ROLES = {"instructor", "ta", "teaching_assistant", "coordinator", "adm
 ANNOUNCEMENT_SCOPES = {"course": Course, "section": Section, "program": Program}
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _ensure_tz(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt
-
-
-def _role_keys(p: SignedInUser) -> set[str]:
-    roles = getattr(p, "roles", None) or getattr(p, "role_keys", None) or []
-    return {r.lower() if isinstance(r, str) else str(getattr(r, "key", r)).lower() for r in roles}
-
-
 def _require_announcer(p: SignedInUser) -> None:
-    if not (_role_keys(p) & ANNOUNCER_ROLES):
+    if not (set(p.roles) & ANNOUNCER_ROLES):
         raise PermissionDenied("Only staff or administrators can manage announcements.")
 
 
 def _require_moderator(db: Session, assessment: Assessment, p: SignedInUser) -> None:
-    if _role_keys(p) & MODERATOR_ROLES:
+    if set(p.roles) & MODERATOR_ROLES:
         return
     section = db.get(Section, assessment.section_id)
     if section and section.instructor_id == p.id:
@@ -472,7 +457,7 @@ def _require_moderator(db: Session, assessment: Assessment, p: SignedInUser) -> 
 
 
 def _can_access_assessment(db: Session, assessment: Assessment, p: SignedInUser) -> None:
-    keys = _role_keys(p)
+    keys = set(p.roles)
     if keys & (ANNOUNCER_ROLES | MODERATOR_ROLES):
         return
     enrolled = (
@@ -502,7 +487,7 @@ def create_academic_announcement(
         if not scope or scope.institution_id != p.institution_id:
             raise NotFound(f"{model.__name__} not found.")
 
-    publish_at = _ensure_tz(data.publish_at) if data.publish_at else _now()
+    publish_at = as_utc(data.publish_at) if data.publish_at else utcnow()
     ann = Announcement(
         institution_id=p.institution_id,
         scope_type=data.scope_type,
@@ -535,9 +520,9 @@ def list_academic_announcements(
     if scope_id is not None:
         q = q.filter(Announcement.scope_id == scope_id)
 
-    can_see_scheduled = include_scheduled and bool(_role_keys(p) & ANNOUNCER_ROLES)
+    can_see_scheduled = include_scheduled and bool(set(p.roles) & ANNOUNCER_ROLES)
     if not can_see_scheduled:
-        q = q.filter(Announcement.publish_at <= _now())
+        q = q.filter(Announcement.publish_at <= utcnow())
 
     return q.order_by(Announcement.is_pinned.desc(), Announcement.publish_at.desc()).all()
 
@@ -557,7 +542,7 @@ def update_academic_announcement(
     if data.is_pinned is not None:
         ann.is_pinned = data.is_pinned
     if data.publish_at is not None:
-        ann.publish_at = _ensure_tz(data.publish_at)
+        ann.publish_at = as_utc(data.publish_at)
     if data.is_archived is not None:
         ann.is_archived = data.is_archived
 

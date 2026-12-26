@@ -59,7 +59,7 @@ class Settings(BaseSettings):
 
     # ---- two-step verification. The spec allows 2FA to be mandatory for staff roles; per the
     # project's policy it is required for every staff role except registrar and TA. Values are
-    # ROLE KEYS (see SYSTEM_ROLES in app/controllers/roles.py) — display names like
+    # ROLE KEYS (see SYSTEM_ROLES in app/controllers/security.py) — display names like
     # "support / help desk" or "department head" would never match and silently disable 2FA.
     mfa_token_minutes: int = 5
     mfa_email_otp_enabled: bool = True

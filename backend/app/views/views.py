@@ -84,7 +84,7 @@ from app.views.schemas import (
 
 
 # ==================================================================================================
-# VIEW HELPERS — FastAPI dependencies and browser session cookies used by the routes. Session
+# SHARED BY THE VIEWS — FastAPI dependencies and browser session cookies used by the routes. Session
 # cookies: - Refresh token: HttpOnly, SameSite=Strict cookie scoped to the auth routes, so scripts
 # can't read it and other sites can't send it. - CSRF: double-submit. A readable `lms_csrf` cookie
 # is set alongside; requests that authenticate with the refresh cookie must echo it in the `X-CSRF-

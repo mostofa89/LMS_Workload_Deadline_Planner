@@ -10,7 +10,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
 
@@ -47,7 +47,7 @@ from app.controllers.security import (
     validate_template_overrides,
     zone,
 )
-from app.database import Base, utcnow
+from app.database import Base, as_utc, utcnow
 from app.models import (
     AdvisorAssignment,
     Assessment,
@@ -846,25 +846,10 @@ def coordinator_heatmap(db: Session, p: Principal, week: str | None) -> list[dic
 DASHBOARD_STAFF_ROLES = {"instructor", "coordinator", "admin", "superadmin", "department_head"}
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _ensure_tz(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt
-
-
-def _role_keys(p: SignedInUser) -> set[str]:
-    roles = getattr(p, "roles", None) or getattr(p, "role_keys", None) or []
-    return {r.lower() if isinstance(r, str) else str(getattr(r, "key", r)).lower() for r in roles}
-
-
 def _can_view_student_dashboard(db: Session, student_id: uuid.UUID, p: SignedInUser) -> None:
     if p.id == student_id:
         return
-    keys = _role_keys(p)
+    keys = set(p.roles)
     if keys & DASHBOARD_STAFF_ROLES:
         return
     if "advisor" in keys:
@@ -917,7 +902,7 @@ def get_personal_dashboard(
         raise NotFound("Student not found.")
     _can_view_student_dashboard(db, target_id, p)
 
-    now = _now()
+    now = utcnow()
     horizon = now + timedelta(days=7)
 
     prefs = db.get(UserPreferences, target_id)
@@ -996,9 +981,9 @@ def get_personal_dashboard(
     for a in assessments:
         sec = sections.get(a.section_id)
         course = courses.get(sec.course_id) if sec else None
-        class_due = _ensure_tz(a.due_at)
+        class_due = as_utc(a.due_at)
         ov = overrides.get(a.id)
-        eff_due = _ensure_tz(ov.due_at) if ov else class_due
+        eff_due = as_utc(ov.due_at) if ov else class_due
         is_submitted = a.id in submitted_ids
         is_overdue = (not is_submitted) and (eff_due < now)
         is_upcoming_7d = (not is_submitted) and (now <= eff_due <= horizon)

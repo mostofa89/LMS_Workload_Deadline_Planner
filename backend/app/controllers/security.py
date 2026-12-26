@@ -176,7 +176,7 @@ def signup_rejected() -> AppError:
 
 
 # ==================================================================================================
-# Pure text helpers: normalising emails and codes, generating human-readable codes.
+# Pure text functions: normalising emails and codes, generating human-readable codes.
 # ==================================================================================================
 
 
@@ -566,7 +566,7 @@ def clear_throttle(db: Session, keys: ThrottleKeys) -> None:
 
 
 # ==================================================================================================
-# Sign in with Google / Apple — OpenID Connect provider adapters (a helper for controls.py). Each
+# Sign in with Google / Apple — OpenID Connect provider adapters (used by controls.py). Each
 # adapter builds the provider's consent URL and turns the authorization code it sends back into a
 # verified identity: the ID token's signature is checked against the provider's published keys, and
 # its audience, issuer, expiry and nonce are checked too. Decisions (link, sign in, sign up) live in

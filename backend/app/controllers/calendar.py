@@ -96,7 +96,7 @@ def _ics_time(d: datetime) -> str:
 
 def build_ics(events: list[dict[str, Any]]) -> str:
     """iCalendar text for events with uid, title, description, start, end."""
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//WorkloadHub//Deadlines//EN", "CALSCALE:GREGORIAN"]
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//DeadlineX//Deadlines//EN", "CALSCALE:GREGORIAN"]
     stamp = _ics_time(utcnow())
     for ev in events:
         lines += [

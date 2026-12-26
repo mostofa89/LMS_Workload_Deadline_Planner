@@ -1,4 +1,4 @@
-"""The background jobs moved from WorkloadHub. `app.worker` runs them all the time.
+"""The background jobs. `app.worker` runs them all the time.
 
 Each tick sends the emails that are due, publishes scheduled assessments, builds waiting reports and trains the models
 that were asked for. The periodic jobs run at most once per period: `job_runs` keeps a row for each, so a restart or a

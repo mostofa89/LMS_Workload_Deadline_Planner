@@ -10,7 +10,7 @@ import re
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +69,7 @@ from app.controllers.security import (
     section_ids_stmt,
     zone,
 )
-from app.database import utcnow
+from app.database import as_utc, utcnow
 from app.models import (
     AdvisorAssignment,
     Assessment,
@@ -1814,16 +1814,6 @@ NO_PENALTY = PolicyValues("per_day", 0, 0, 0, None)
 EXTENSION_STAFF_ROLES = {"coordinator", "admin", "superadmin", "advisor"}  # besides the teachers of the section
 
 
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _ensure_tz(dt: datetime) -> datetime:
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt
-
-
 def _is_enrolled(db: Session, section_id: uuid.UUID, student_id: uuid.UUID) -> bool:
     return (
         db.query(Enrollment)
@@ -1847,13 +1837,8 @@ def _get_own_assessment(db: Session, assessment_id: uuid.UUID, p: SignedInUser) 
     return assessment
 
 
-def _role_keys(p: SignedInUser) -> set[str]:
-    roles = getattr(p, "roles", None) or getattr(p, "role_keys", None) or []
-    return {r.lower() if isinstance(r, str) else str(getattr(r, "key", r)).lower() for r in roles}
-
-
 def _require_staff_for_assessment(db: Session, assessment: Assessment, p: SignedInUser) -> None:
-    if not _role_keys(p) & EXTENSION_STAFF_ROLES and p.id not in section_teachers(db, assessment.section, {"instructor"}):
+    if not set(p.roles) & EXTENSION_STAFF_ROLES and p.id not in section_teachers(db, assessment.section, {"instructor"}):
         raise PermissionDenied("Only assigned staff can manage this assessment.")
 
 
@@ -1866,7 +1851,7 @@ def effective_due_at(db: Session, assessment: Assessment, student_id: uuid.UUID)
         )
         .first()
     )
-    return _ensure_tz(ov.due_at if ov else assessment.due_at)
+    return as_utc(ov.due_at if ov else assessment.due_at)
 
 
 # ---- F7: Extensions ----
@@ -1876,7 +1861,7 @@ def create_extension_request(
 ) -> ExtensionRequest:
     assessment = _get_own_assessment(db, assessment_id, p)
 
-    req_due = _ensure_tz(data.requested_due_at)
+    req_due = as_utc(data.requested_due_at)
     current_due = effective_due_at(db, assessment, p.id)
     if req_due <= current_due:
         raise ValidationFailed("Requested due date must be after your current due date.")
@@ -1975,7 +1960,7 @@ def submit_work(
 ) -> Submission:
     assessment = _get_own_assessment(db, assessment_id, p)
 
-    now = _now()
+    now = utcnow()
     due = effective_due_at(db, assessment, p.id)
     # Without a policy of its own, late work is accepted here without a penalty.
     late = evaluate_late(policy_for(db, assessment) if assessment.late_policy else NO_PENALTY, due, now)
@@ -2027,7 +2012,7 @@ def grade_academic_submission(
     sub.grade.adjusted_score = round(data.raw_score * (1.0 - effective_penalty / 100.0), 2)
     sub.grade.feedback = data.feedback.strip()
     sub.grade.graded_by = p.id
-    sub.grade.graded_at = _now()
+    sub.grade.graded_at = utcnow()
     db.commit()
     db.refresh(sub)
     return sub

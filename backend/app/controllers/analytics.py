@@ -1439,13 +1439,8 @@ def build_report_in_background(export_id: uuid.UUID) -> None:
 REPORT_STAFF_ROLES = {"coordinator", "admin", "superadmin", "department_head"}  # besides the teachers of the section
 
 
-def _role_keys(p: SignedInUser) -> set[str]:
-    roles = getattr(p, "roles", None) or getattr(p, "role_keys", None) or []
-    return {r.lower() if isinstance(r, str) else str(getattr(r, "key", r)).lower() for r in roles}
-
-
 def _require_section_staff(db: Session, section: Section, p: SignedInUser) -> None:
-    if not _role_keys(p) & REPORT_STAFF_ROLES and p.id not in section_teachers(db, section, {"instructor"}):
+    if not set(p.roles) & REPORT_STAFF_ROLES and p.id not in section_teachers(db, section, {"instructor"}):
         raise PermissionDenied("Only assigned staff can export section reports.")
 
 
