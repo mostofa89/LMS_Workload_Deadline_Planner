@@ -139,18 +139,20 @@ def refresh_token_from_request(request: Request, body: RefreshIn | None) -> tupl
 #=============================================================================================
 
 OAUTH_COOKIE = "lms_oauth"
+OAUTH_CALENDAR_COOKIE = "lms_oauth_cal"
+CALENDAR_COOKIE_PATH = "/api/v1/calendar-connections"
 
 
-def set_oauth_cookie(resp: Response, binder: str) -> None:
+def set_oauth_cookie(resp: Response, binder: str, name: str = OAUTH_COOKIE, path: str = AUTH_COOKIE_PATH) -> None:
     """Lax, not Strict: the browser must still send it on the request the callback page makes right
     after the provider redirects back."""
     settings = get_settings()
-    resp.set_cookie(OAUTH_COOKIE, binder, max_age=OAUTH_STATE_MINUTES * 60, httponly=True,
-                    secure=settings.cookie_secure, samesite="lax", path=AUTH_COOKIE_PATH, domain=settings.cookie_domain)
+    resp.set_cookie(name, binder, max_age=OAUTH_STATE_MINUTES * 60, httponly=True,
+                    secure=settings.cookie_secure, samesite="lax", path=path, domain=settings.cookie_domain)
 
 
-def clear_oauth_cookie(resp: Response) -> None:
-    resp.delete_cookie(OAUTH_COOKIE, path=AUTH_COOKIE_PATH, domain=get_settings().cookie_domain)
+def clear_oauth_cookie(resp: Response, name: str = OAUTH_COOKIE, path: str = AUTH_COOKIE_PATH) -> None:
+    resp.delete_cookie(name, path=path, domain=get_settings().cookie_domain)
 
 
 #=============================================================================================

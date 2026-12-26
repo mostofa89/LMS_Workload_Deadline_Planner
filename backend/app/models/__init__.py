@@ -24,6 +24,7 @@ from app.models.calendar import (
     StudyBlock,
     StudyPlan,
 )
+from app.models.calendar_sync import CalendarConnection, CalendarSyncRecord
 from app.models.course_results import Assessment, AttendanceRecord, Grade, Submission
 from app.models.early_warning import AdvisorIntervention, EscalationAlert, ReportExport, StudentRiskScore
 from app.models.effort import EffortLog, StudentEstimate, TimeEntry, WorkloadEstimate
@@ -147,4 +148,6 @@ __all__ = [
     "EscalationAlert",
     "ReportExport",
     "StudentRiskScore",
+    "CalendarConnection",
+    "CalendarSyncRecord",
 ]

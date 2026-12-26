@@ -26,15 +26,18 @@ from app.views.analytics_routes import router as analytics_router
 from app.views.assignment_routes import router as assignment_router
 from app.views.balancing_routes import router as balancing_router
 from app.views.calendar_routes import router as calendar_router
+from app.views.calendar_sync_routes import router as calendar_sync_router
 from app.views.clash_routes import router as clash_router
 from app.views.community_routes import router as community_router
 from app.views.course_routes import router as course_router
 from app.views.escalation_routes import router as escalation_router
 from app.views.estimate_routes import router as estimate_router
+from app.views.exam_routes import router as exam_router
 from app.views.extension_request_routes import router as extension_request_router
 from app.views.kanban_routes import router as kanban_router
 from app.views.message_routes import router as message_router
 from app.views.milestone_routes import router as milestone_router
+from app.views.parent_summary_routes import router as parent_summary_router
 from app.views.planner_routes import router as planner_router
 from app.views.profile_routes import router as profile_router
 from app.views.project_group_routes import router as project_group_router
@@ -114,6 +117,9 @@ app.include_router(escalation_router, prefix="/api/v1")
 app.include_router(analytics_router, prefix="/api/v1")
 app.include_router(risk_router, prefix="/api/v1")
 app.include_router(report_export_router, prefix="/api/v1")
+app.include_router(calendar_sync_router, prefix="/api/v1")
+app.include_router(parent_summary_router, prefix="/api/v1")
+app.include_router(exam_router, prefix="/api/v1")
 
 
 @app.exception_handler(AppError)

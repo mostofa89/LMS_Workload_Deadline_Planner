@@ -112,6 +112,9 @@ class ExamSession(UUIDPk, Timestamps, Base):
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     duration_minutes: Mapped[int] = mapped_column(Integer, default=120)
     room: Mapped[str] = mapped_column(String(60), default="")
+    seats: Mapped[int | None] = mapped_column(Integer)
+    invigilator_ids: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    scheduled_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class ClashRecord(UUIDPk, Base):
