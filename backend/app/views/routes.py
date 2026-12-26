@@ -695,10 +695,7 @@ def _role_out(role: Role) -> schemas.RoleOut:
 def admin_create_role_view(
     body: schemas.RoleIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
 ) -> schemas.RoleOut:
-    role = controls.create_custom_role(
-        db, p, body.key, body.name, body.default_scope, body.capabilities, body.description or ""
-    )
-    return _role_out(role)
+    return _role_out(controls.create_custom_role(db, p, body))
 
 
 @identity_router.put("/admin/roles/{role_id}/capabilities", response_model=schemas.RoleOut)

@@ -1425,36 +1425,29 @@ def _check_role_scope(default_scope: str, caps: list[str]) -> None:
         )
 
 
-def create_custom_role(
-    db: Session,
-    actor: Any,
-    key: str,
-    name: str,
-    default_scope: str,
-    caps: list[str],
-    description: str = "",
-) -> Role:
-    check_caps_known(caps)
-    if key in SYSTEM_ROLES:
+def create_custom_role(db: Session, actor: Any, body: Any) -> Role:
+    check_caps_known(body.capabilities)
+    caps = sorted(set(body.capabilities))
+    if body.key in SYSTEM_ROLES:
         raise Conflict("That role key is reserved for system use.", code="ROLE_KEY_RESERVED")
-    _check_role_scope(default_scope, caps)
+    _check_role_scope(body.default_scope, caps)
     ensure_no_escalation(actor, set(caps))
-    if db.scalar(select(Role.id).where(Role.institution_id == actor.institution_id, Role.key == key)):
+    if db.scalar(select(Role.id).where(Role.institution_id == actor.institution_id, Role.key == body.key)):
         raise Conflict("A role with that key already exists.", code="ROLE_KEY_EXISTS")
 
     role = Role(
         institution_id=actor.institution_id,
-        key=key,
-        name=name.strip(),
-        description=(description or "").strip()[:500],
-        default_scope=default_scope,
+        key=body.key,
+        name=body.name.strip(),
+        description=(body.description or "").strip()[:500],
+        default_scope=body.default_scope,
         is_system=False,
-        capabilities=[RoleCapability(capability=c) for c in sorted(set(caps))],
+        capabilities=[RoleCapability(capability=c) for c in caps],
     )
     db.add(role)
     db.flush()
     _record_admin(db, actor, "access.role_created", f"Custom role '{role.key}' created by administrator",
-                  target_type="role", target_id=role.id, meta={"capabilities": sorted(set(caps))})
+                  target_type="role", target_id=role.id, meta={"capabilities": caps})
     db.commit()
     return role
 
