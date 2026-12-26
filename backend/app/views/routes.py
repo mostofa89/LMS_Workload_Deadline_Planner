@@ -544,16 +544,7 @@ def revoke_registration_key_view(
 def issue_guardian_invite_view(
     body: schemas.GuardianInviteIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.GuardianInviteOut:
-    invite, raw = controls.issue_guardian_invite(
-        db,
-        _user(db, p),
-        guardian_email=body.guardian_email,
-        relation=body.relation,
-        permitted_fields=body.permitted_fields,
-        notify=body.notify,
-        expires_in_days=body.expires_in_days,
-        ip=p.ip,
-    )
+    invite, raw = controls.issue_guardian_invite(db, _user(db, p), body, p.ip)
     return schemas.GuardianInviteOut(
         id=invite.id,
         code=raw,

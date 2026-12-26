@@ -1638,29 +1638,19 @@ def revoke_registration_key(db: Session, actor: Any, key_id: uuid.UUID, reason: 
     db.commit()
 
 
-def issue_guardian_invite(
-    db: Session,
-    student: User,
-    *,
-    guardian_email: str = "",
-    relation: str = "",
-    permitted_fields: list[str] | None = None,
-    notify: bool = False,
-    expires_in_days: int = 7,
-    ip: str | None = None,
-) -> tuple[GuardianInvite, str]:
-    if not (1 <= expires_in_days <= 30):
+def issue_guardian_invite(db: Session, student: User, body: Any, ip: str | None) -> tuple[GuardianInvite, str]:
+    if not (1 <= body.expires_in_days <= 30):
         raise ValidationFailed("Guardian invite validity must be 1-30 days.", code="INVALID_EXPIRES")
     raw = "GRD-" + human_code(3)
     invite = GuardianInvite(
         student_id=student.id,
         code_hash=guardian_code_digest(raw),
         code_hint=raw[-4:],
-        guardian_email=normalize_email(guardian_email) if guardian_email else "",
-        relation=relation.strip()[:40],
-        permitted_fields=list(permitted_fields or []),
-        notify=notify,
-        expires_at=utcnow() + timedelta(days=expires_in_days),
+        guardian_email=normalize_email(body.guardian_email) if body.guardian_email else "",
+        relation=body.relation.strip()[:40],
+        permitted_fields=list(body.permitted_fields),
+        notify=body.notify,
+        expires_at=utcnow() + timedelta(days=body.expires_in_days),
     )
     db.add(invite)
     db.flush()
