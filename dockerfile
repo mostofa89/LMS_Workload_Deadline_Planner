@@ -8,7 +8,9 @@ FROM python:3.14-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    UPLOAD_DIR=/data/uploads \
+    MODEL_DIR=/data/models
 
 WORKDIR /app
 
@@ -27,15 +29,17 @@ RUN python -m pip install -r requirements-ml.txt
 
 # Copy the application package.
 COPY backend/app/ ./app/
+COPY backend/scripts/ ./scripts/
 
 # Copy Alembic configuration and database migrations.
 COPY backend/alembic.ini ./alembic.ini
 COPY backend/migrations/ ./migrations/
 
-# Run the API as an unprivileged user.
+# Run the API as an unprivileged user. /data keeps uploads, reports and trained models.
 RUN groupadd --system app \
     && useradd --system --gid app --home-dir /app app \
-    && chown -R app:app /app
+    && mkdir -p /data/uploads /data/models \
+    && chown -R app:app /app /data
 USER app
 
 EXPOSE 8080

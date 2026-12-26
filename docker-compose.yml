@@ -48,6 +48,7 @@ services:
       - EMAIL_FROM=${EMAIL_FROM:-noreply@example.com}
     volumes:
       - ./risk-models:/risk-models:ro
+      - filedata:/data
     depends_on:
       db:
         condition: service_healthy
@@ -67,9 +68,12 @@ services:
       - DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/lms_workload_planner
       - JWT_SECRET=${JWT_SECRET:?Set it in .env. See .env.example}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY:?Set it in .env. See .env.example}
+    volumes:
+      - filedata:/data
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
   pgdata:
+  filedata:
