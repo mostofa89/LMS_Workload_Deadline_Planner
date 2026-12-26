@@ -276,7 +276,6 @@ def run_deadline_reminders(db: Session, *, within_hours: int = 48, actor_id=None
     )
     sent = skipped = 0
     assessments_hit = 0
-    seen: set[tuple] = set()
     rows = db.execute(stmt).all()  # materialize before writes below touch the session
     for assessment, course in rows:
         assessments_hit += 1
@@ -288,9 +287,6 @@ def run_deadline_reminders(db: Session, *, within_hours: int = 48, actor_id=None
         else:
             student_ids = _course_students(db, course.id)
         for sid in sorted(set(student_ids), key=str):
-            if (assessment.id, sid) in seen:
-                continue
-            seen.add((assessment.id, sid))
             student = db.get(User, sid)
             if student is None or not _email_enabled(db, sid):
                 skipped += 1
