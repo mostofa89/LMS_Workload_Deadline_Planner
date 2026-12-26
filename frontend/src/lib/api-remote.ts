@@ -347,6 +347,14 @@ export interface KanbanProject {
   roleRequirements: string[];
   members: { id: string; name: string; initials: string; role: string }[];
 }
+export interface UserGrant {
+  id: string;
+  role_key: string;
+  role_name: string;
+  scope_type: string;
+  scope_id: string | null;
+}
+
 export interface UserRow {
   id: string; name: string; email: string; role: Role; roleName: string; roles: string[];
   department?: string | null; avatarInitials: string; status: string; lastActive?: string | null; created_at?: string;
@@ -481,6 +489,8 @@ export const authApi = {
   resendEmailVerification: (email: string) =>
     authPost<{ message: string }>("/auth/email-verification/resend", { email }),
   requestPasswordReset: (email: string) => authPost<{ message: string }>("/auth/password-reset/request", { email }),
+  confirmPasswordReset: (token: string, newPassword: string) =>
+    authPost<{ message: string }>("/auth/password-reset/confirm", { token, new_password: newPassword }),
   sessions: () => get<SessionRow[]>("/auth/sessions"),
   revokeSession: (id: string) => del<null>(`/auth/sessions/${id}`),
   logoutAll: () => post<{ message: string }>("/auth/logout-all"),
@@ -564,6 +574,10 @@ export const remoteApi = {
 
   // project boards
   getKanbanProjects: () => get<KanbanProject[]>(`${A}/kanban/projects`),
+  /** The sections where the student can start a board. */
+  getBoardSections: () => get<{ id: string; section: string; course: string; term: string }[]>("/workload/boards/sections"),
+  createBoard: (sectionId: string, title: string, memberEmails: string[]) =>
+    post<{ id: string }>("/workload/boards", { section_id: sectionId, title, member_emails: memberEmails }),
   getProjectGroups: () => get<ProjectGroups[]>(`${A}/project-groups`),
   assignProjectGroups: (assessmentId: string, groupSize: number) => post<ProjectGroups>(`${A}/project-groups/${assessmentId}/assign`, { groupSize }),
   moveGroupMember: (assessmentId: string, studentId: string, boardId: string) => post<ProjectGroups>(`${A}/project-groups/${assessmentId}/move`, { studentId, boardId }),
@@ -714,6 +728,13 @@ export const extendedApi = {
 
   getUsers: () => get<UserRow[]>(`${A}/users`),
   setUserStatus: (id: string, status: "active" | "disabled", reason: string) => patch<unknown>(`/users/${id}/status`, { status, reason }),
+  // roles of one person (feature 2)
+  getUserRoles: (userId: string) => get<UserGrant[]>(`/auth/admin/users/${userId}/roles`),
+  getAdminRoles: () => get<{ id: string; key: string; name: string; default_scope: string }[]>("/auth/admin/roles"),
+  getScopes: () => get<Record<"departments" | "programs" | "sections", { id: string; name: string }[]>>("/auth/admin/scopes"),
+  giveRole: (userId: string, role: string, scopeType: string, scopeId: string | null) =>
+    post<UserGrant>(`/auth/admin/users/${userId}/roles`, { role_key: role, scope_type: scopeType, scope_id: scopeId }),
+  removeRole: (userId: string, grantId: string) => del<null>(`/auth/admin/users/${userId}/roles/${grantId}`),
   getRegistrationKeys: () => get<RegistrationKey[]>(`${A}/registration-keys`),
   createRegistrationKey: (role: Role, note: string) => post<RegistrationKey>(`${A}/registration-keys`, { role, note }),
   revokeRegistrationKey: (id: string) => post<RegistrationKey>(`${A}/registration-keys/${id}/revoke`),

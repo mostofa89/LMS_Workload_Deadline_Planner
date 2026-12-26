@@ -4,24 +4,22 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Home, LogIn, type LucideIcon, SearchX, ShieldX, UserX } from "lucide-react";
+import { ArrowLeft, Home, LogIn, type LucideIcon, RotateCw, SearchX, ShieldX, TriangleAlert, UserX } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { canRetry, STATUS } from "@/lib/status";
 
 // ============================================================
-// Full-page status screen for refused or missing addresses:
+// Full-page status screen for refused, missing or failing addresses:
 // shows the HTTP status code, what it means and a way out.
 // ============================================================
 
-const STATUS: Record<number, { title: string; text: string; icon: LucideIcon }> = {
-  401: { title: "Unauthorized", text: "You need to sign in before you can open this page.", icon: UserX },
-  403: { title: "Forbidden", text: "You're signed in, but your role isn't allowed to open this page.", icon: ShieldX },
-  404: { title: "Page not found", text: "There's nothing at this address. It may have moved, or the link is wrong.", icon: SearchX },
-};
+const ICONS: Record<number, LucideIcon> = { 401: UserX, 403: ShieldX, 404: SearchX };
 
 export function StatusPage({
   code, reason, path, homeHref, fullScreen = false, pending = false,
 }: {
-  code: 401 | 403 | 404;
+  /** One of the codes in src/lib/status.ts. */
+  code: number;
   reason?: string;
   path?: string;
   /** The signed-in user's dashboard; omitted when signed out. */
@@ -32,7 +30,7 @@ export function StatusPage({
 }) {
   const router = useRouter();
   const s = STATUS[code];
-  const Icon = s.icon;
+  const Icon = ICONS[code] ?? TriangleAlert;
   const signIn = path ? `/login?next=${encodeURIComponent(path)}` : "/login";
 
   return (
@@ -54,7 +52,11 @@ export function StatusPage({
           <p className="mx-auto mt-3 w-fit max-w-full truncate rounded-md bg-muted px-2 py-1 font-mono text-[11px] text-muted-foreground">{path}</p>
         )}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-          {pending ? null : code === 401 || !homeHref ? (
+          {pending ? null : canRetry(code) ? (
+            <Button className="bg-btn text-white hover:bg-btn-hover" onClick={() => window.location.reload()}>
+              <RotateCw className="h-4 w-4" /> Try again
+            </Button>
+          ) : code === 401 || !homeHref ? (
             <Button asChild className="bg-btn text-white hover:bg-btn-hover">
               <Link href={signIn}><LogIn className="h-4 w-4" /> Sign in</Link>
             </Button>

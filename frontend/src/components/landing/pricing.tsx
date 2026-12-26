@@ -79,7 +79,7 @@ export function Pricing() {
                   </li>
                 ))}
               </ul>
-              <a className={`btn ${t.featured ? "btn-primary" : "btn-ghost"} btn-block`} href="/register">
+              <a className={`btn ${t.featured ? "btn-primary" : "btn-ghost"} btn-block`} href="/signup">
                 Start with {t.name}
               </a>
             </article>

@@ -30,7 +30,7 @@ function Callback() {
     },
     async (code, state) => {
       const status = await loginWithSso(provider, code, state, params.get("name") ?? undefined);
-      if (status === "signup_required") router.replace("/register");
+      if (status === "signup_required") router.replace("/signup");
       else if (status === "authenticated") router.replace("/login"); // forwards signed-in users to their dashboard
       else router.replace("/two-factor");
     },

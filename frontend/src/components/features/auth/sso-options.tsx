@@ -76,7 +76,7 @@ export function SsoOptions({ demoMode, mode = "signin" }: { demoMode: boolean; m
     setBusy("simulated");
     try {
       const result = await loginWithSso("simulated", `sim-${email}|${email}`);
-      if (result === "signup_required") router.push("/register");
+      if (result === "signup_required") router.push("/signup");
       else if (result !== "authenticated") router.push("/two-factor");
       else toast.success("Signed in with Simulated SSO", { description: "Development stand-in — not an institutional login." });
     } catch (err) {

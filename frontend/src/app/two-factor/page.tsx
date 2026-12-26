@@ -2,7 +2,7 @@
 
 // Feature F1 / FR-01 — User Authentication (Owner: Member 1)
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { KeyRound, Loader2, Mail, Smartphone } from "lucide-react";
 import { AuthCta, AuthField, AuthShell, authStyles as a } from "@/components/features/auth/auth-shell";
@@ -27,10 +27,11 @@ export default function TwoFactorPage() {
   const [error, setError] = useState<string | null>(null);
   const [enroll, setEnroll] = useState<{ secret: string; uri: string } | null>(null);
   const [recovery, setRecovery] = useState<string[] | null>(null);
+  const enrolling = useRef(false); // signing in ends `pendingMfa`, but the recovery codes must still be shown
 
   useEffect(() => {
     if (!pendingMfa) {
-      router.replace("/login");
+      if (!enrolling.current) router.replace("/login");
       return;
     }
     if (pendingMfa.enrollment) {
@@ -39,6 +40,19 @@ export default function TwoFactorPage() {
         .catch((e) => setError(errorMessage(e)));
     }
   }, [pendingMfa, router]);
+
+  const back = { onClick: () => router.push("/login"), label: "Back to sign in" };
+
+  if (recovery) {
+    return (
+      <AuthShell title="Save your recovery codes" subtitle="Each code works once if you lose your authenticator. They won't be shown again." back={back}>
+        <ul className="grid grid-cols-2 gap-2 font-mono text-sm">
+          {recovery.map((c) => <li key={c} className={a.notice}>{c}</li>)}
+        </ul>
+        <AuthCta type="button" onClick={() => router.push("/login")}>I&apos;ve saved them, continue</AuthCta>
+      </AuthShell>
+    );
+  }
 
   if (!pendingMfa) return null;
 
@@ -58,31 +72,20 @@ export default function TwoFactorPage() {
     setError(null);
     try {
       if (pendingMfa.enrollment) {
+        enrolling.current = true;
         setRecovery(await completeEnrollment(code));
         return;
       }
       const user = await verify2FA(code, method);
       router.push(roleDefinition(user.role).homeRoute);
     } catch (e) {
+      enrolling.current = false;
       setError(errorMessage(e, "That code didn't work."));
       setCode("");
     } finally {
       setLoading(false);
     }
   };
-
-  const back = { onClick: () => router.push("/login"), label: "Back to sign in" };
-
-  if (recovery) {
-    return (
-      <AuthShell title="Save your recovery codes" subtitle="Each code works once if you lose your authenticator. They won't be shown again." back={back}>
-        <ul className="grid grid-cols-2 gap-2 font-mono text-sm">
-          {recovery.map((c) => <li key={c} className={a.notice}>{c}</li>)}
-        </ul>
-        <AuthCta type="button" onClick={() => router.push("/login")}>I&apos;ve saved them, continue</AuthCta>
-      </AuthShell>
-    );
-  }
 
   const otp = method !== "recovery_code";
   const subtitle = pendingMfa.enrollment

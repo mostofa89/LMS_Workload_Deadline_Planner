@@ -18,7 +18,7 @@ export { s as authStyles };
 const DEFAULT_FOOTER = [
   { href: "/", label: "Home" },
   { href: "/#faq", label: "Help" },
-  { href: "/register", label: "Create an account" },
+  { href: "/signup", label: "Create an account" },
 ];
 
 export function AuthShell({

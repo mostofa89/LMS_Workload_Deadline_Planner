@@ -13,7 +13,7 @@ export function Cta() {
             scramble.
           </p>
           <div className="cta-actions">
-            <a className="btn btn-light" href="/register">
+            <a className="btn btn-light" href="/signup">
               Start your free trial <span aria-hidden="true">→</span>
             </a>
             <a className="btn btn-outline-light" href="#pricing">

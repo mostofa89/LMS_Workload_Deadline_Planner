@@ -40,7 +40,7 @@ export function Hero() {
           </p>
 
           <div className="hero-ctas" data-hero="4">
-            <a className="btn btn-primary btn-lg" href="/register">
+            <a className="btn btn-primary btn-lg" href="/signup">
               Get started <ArrowRight className="btn-arrow" aria-hidden="true" />
             </a>
             <a className="btn btn-quiet btn-lg" href="#features">

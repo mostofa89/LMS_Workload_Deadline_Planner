@@ -77,7 +77,7 @@ export function Navbar() {
               Sign in
             </a>
           )}
-          <a className="btn btn-primary btn-sm header-cta" href={user ? authHref : "/register"}>
+          <a className="btn btn-primary btn-sm header-cta" href={user ? authHref : "/signup"}>
             {user ? "Open dashboard" : "Get started"} <ArrowRight className="btn-arrow" aria-hidden="true" />
           </a>
           <button
@@ -114,7 +114,7 @@ export function Navbar() {
           <div className="mm-row">
             <ThemeToggle />
             <div className="mm-ctas">
-              <a className="btn btn-primary" href={user ? authHref : "/register"} onClick={closeMenu}>
+              <a className="btn btn-primary" href={user ? authHref : "/signup"} onClick={closeMenu}>
                 {user ? "Open dashboard" : "Get started"} <ArrowRight className="btn-arrow" aria-hidden="true" />
               </a>
             </div>
