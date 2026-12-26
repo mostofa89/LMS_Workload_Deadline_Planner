@@ -156,3 +156,19 @@ def test_a_guardian_waits_for_the_student(campus, call, account, db):
         db.commit()
         for page in pages:
             call(parent, "GET", page, expected)
+
+
+def test_a_draft_is_hidden_from_students(campus, call):
+    draft = campus.assessment(status="draft")
+    threads = f"{COMMUNITY}/assessments/{draft['id']}/threads"
+    talk = call(campus.ines, "POST", threads, 201, json={"title": "Notes", "body": "For staff"})
+    replies = f"{COMMUNITY}/threads/{talk['id']}/replies"
+    refused(call, campus.sam,
+            ("POST", f"{WORK}/assessments/{draft['id']}/submissions", {"submission_text": "Done"}),
+            ("POST", f"{WORK}/assessments/{draft['id']}/extensions",
+             {"requested_due_at": ahead(9), "reason": "I was in hospital."}),
+            ("GET", threads, None), ("POST", threads, {"title": "When?", "body": "?"}),
+            ("GET", replies, None), ("POST", replies, {"body": "Hi"}))
+    call(campus.ines, "PUT", f"{WORK}/assessments/{draft['id']}/late-policy", 200, json={})
+    call(campus.ines, "PATCH", f"{COURSES}/assessments/{draft['id']}", 200, json={"status": "published"})
+    submit(call, campus.sam, draft)

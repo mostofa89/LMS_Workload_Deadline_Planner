@@ -77,6 +77,8 @@ def _can_access_assessment(db: Session, assessment: Assessment, p: Principal) ->
     )
     if not enrolled:
         raise PermissionDenied("You do not have access to this assessment's discussions.")
+    if assessment.state == "draft":  # still hidden from students
+        raise NotFound("Assessment not found.")
 
 
 # ---- Announcements ----

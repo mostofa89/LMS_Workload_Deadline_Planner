@@ -55,6 +55,16 @@ def _is_enrolled(db: Session, section_id: uuid.UUID, student_id: uuid.UUID) -> b
     )
 
 
+def _get_own_assessment(db: Session, assessment_id: uuid.UUID, p: Principal) -> Assessment:
+    """The assessment, for a student of its section. A draft is hidden."""
+    assessment = get_assessment(db, assessment_id, p)
+    if not _is_enrolled(db, assessment.section_id, p.id):
+        raise PermissionDenied("You are not enrolled in this assessment's section.")
+    if assessment.state == "draft":
+        raise NotFound("Assessment not found.")
+    return assessment
+
+
 def _role_keys(p: Principal) -> set[str]:
     roles = getattr(p, "roles", None) or getattr(p, "role_keys", None) or []
     return {r.lower() if isinstance(r, str) else str(getattr(r, "key", r)).lower() for r in roles}
@@ -99,9 +109,7 @@ def compute_penalty_percent(
 def create_extension_request(
     db: Session, assessment_id: uuid.UUID, data: ExtensionRequestCreate, p: Principal
 ) -> ExtensionRequest:
-    assessment = get_assessment(db, assessment_id, p)
-    if not _is_enrolled(db, assessment.section_id, p.id):
-        raise PermissionDenied("You are not enrolled in this assessment's section.")
+    assessment = _get_own_assessment(db, assessment_id, p)
 
     req_due = _ensure_tz(data.requested_due_at)
     current_due = effective_due_at(db, assessment, p.id)
@@ -233,9 +241,7 @@ def upsert_late_policy(
 def submit_work(
     db: Session, assessment_id: uuid.UUID, data: SubmissionCreate, p: Principal
 ) -> Submission:
-    assessment = get_assessment(db, assessment_id, p)
-    if not _is_enrolled(db, assessment.section_id, p.id):
-        raise PermissionDenied("You are not enrolled in this assessment's section.")
+    assessment = _get_own_assessment(db, assessment_id, p)
 
     now = _now()
     due = effective_due_at(db, assessment, p.id)
