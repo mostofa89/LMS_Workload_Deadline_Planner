@@ -55,13 +55,17 @@ def workload_points(values):
             min(15, 5 * blocked), min(10, 2 * urgent))
 
 
+def _workload_training_data():
+    """Full grid of examples of the personal workload policy."""
+    rows = list(product(range(4), [i / 20 for i in range(21)], [i / 25 for i in range(26)], range(4), range(6)))
+    return rows, [sum(workload_points(row)) for row in rows]
+
+
 def train(source: Path | None, destination: Path, *, workload=False):
     import xgboost as xgb
 
     if workload:
-        rows = list(product(range(4), [i / 20 for i in range(21)],
-                            [i / 25 for i in range(26)], range(4), range(6)))
-        labels = [sum(workload_points(row)) for row in rows]
+        rows, labels = _workload_training_data()
     else:
         rows, labels = _training_data(source)
     names = WORKLOAD_SIGNALS if workload else SIGNALS
