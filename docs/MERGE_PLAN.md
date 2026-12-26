@@ -94,7 +94,7 @@ It makes 199 different API calls. **60 exist in one of the shared `backend/` fol
 
 ## 7. Where files go
 
-Base: `backend/app/` from `joy` (question 1). Each feature gets one file per layer, as Fahim and Asif already do.
+Base: `backend/app/` from `joy` (decision 1). Each feature gets one file per layer, as Fahim and Asif already do.
 
 | Old file | New place | Action |
 |---|---|---|
@@ -114,7 +114,7 @@ Base: `backend/app/` from `joy` (question 1). Each feature gets one file per lay
 | WorkloadHub `views.py`, `schemas.py` | `views/<feature>_routes.py`, `views/<feature>_schemas.py` | same |
 | WorkloadHub `models.py`, tables missing in `backend/` | `models/<feature>.py` | same |
 | WorkloadHub `ml.py`, `providers.py`, `workload_math.py`, `queries.py`, `formatting.py` | `controllers/` | move what the features use |
-| WorkloadHub `permissions.py` | `controllers/roles.py` | combine (question 4) |
+| WorkloadHub `permissions.py` | `controllers/roles.py` | combine (decision 4) |
 | WorkloadHub `worker.py` jobs | `backend/app/worker.py` | combine |
 | WorkloadHub `security.py`, `config.py`, `database.py`, `exceptions.py`, `middleware.py`, `seed.py` | - | keep `joy`'s, take over what is missing (passkeys, security headers, request limits) |
 | WorkloadHub `backend/tests/` | `backend/tests/` | move with each feature |
