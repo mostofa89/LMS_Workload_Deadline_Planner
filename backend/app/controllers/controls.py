@@ -1080,6 +1080,30 @@ def confirm_email_verification(db: Session, raw: str, ip: str | None) -> User:
     return _complete_email_verification(db, token, user, ip)
 
 
+def _emailed_code(db: Session, user_id: uuid.UUID, email: str) -> EmailVerificationToken | None:
+    """The newest unused code sent to this address, locked."""
+    return db.scalar(
+        select(EmailVerificationToken)
+        .where(
+            EmailVerificationToken.user_id == user_id,
+            EmailVerificationToken.email == email,
+            EmailVerificationToken.used_at.is_(None),
+            EmailVerificationToken.code_hash.is_not(None),
+        )
+        .order_by(EmailVerificationToken.created_at.desc())
+        .limit(1)
+        .with_for_update()
+    )
+
+
+def _code_accepted(token: EmailVerificationToken, code: str, now: datetime) -> bool:
+    return (
+        not _expired(token.expires_at, now)
+        and token.code_attempts < EmailVerificationToken.MAX_CODE_ATTEMPTS
+        and constant_time_equals(token.code_hash or "", _verify_code_digest(token.id, code.strip()))
+    )
+
+
 def confirm_email_verification_code(db: Session, email: str, code: str, ip: str | None) -> User:
     """Confirms with the emailed 6-digit code. Unknown emails and wrong codes get the same answer;
     throttled per email and per IP, and each code allows five wrong tries."""
@@ -1088,33 +1112,13 @@ def confirm_email_verification_code(db: Session, email: str, code: str, ip: str 
     keys = [("verifycode:" + token_digest(email)[:60], 10), ("verifycode-ip:" + (ip or "unknown")[:60], 50)]
     throttle.check(db, keys, now)
     user = _user_by_email(db, email)
-    token = None
-    if user is not None:
-        token = db.scalar(
-            select(EmailVerificationToken)
-            .where(
-                EmailVerificationToken.user_id == user.id,
-                EmailVerificationToken.email == email,
-                EmailVerificationToken.used_at.is_(None),
-                EmailVerificationToken.code_hash.is_not(None),
-            )
-            .order_by(EmailVerificationToken.created_at.desc())
-            .limit(1)
-            .with_for_update()
-        )
-    accepted = (
-        token is not None
-        and not _expired(token.expires_at, now)
-        and token.code_attempts < EmailVerificationToken.MAX_CODE_ATTEMPTS
-        and constant_time_equals(token.code_hash or "", _verify_code_digest(token.id, code.strip()))
-    )
-    if not accepted:
+    token = _emailed_code(db, user.id, email) if user is not None else None
+    if user is None or token is None or not _code_accepted(token, code, now):
         if token is not None:
             token.code_attempts += 1
         throttle.register_failure(db, keys, now)
         db.commit()
         raise invalid_code()
-    assert token is not None and user is not None
     throttle.clear(db, keys)
     return _complete_email_verification(db, token, user, ip)
 
