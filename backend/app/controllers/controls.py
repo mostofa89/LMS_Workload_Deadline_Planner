@@ -2549,20 +2549,26 @@ def _upsert_sections(
     return section_by_code, enrolled
 
 
+def _requested_sections(assessment_data: Any, section_by_code: dict[str, Section]) -> list[Section]:
+    """The sections an assessment is set for. All of them must be in the same course batch."""
+    requested_codes = {_academic_code(code) for code in assessment_data.section_codes}
+    unknown = requested_codes - set(section_by_code)
+    if unknown:
+        raise ValidationFailed(
+            f"Assessment {assessment_data.external_id} references sections outside this course batch.",
+            code="UNKNOWN_SECTIONS",
+            details={"section_codes": sorted(unknown)},
+        )
+    return [section_by_code[code] for code in requested_codes]
+
+
 def _upsert_assessments(
     db: Session, course: Course, assessments: list, section_by_code: dict[str, Section]
 ) -> None:
     for assessment_data in assessments:
         due_at = assessment_data.due_at.astimezone(timezone.utc)
         release_at = assessment_data.release_at.astimezone(timezone.utc) if assessment_data.release_at else None
-        requested_codes = {_academic_code(code) for code in assessment_data.section_codes}
-        unknown = requested_codes - set(section_by_code)
-        if unknown:
-            raise ValidationFailed(
-                f"Assessment {assessment_data.external_id} references sections outside this course batch.",
-                code="UNKNOWN_SECTIONS",
-                details={"section_codes": sorted(unknown)},
-            )
+        sections = _requested_sections(assessment_data, section_by_code)
         assessment = _upsert(
             db, Assessment,
             {"course_id": course.id, "external_id": assessment_data.external_id},
@@ -2577,8 +2583,7 @@ def _upsert_assessments(
         )
         db.execute(delete(AssessmentSection).where(AssessmentSection.assessment_id == assessment.id))
         db.add_all(
-            AssessmentSection(assessment_id=assessment.id, section_id=section_by_code[code].id)
-            for code in requested_codes
+            AssessmentSection(assessment_id=assessment.id, section_id=section.id) for section in sections
         )
 
 
