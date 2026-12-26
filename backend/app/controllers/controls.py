@@ -1566,12 +1566,12 @@ def list_users(db: Session, institution_id: uuid.UUID | None) -> list[User]:
     )
 
 
-def _add_user(db: Session, actor: Any, email: str, full_name: str, tz: str) -> User:
+def _add_user(db: Session, actor: Any, email: str, full_name: str, user_timezone: str) -> User:
     user = User(
         institution_id=actor.institution_id,
         email=email,
         full_name=full_name[:200],
-        timezone=tz or "UTC",
+        timezone=user_timezone or "UTC",
     )
     db.add(user)
     db.flush()
@@ -1581,31 +1581,18 @@ def _add_user(db: Session, actor: Any, email: str, full_name: str, tz: str) -> U
     return user
 
 
-def create_user(
-    db: Session,
-    actor: Any,
-    email: str,
-    full_name: str,
-    tz: str = "UTC",
-    role_key: str | None = None,
-) -> User:
-    email = normalize_email(email)
-    full_name = " ".join(full_name.split())
+def create_user(db: Session, actor: Any, body: Any) -> User:
+    email = normalize_email(body.email)
+    full_name = " ".join(body.full_name.split())
     if not full_name:
         raise ValidationFailed("Enter a full name.", code="NAME_REQUIRED")
     if _user_by_email(db, email):
         raise Conflict("A user with that email already exists.", code="EMAIL_EXISTS")
 
-    user = _add_user(db, actor, email, full_name, tz)
-    if role_key:
-        grant_role(
-            db,
-            actor,
-            user,
-            role_key,
-            "self" if role_key == "student" else "institution",
-            None,
-        )
+    user = _add_user(db, actor, email, full_name, body.timezone)
+    if body.role_key:
+        scope_type = "self" if body.role_key == "student" else "institution"
+        grant_role(db, actor, user, body.role_key, scope_type, None)
     issue_email_verification(db, user)
     db.commit()
     return user

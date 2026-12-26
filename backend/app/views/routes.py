@@ -621,8 +621,7 @@ def admin_list_users_view(
 def admin_create_user_view(
     body: schemas.UserCreateIn, p: Principal = Depends(_users_write), db: Session = Depends(get_db)
 ) -> schemas.AdminUserOut:
-    user = controls.create_user(db, p, body.email, body.full_name, body.timezone, body.role_key)
-    return _user_out(user)
+    return _user_out(controls.create_user(db, p, body))
 
 
 @identity_router.post("/admin/users/{user_id}/status", response_model=schemas.AdminUserOut)
