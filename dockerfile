@@ -1,7 +1,7 @@
 # Build from the repository root:
 #   docker build -f dockerfile -t deadlinex-backend .
 # Run with runtime configuration (do not bake secrets into this image):
-#   docker run -p 3030:3030 deadlinex-backend
+#   docker run -p 8080:8080 deadlinex-backend
 
 FROM python:3.14-slim
 
@@ -45,6 +45,25 @@ USER app
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=4)"
+    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('PORT', '8080') + '/api/health', timeout=4)"
 
+# Render forwards the outer quotes of the original Docker Command to sh -c.
+# Recognize that exact override and the default API command. Pass other
+# commands (including the Compose worker) through without re-parsing them.
+COPY <<'EOF' /usr/local/bin/docker-entrypoint.sh
+#!/bin/sh
+set -e
+if [ "${RENDER_SERVICE_TYPE:-}" = web ]; then
+    api='uvicorn app.main:app --host 0.0.0.0 --port 8080'
+    case "$*" in
+        "$api"|"/bin/sh -c \"alembic upgrade head && exec $api\"")
+            alembic upgrade head
+            exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8080}"
+            ;;
+    esac
+fi
+exec "$@"
+EOF
+
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/docker-entrypoint.sh"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
