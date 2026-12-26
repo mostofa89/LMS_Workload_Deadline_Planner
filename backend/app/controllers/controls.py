@@ -99,6 +99,7 @@ from app.models import (
 )
 
 RECOVERY_CODE_COUNT = 10
+EMAIL_REQUEST_LIMIT = 5  # emails per address before a wait
 
 
 @dataclass
@@ -997,12 +998,17 @@ def issue_email_verification(db: Session, user: User) -> None:
                              key=f"verify:{token.id}")
 
 
+def _limit_email_requests(db: Session, purpose: str, email: str, now: datetime) -> None:
+    """Counts every request, not only failures, whether or not the account exists."""
+    keys = [(f"{purpose}:" + token_digest(normalize_email(email))[:60], EMAIL_REQUEST_LIMIT)]
+    throttle.check(db, keys, now, advice=" before asking for another email.")
+    throttle.register_failure(db, keys, now)
+
+
 def resend_email_verification(db: Session, email: str) -> None:
     """Public. Doesn't reveal whether the account exists: unknown emails are throttled the same way."""
     now = utcnow()
-    keys = [("verify:" + token_digest(normalize_email(email))[:60], 5)]
-    throttle.check(db, keys, now, advice=" before asking for another email.")
-    throttle.register_failure(db, keys, now)  # counts requests
+    _limit_email_requests(db, "verify", email, now)
     user = _user_by_email(db, normalize_email(email))
     if user is not None and user.status == "active" and user.email_verified_at is None:
         issue_email_verification(db, user)
@@ -1077,9 +1083,7 @@ def request_password_reset(db: Session, email: str, ip: str | None) -> None:
     """Public. Doesn't reveal whether the account exists: unknown emails are throttled the same way."""
     settings = get_settings()
     now = utcnow()
-    keys = [("reset:" + token_digest(normalize_email(email))[:60], 5)]
-    throttle.check(db, keys, now, advice=" before asking for another email.")
-    throttle.register_failure(db, keys, now)  # counts requests, not failures
+    _limit_email_requests(db, "reset", email, now)
     user = _user_by_email(db, normalize_email(email))
     if user is None or user.status != "active":
         db.commit()
