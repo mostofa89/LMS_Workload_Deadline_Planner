@@ -68,7 +68,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const u = me.user as unknown as User;
     setUser(u);
     setPermissions(me.permissions);
-    setNav(me.nav);
+    // The API falls back to the student dashboard for exam controllers.
+    setNav(u.role === "exam_controller" ? me.nav.map(group => ({
+      ...group,
+      items: group.items.filter(item => item.href !== "/dashboard"),
+    })) : me.nav);
     return u;
   }, []);
 

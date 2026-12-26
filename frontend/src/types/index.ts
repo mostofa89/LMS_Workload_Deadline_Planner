@@ -13,6 +13,7 @@ export type Role =
   | "department_head"
   | "advisor"
   | "parent"
+  | "exam_controller"
   | "registrar"
   | "admin"
   | "superadmin"

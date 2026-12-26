@@ -106,8 +106,17 @@ export const ROLES: RoleDefinition[] = [
     demoEmail: "wei.chen@demo.example.edu",
   },
   {
+    role: "exam_controller",
+    label: "Exam Controller",
+    shortLabel: "Exam Controller",
+    description: "Read-only examination timetable",
+    homeRoute: "/examinations",
+    demoName: "Exam Controller",
+    demoEmail: "exam_controller1@example.com",
+  },
+  {
     role: "registrar",
-    label: "Exam Controller / Registrar",
+    label: "Registrar",
     shortLabel: "Registrar",
     description: "Examination scheduling, clashes and publication",
     homeRoute: "/registrar",

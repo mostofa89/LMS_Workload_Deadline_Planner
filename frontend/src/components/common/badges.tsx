@@ -16,6 +16,7 @@ export const ROLE_TONES: Record<Role, BadgeTone> = {
   department_head: "warning",
   advisor: "success",
   parent: "neutral",
+  exam_controller: "info",
   registrar: "info",
   admin: "danger",
   superadmin: "danger",
