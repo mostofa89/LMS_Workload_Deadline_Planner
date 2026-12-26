@@ -3292,7 +3292,7 @@ def _explanations(signals: WarningSignals) -> dict[str, str]:
 
 def _score_signals(
     signals: WarningSignals, period: WarningPeriod, institution_id: uuid.UUID
-) -> tuple[Any, str, list[dict]]:
+) -> tuple[int, str, list[dict]]:
     """The score, how it was worked out, and the reasons for it."""
     values = (signals.missed, signals.late / signals.submitted if signals.submitted else 0,
               int(signals.low_tracking), int(bool(signals.grade_declines)), signals.requests)
@@ -3403,7 +3403,7 @@ _WORKLOAD_ADVICE = (
 SNAPSHOT_DAYS = 7  # how long a saved workload counts
 
 
-def _warning_level(score):
+def _warning_level(score: int | None) -> str | None:
     if score is None:
         return None
     return "High" if score >= HIGH_RISK_SCORE else "Medium" if score >= MEDIUM_RISK_SCORE else "Low"
@@ -3417,9 +3417,9 @@ def _workload_values(snapshot: dict) -> tuple:
     return snapshot["overdue"], late, excess, snapshot["blocked"], snapshot["due_in_48h"]
 
 
-def _personal_result(role, row, now):
+def _personal_result(role: str, row: RoleWorkload | None, now: datetime) -> dict[str, Any]:
     work = _WORK_TYPES.get(role, "assigned tasks")
-    result = {"role": role, "work_type": work, "snapshot": None, "updated_at": None, "score": None,
+    result: dict[str, Any] = {"role": role, "work_type": work, "snapshot": None, "updated_at": None, "score": None,
               "level": None, "scoring_method": "unscored", "reasons": [], "suggested_actions": []}
     if row is not None:
         result.update(snapshot=row.snapshot, updated_at=as_utc(row.updated_at))
@@ -3438,7 +3438,7 @@ def _personal_result(role, row, now):
     return result
 
 
-def _save_snapshot(db, actor, role, body, now):
+def _save_snapshot(db: Session, actor: Any, role: Role, body: Any, now: datetime) -> RoleWorkload:
     row = db.get(RoleWorkload, (actor.id, role.id))
     if row is None:
         row = RoleWorkload(user_id=actor.id, role_id=role.id)
@@ -3448,12 +3448,12 @@ def _save_snapshot(db, actor, role, body, now):
     return row
 
 
-def _assigned_roles(actor):
+def _assigned_roles(actor: Any) -> Select:
     return select(Role).join(UserRole, UserRole.role_id == Role.id).where(
         UserRole.user_id == actor.id, or_(Role.institution_id.is_(None), Role.institution_id == actor.institution_id))
 
 
-def personal_warnings(db, actor):
+def personal_warnings(db: Session, actor: Any) -> list[dict[str, Any]]:
     now = utcnow()
     roles = db.scalars(_assigned_roles(actor).order_by(Role.key)).unique().all()
     snapshots = {row.role_id: row for row in db.scalars(select(RoleWorkload).where(
@@ -3461,7 +3461,7 @@ def personal_warnings(db, actor):
     return [_personal_result(role.key, snapshots.get(role.id), now) for role in roles]
 
 
-def save_personal_warning(db, actor, role_key, body):
+def save_personal_warning(db: Session, actor: Any, role_key: str, body: Any) -> dict[str, Any]:
     now = utcnow()
     roles = db.scalars(_assigned_roles(actor).where(Role.key == role_key)).unique().all()
     if len(roles) != 1:
@@ -3469,18 +3469,18 @@ def save_personal_warning(db, actor, role_key, body):
     return _personal_result(role_key, _save_snapshot(db, actor, roles[0], body, now), now)
 
 
-def _require_share_owner(actor):
+def _require_share_owner(actor: Any) -> None:
     """Only the student can grant, inspect or withdraw their optional staff shares."""
     if not actor.institution_id or "student" not in actor.roles or "workload.self" not in actor.capabilities:
         raise PermissionDenied()
 
 
-def _own_shares(actor):
+def _own_shares(actor: Any) -> Select:
     return select(WarningShare).where(WarningShare.student_id == actor.id,
                                       WarningShare.institution_id == actor.institution_id)
 
 
-def _active_shares(db, actor, now):
+def _active_shares(db: Session, actor: Any, now: datetime) -> list[dict[str, Any]]:
     rows = db.execute(_own_shares(actor).join(UserRole, UserRole.id == WarningShare.grant_id)
                       .join(Role, Role.id == UserRole.role_id).join(User, User.id == UserRole.user_id)
                       .where(WarningShare.expires_at > now, User.institution_id == actor.institution_id)
@@ -3489,12 +3489,12 @@ def _active_shares(db, actor, now):
              "expires_at": as_utc(share.expires_at)} for share, email, role in rows]
 
 
-def list_warning_shares(db, actor):
+def list_warning_shares(db: Session, actor: Any) -> list[dict[str, Any]]:
     _require_share_owner(actor)
     return _active_shares(db, actor, utcnow())
 
 
-def share_warning(db, actor, body):
+def share_warning(db: Session, actor: Any, body: Any) -> list[dict[str, Any]]:
     _require_share_owner(actor)
     now = utcnow()
     grant = db.scalar(select(UserRole).join(Role, Role.id == UserRole.role_id)
@@ -3517,7 +3517,7 @@ def share_warning(db, actor, body):
     return _active_shares(db, actor, now)
 
 
-def revoke_warning_share(db, actor, grant_id):
+def revoke_warning_share(db: Session, actor: Any, grant_id: uuid.UUID) -> list[dict[str, Any]]:
     _require_share_owner(actor)
     now = utcnow()
     row = db.scalar(_own_shares(actor).where(WarningShare.grant_id == grant_id))
