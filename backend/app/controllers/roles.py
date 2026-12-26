@@ -207,6 +207,19 @@ def _effective_caps(role: Role, granted_capabilities: list[str] | None) -> set[s
     return role_capabilities(role)
 
 
+def _find_grant(
+    db: Session, user_id: uuid.UUID, role_id: uuid.UUID, scope_type: str, scope_id: uuid.UUID | None
+) -> UserRole | None:
+    return db.scalar(
+        select(UserRole).where(
+            UserRole.user_id == user_id,
+            UserRole.role_id == role_id,
+            UserRole.scope_type == scope_type,
+            UserRole.scope_id == scope_id,
+        )
+    )
+
+
 def grant_role(
     db: Session,
     actor: Any,
@@ -223,15 +236,7 @@ def grant_role(
     role = get_role(db, actor.institution_id, role_key)
     ensure_no_escalation(actor, _effective_caps(role, granted_capabilities))
 
-    existing = db.scalar(
-        select(UserRole).where(
-            UserRole.user_id == target.id,
-            UserRole.role_id == role.id,
-            UserRole.scope_type == scope_type,
-            UserRole.scope_id == scope_id,
-        )
-    )
-    if existing is not None:
+    if _find_grant(db, target.id, role.id, scope_type, scope_id) is not None:
         raise Conflict("The user already holds that role in this scope.", code="ROLE_ALREADY_GRANTED")
 
     grant = UserRole(
