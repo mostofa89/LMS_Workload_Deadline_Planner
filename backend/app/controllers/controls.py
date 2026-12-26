@@ -1473,47 +1473,11 @@ def list_permission_overrides(db: Session, institution_id: uuid.UUID | None) -> 
     return {row.role_key: dict(row.overrides or {}) for row in rows}
 
 
-def _reset_override(db: Session, actor: Any, role_key: str, existing: PermissionOverride) -> None:
-    db.delete(existing)
-    _record_admin(db, actor, "access.permission_override_reset", f"Permission overrides reset for role '{role_key}'")
-    db.commit()
-
-
-def _save_override(
-    db: Session,
-    actor: Any,
-    role_key: str,
-    overrides: dict[str, bool],
-    existing: PermissionOverride | None,
-) -> PermissionOverride:
-    if existing is None:
-        existing = PermissionOverride(
-            institution_id=actor.institution_id,
-            role_key=role_key,
-            overrides=dict(overrides),
-            updated_by=actor.id,
-        )
-        db.add(existing)
-    else:
-        existing.overrides = dict(overrides)
-        existing.updated_by = actor.id
-
-    _record_admin(db, actor, "access.permission_override_updated",
-                  f"Permission overrides updated for role '{role_key}'", meta={"overrides": dict(overrides)})
-    db.commit()
-    return existing
-
-
-def update_permission_override(
-    db: Session,
-    actor: Any,
-    role_key: str,
-    overrides: dict[str, bool],
-    reset: bool = False,
-) -> PermissionOverride | None:
+def _override_row(db: Session, actor: Any, role_key: str) -> PermissionOverride | None:
+    """The institution's overrides for a role, if it has any. The role must be one that this
+    institution (or the platform) actually defines."""
     if actor.institution_id is None:
         raise ValidationFailed("An institution is required to manage permission overrides.", code="INSTITUTION_REQUIRED")
-    # Overrides may only target a role this institution (or the platform) actually defines.
     role_exists = db.scalar(
         select(Role.id).where(
             Role.key == role_key,
@@ -1522,21 +1486,35 @@ def update_permission_override(
     )
     if role_exists is None:
         raise NotFound("We couldn't find that role.", code="ROLE_NOT_FOUND")
-    existing = db.scalar(
+    return db.scalar(
         select(PermissionOverride).where(
             PermissionOverride.institution_id == actor.institution_id,
             PermissionOverride.role_key == role_key,
         )
     )
-    if reset:
-        if existing is not None:
-            _reset_override(db, actor, role_key, existing)
-        return None
 
-    check_caps_known(set(overrides.keys()))
-    enabled_caps = {cap for cap, allowed in overrides.items() if allowed}
-    ensure_no_escalation(actor, enabled_caps)
-    return _save_override(db, actor, role_key, overrides, existing)
+
+def reset_permission_override(db: Session, actor: Any, role_key: str) -> None:
+    row = _override_row(db, actor, role_key)
+    if row is None:
+        return
+    db.delete(row)
+    _record_admin(db, actor, "access.permission_override_reset", f"Permission overrides reset for role '{role_key}'")
+    db.commit()
+
+
+def update_permission_override(db: Session, actor: Any, role_key: str, overrides: dict[str, bool]) -> None:
+    row = _override_row(db, actor, role_key)
+    check_caps_known(set(overrides))
+    ensure_no_escalation(actor, {cap for cap, allowed in overrides.items() if allowed})
+    if row is None:
+        row = PermissionOverride(institution_id=actor.institution_id, role_key=role_key)
+        db.add(row)
+    row.overrides = dict(overrides)
+    row.updated_by = actor.id
+    _record_admin(db, actor, "access.permission_override_updated",
+                  f"Permission overrides updated for role '{role_key}'", meta={"overrides": dict(overrides)})
+    db.commit()
 
 
 def revoke_role(db: Session, actor: Any, user_id: uuid.UUID, grant_id: uuid.UUID) -> None:

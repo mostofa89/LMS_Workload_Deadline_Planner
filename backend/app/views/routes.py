@@ -713,7 +713,10 @@ def admin_list_permissions_view(
 def admin_update_permissions_view(
     role_key: str, body: schemas.UIPermissionsIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
 ) -> schemas.MessageOut:
-    controls.update_permission_override(db, p, role_key, body.overrides, body.reset)
+    if body.reset:
+        controls.reset_permission_override(db, p, role_key)
+    else:
+        controls.update_permission_override(db, p, role_key, body.overrides)
     return schemas.MessageOut(message="Permission overrides updated.")
 
 
