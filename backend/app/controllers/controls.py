@@ -487,45 +487,45 @@ def _refresh_digest(raw: str) -> str:
     return token_digest("refresh:" + raw)
 
 
-def _issue_access(user: User, sess: AuthSession) -> str:
+def _issue_access(user: User, session: AuthSession) -> str:
     return create_jwt_token(
         user.id,
         "access",
         timedelta(minutes=get_settings().access_token_minutes),
-        {"sid": str(sess.id), "email": user.email, "inst": str(user.institution_id) if user.institution_id else None},
+        {"sid": str(session.id), "email": user.email, "inst": str(user.institution_id) if user.institution_id else None},
     )
 
 
-def _new_refresh(db: Session, sess: AuthSession, now: datetime) -> tuple[str, RefreshToken]:
+def _new_refresh(db: Session, session: AuthSession, now: datetime) -> tuple[str, RefreshToken]:
     raw = new_token(48)
-    rt = RefreshToken(
-        user_id=sess.user_id,
-        session_id=sess.id,
+    token = RefreshToken(
+        user_id=session.user_id,
+        session_id=session.id,
         token_hash=_refresh_digest(raw),
-        expires_at=min(as_utc(sess.expires_at), now + timedelta(days=get_settings().refresh_token_days)),
+        expires_at=min(as_utc(session.expires_at), now + timedelta(days=get_settings().refresh_token_days)),
     )
-    db.add(rt)
+    db.add(token)
     db.flush()
-    return raw, rt
+    return raw, token
 
 
 def create_session(
     db: Session, user: User, *, method: str, mfa_verified: bool, ip: str | None, ua: str | None
 ) -> TokenPair:
-    s = get_settings()
+    settings = get_settings()
     now = utcnow()
-    sess = AuthSession(
+    session = AuthSession(
         user_id=user.id,
         auth_method=method,
         mfa_verified=mfa_verified,
         ip=ip,
         user_agent=(ua or "")[:200],
         last_seen_at=now,
-        expires_at=now + timedelta(days=s.refresh_token_days),
+        expires_at=now + timedelta(days=settings.refresh_token_days),
     )
-    db.add(sess)
+    db.add(session)
     db.flush()
-    raw, _ = _new_refresh(db, sess, now)
+    raw, _ = _new_refresh(db, session, now)
     user.last_login_at = user.last_active_at = now
     record(
         db,
@@ -534,21 +534,21 @@ def create_session(
         actor_id=user.id,
         institution_id=user.institution_id,
         target_type="session",
-        target_id=sess.id,
+        target_id=session.id,
         ip=ip,
         summary=f"Signed in ({method}{', 2FA' if mfa_verified else ''})",
     )
-    return TokenPair(_issue_access(user, sess), raw, s.access_token_minutes * 60)
+    return TokenPair(_issue_access(user, session), raw, settings.access_token_minutes * 60)
 
 
-def session_is_active(sess: AuthSession | None, now: datetime) -> bool:
-    return sess is not None and sess.revoked_at is None and not _expired(sess.expires_at, now)
+def session_is_active(session: AuthSession | None, now: datetime) -> bool:
+    return session is not None and session.revoked_at is None and not _expired(session.expires_at, now)
 
 
-def revoke_session(sess: AuthSession, reason: str) -> None:
-    if sess.revoked_at is None:
-        sess.revoked_at = utcnow()
-        sess.revoked_reason = reason
+def revoke_session(session: AuthSession, reason: str) -> None:
+    if session.revoked_at is None:
+        session.revoked_at = utcnow()
+        session.revoked_reason = reason
 
 
 def revoke_all_sessions(db: Session, user_id: uuid.UUID, reason: str, except_id: uuid.UUID | None = None) -> int:
@@ -565,58 +565,58 @@ def revoke_all_sessions(db: Session, user_id: uuid.UUID, reason: str, except_id:
 def refresh(db: Session, raw: str, ip: str | None) -> TokenPair:
     """Rotate: the presented refresh token is used up and a new one issued for the same session."""
     now = utcnow()
-    rt = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == _refresh_digest(raw)).with_for_update())
-    sess = db.get(AuthSession, rt.session_id) if rt is not None and rt.session_id else None
-    if rt is None or sess is None:  # unknown, or issued before sessions existed: sign in again
+    token = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == _refresh_digest(raw)).with_for_update())
+    session = db.get(AuthSession, token.session_id) if token is not None and token.session_id else None
+    if token is None or session is None:  # unknown, or issued before sessions existed: sign in again
         raise session_ended()
-    user = db.get(User, sess.user_id)
-    if rt.used_at is not None:
+    user = db.get(User, session.user_id)
+    if token.used_at is not None:
         # Someone holds an old copy of this token: end the whole session for both of them.
-        revoke_session(sess, "refresh_reuse")
+        revoke_session(session, "refresh_reuse")
         record(
             db,
             "auth.refresh_reuse_detected",
             category="security",
-            actor_id=sess.user_id,
+            actor_id=session.user_id,
             institution_id=user.institution_id if user else None,
             target_type="session",
-            target_id=sess.id,
+            target_id=session.id,
             ip=ip,
             summary="Refresh token reused; session revoked",
         )
         db.commit()
         raise session_ended()
-    if rt.revoked_at is not None or _expired(rt.expires_at, now) or not session_is_active(sess, now):
+    if token.revoked_at is not None or _expired(token.expires_at, now) or not session_is_active(session, now):
         raise session_ended()
     if user is None or user.status != "active":
         raise session_ended()
-    new_raw, new_rt = _new_refresh(db, sess, now)
-    rt.used_at = now
-    rt.replaced_by_id = new_rt.id
-    sess.last_seen_at = user.last_active_at = now
+    new_raw, successor = _new_refresh(db, session, now)
+    token.used_at = now
+    token.replaced_by_id = successor.id
+    session.last_seen_at = user.last_active_at = now
     db.commit()
-    return TokenPair(_issue_access(user, sess), new_raw, get_settings().access_token_minutes * 60)
+    return TokenPair(_issue_access(user, session), new_raw, get_settings().access_token_minutes * 60)
 
 
 def logout(db: Session, raw: str, ip: str | None) -> None:
     """Ends the session the refresh token belongs to. Unknown tokens are ignored."""
-    rt = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == _refresh_digest(raw)))
-    sess = db.get(AuthSession, rt.session_id) if rt is not None and rt.session_id else None
-    if rt is not None and rt.session_id is None and rt.revoked_at is None:
-        rt.revoked_at = utcnow()  # legacy token without a session
-    if sess is not None and sess.revoked_at is None:
-        revoke_session(sess, "logout")
-        record(db, "auth.logout", category="security", actor_id=sess.user_id, target_type="session",
-               target_id=sess.id, ip=ip, summary="Signed out")
+    token = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == _refresh_digest(raw)))
+    session = db.get(AuthSession, token.session_id) if token is not None and token.session_id else None
+    if token is not None and token.session_id is None and token.revoked_at is None:
+        token.revoked_at = utcnow()  # legacy token without a session
+    if session is not None and session.revoked_at is None:
+        revoke_session(session, "logout")
+        record(db, "auth.logout", category="security", actor_id=session.user_id, target_type="session",
+               target_id=session.id, ip=ip, summary="Signed out")
     db.commit()
 
 
 def logout_everywhere(db: Session, user: User, ip: str | None) -> int:
-    n = revoke_all_sessions(db, user.id, "logout_all")
+    count = revoke_all_sessions(db, user.id, "logout_all")
     record(db, "auth.logout_all", category="security", actor_id=user.id, institution_id=user.institution_id,
-           ip=ip, summary=f"Signed out of {n} sessions")
+           ip=ip, summary=f"Signed out of {count} sessions")
     db.commit()
-    return n
+    return count
 
 
 def list_sessions(db: Session, user_id: uuid.UUID) -> list[AuthSession]:
@@ -630,12 +630,12 @@ def list_sessions(db: Session, user_id: uuid.UUID) -> list[AuthSession]:
 
 
 def revoke_own_session(db: Session, user: User, session_id: uuid.UUID, ip: str | None) -> None:
-    sess = db.get(AuthSession, session_id)
-    if sess is None or sess.user_id != user.id:
+    session = db.get(AuthSession, session_id)
+    if session is None or session.user_id != user.id:
         raise NotFound("We couldn't find that session.")
-    revoke_session(sess, "revoked_by_user")
+    revoke_session(session, "revoked_by_user")
     record(db, "auth.session_revoked", category="security", actor_id=user.id, institution_id=user.institution_id,
-           target_type="session", target_id=sess.id, ip=ip, summary="Session signed out")
+           target_type="session", target_id=session.id, ip=ip, summary="Session signed out")
     db.commit()
 
 
@@ -671,13 +671,13 @@ def mfa_required_for(user: User) -> bool:
 
 
 def login(db: Session, email: str, password: str, client: ClientInfo) -> LoginOutcome:
-    s = get_settings()
+    settings = get_settings()
     now = utcnow()
     keys = throttle.login_keys(email, client.ip)
     throttle.check(db, keys, now)
     user = db.scalar(select(User).where(User.email == normalize_email(email)))
-    ok = verify_password(password, user.password_hash if user else None)
-    if not ok or user is None or user.status != "active":
+    password_ok = verify_password(password, user.password_hash if user else None)
+    if not password_ok or user is None or user.status != "active":
         throttle.register_failure(db, keys, now)
         record(
             db,
@@ -693,7 +693,7 @@ def login(db: Session, email: str, password: str, client: ClientInfo) -> LoginOu
     throttle.clear(db, keys)
     if user.password_hash and needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
-    if s.require_email_verification and user.email_verified_at is None:
+    if settings.require_email_verification and user.email_verified_at is None:
         db.commit()  # only reached with the right password, so this reveals nothing
         raise AppError(
             "Confirm your email address first. We can send you a new confirmation code.",
@@ -708,13 +708,13 @@ def login(db: Session, email: str, password: str, client: ClientInfo) -> LoginOu
 def _finish_sign_in(db: Session, user: User, method: str, client: ClientInfo) -> LoginOutcome:
     """After the first factor (password or Google/Apple): ask for the second factor, require 2FA
     setup, or start the session. The caller commits."""
-    s = get_settings()
+    settings = get_settings()
     methods = mfa_methods(db, user)
     if methods:
-        token = create_jwt_token(user.id, "mfa", timedelta(minutes=s.mfa_token_minutes), {"amr": method})
+        token = create_jwt_token(user.id, "mfa", timedelta(minutes=settings.mfa_token_minutes), {"amr": method})
         return LoginOutcome(mfa_token=token, mfa_methods=methods)
     if mfa_required_for(user):
-        token = create_jwt_token(user.id, "mfa_enroll", timedelta(minutes=s.mfa_token_minutes * 2), {"amr": method})
+        token = create_jwt_token(user.id, "mfa_enroll", timedelta(minutes=settings.mfa_token_minutes * 2), {"amr": method})
         return LoginOutcome(mfa_token=token, enrollment_required=True)
     return LoginOutcome(
         tokens=create_session(db, user, method=method, mfa_verified=False, ip=client.ip, ua=client.user_agent)

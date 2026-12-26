@@ -50,8 +50,8 @@ def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
         user_id, session_id = uuid.UUID(claims["sub"]), uuid.UUID(claims.get("sid", ""))
     except ValueError as exc:
         raise NotAuthenticated() from exc
-    sess = db.get(AuthSession, session_id)
-    if not session_is_active(sess, utcnow()) or sess.user_id != user_id:  # type: ignore[union-attr]
+    session = db.get(AuthSession, session_id)
+    if not session_is_active(session, utcnow()) or session.user_id != user_id:  # type: ignore[union-attr]
         raise session_ended()
     user = db.get(User, user_id)
     if user is None or user.status != "active":
