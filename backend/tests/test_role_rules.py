@@ -73,3 +73,19 @@ def test_other_permissions_can_still_be_changed(call, account):
                             ("department_head", {"roles.read": False})]:
         assert call(admin, "PUT", f"/admin/permissions/{role}", json={"overrides": overrides}).status_code == 200
         assert call(admin, "GET", "/admin/permissions").json()[role] == overrides
+
+
+@pytest.mark.parametrize("role", ["student", "parent"])
+def test_a_registrar_can_add_students_and_parents(call, account, role):
+    registrar = account("rita", "registrar")
+
+    assert call(registrar, "POST", "/admin/users", json=new_user(role)).json()["roles"] == [role]
+
+
+def test_a_registrar_can_issue_student_keys_but_no_staff_power(call, account):
+    registrar = account("rita", "registrar")
+
+    issued = {role: call(registrar, "POST", "/registration-keys", json={"role_key": role}).status_code
+              for role in ("student", "instructor", "support", "admin", "superadmin")}
+
+    assert issued == {"student": 201, "instructor": 403, "support": 403, "admin": 403, "superadmin": 403}

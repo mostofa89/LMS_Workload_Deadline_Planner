@@ -66,6 +66,8 @@ STAFF_ONLY: set[str] = {
     "courses.write",
     "advising.read",
 }
+# Capabilities over one's own data. Handing them out gives nobody power over other people.
+PERSONAL: set[str] = {"workload.self", "guardian.read"}
 
 SYSTEM_ROLES: dict[str, dict[str, Any]] = {
     "student": {"name": "Student", "scope": "self", "caps": ["workload.self", "courses.read"]},
@@ -190,7 +192,7 @@ def ensure_no_escalation(actor: Any, capabilities: set[str]) -> None:
     """An actor can't hand out capabilities they don't hold (super administrators excepted)."""
     if actor is None or "superadmin" in getattr(actor, "roles", []):
         return
-    missing = set(capabilities) - set(getattr(actor, "capabilities", set()))
+    missing = set(capabilities) - PERSONAL - set(getattr(actor, "capabilities", set()))
     if missing:
         raise PermissionDenied("You can't grant capabilities you don't hold.", code="PRIVILEGE_ESCALATION")
 
