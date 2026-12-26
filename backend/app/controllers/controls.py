@@ -1868,33 +1868,33 @@ def _institution_sections(institution_id: uuid.UUID):
     )
 
 
-def _visible_sections(db: Session, p: Any) -> tuple[set[uuid.UUID], bool]:
+def _visible_sections(db: Session, actor: Any) -> tuple[set[uuid.UUID], bool]:
     """Return readable section IDs and whether the caller is a student looking at self."""
-    if p.institution_id is None:
+    if actor.institution_id is None:
         raise PermissionDenied()
-    if "student" in p.roles:
+    if "student" in actor.roles:
         ids = set(
             db.scalars(
                 select(Enrollment.section_id).where(
-                    Enrollment.student_id == p.id, Enrollment.status == "active"
+                    Enrollment.student_id == actor.id, Enrollment.status == "active"
                 )
             )
         )
         return ids, True
-    if "courses.read" not in p.capabilities:
+    if "courses.read" not in actor.capabilities:
         raise PermissionDenied()
 
     grants = list(
         db.execute(
             select(UserRole.scope_type, UserRole.scope_id, Role.key)
             .join(Role, Role.id == UserRole.role_id)
-            .where(UserRole.user_id == p.id)
+            .where(UserRole.user_id == actor.id)
         )
     )
     section_ids = {scope_id for scope_type, scope_id, _ in grants if scope_type == "section" and scope_id}
     program_ids = {scope_id for scope_type, scope_id, _ in grants if scope_type == "program" and scope_id}
     department_ids = {scope_id for scope_type, scope_id, _ in grants if scope_type == "department" and scope_id}
-    institution_wide = bool(set(p.roles) & {"admin", "superadmin", "registrar"}) or any(
+    institution_wide = bool(set(actor.roles) & {"admin", "superadmin", "registrar"}) or any(
         scope_type == "institution" for scope_type, _, _ in grants
     )
     if department_ids:
@@ -1903,13 +1903,13 @@ def _visible_sections(db: Session, p: Any) -> tuple[set[uuid.UUID], bool]:
         )
     if program_ids:
         section_ids.update(
-            db.scalars(_institution_sections(p.institution_id).where(Course.program_id.in_(program_ids)))
+            db.scalars(_institution_sections(actor.institution_id).where(Course.program_id.in_(program_ids)))
         )
     if institution_wide:
-        section_ids.update(db.scalars(_institution_sections(p.institution_id)))
+        section_ids.update(db.scalars(_institution_sections(actor.institution_id)))
     if section_ids:
         section_ids = set(
-            db.scalars(_institution_sections(p.institution_id).where(Section.id.in_(section_ids)))
+            db.scalars(_institution_sections(actor.institution_id).where(Section.id.in_(section_ids)))
         )
     if not section_ids:
         raise PermissionDenied()
@@ -1936,7 +1936,7 @@ def _load_level(ratio: float, settings: dict) -> str:
 
 
 def _active_students(
-    db: Session, p: Any, user: User, sections: set[uuid.UUID], self_only: bool
+    db: Session, actor: Any, user: User, sections: set[uuid.UUID], self_only: bool
 ) -> tuple[dict[uuid.UUID, tuple[User, UserPreferences | None]], dict[uuid.UUID, set[uuid.UUID]]]:
     """The enrolled students with their preferences, and the student IDs of each section."""
     enrol_rows = list(
@@ -1945,13 +1945,13 @@ def _active_students(
             .join(User, User.id == Enrollment.student_id)
             .outerjoin(UserPreferences, UserPreferences.user_id == User.id)
             .where(Enrollment.section_id.in_(sections), Enrollment.status == "active")
-            .where(User.institution_id == p.institution_id)
+            .where(User.institution_id == actor.institution_id)
         )
     )
     students: dict[uuid.UUID, tuple[User, UserPreferences | None]] = {}
     section_students: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
     for sid, section_id, student, prefs in enrol_rows:
-        if self_only and sid != p.id:
+        if self_only and sid != actor.id:
             continue
         students[sid] = (student, prefs)
         section_students[section_id].add(sid)
@@ -2030,19 +2030,19 @@ def _day_summary(
     }
 
 
-def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self_only: bool) -> list[dict]:
+def _cells(db: Session, actor: Any, days: list[date], sections: set[uuid.UUID], self_only: bool) -> list[dict]:
     if not days:
         return []
-    user = db.get(User, p.id)
+    user = db.get(User, actor.id)
     if user is None:
         raise PermissionDenied()
     tz = _zone(user)
     first, last = days[0], days[-1]
-    institution = db.get(Institution, p.institution_id) if p.institution_id else None
+    institution = db.get(Institution, actor.institution_id) if actor.institution_id else None
     settings = institution.settings if institution and institution.settings else {}
     spread = _spread_days(settings)
 
-    students, section_students = _active_students(db, p, user, sections, self_only)
+    students, section_students = _active_students(db, actor, user, sections, self_only)
 
     local_start = datetime.combine(first, time.min, tzinfo=tz).astimezone(timezone.utc)
     # Effort spreads backward, so later deadlines can contribute to the visible days.
@@ -2054,7 +2054,7 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
         .join(AssessmentSection, AssessmentSection.assessment_id == Assessment.id)
         .where(
             AssessmentSection.section_id.in_(sections),
-            Course.institution_id == p.institution_id,
+            Course.institution_id == actor.institution_id,
             Assessment.state == "published",
             Assessment.due_at >= local_start,
             Assessment.due_at < effort_end,
@@ -2066,7 +2066,7 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
 
     # Cards contribute once on their deadline. Other team members see the milestone
     # without inheriting the assignee's estimated hours.
-    for card, board, course, done in _scheduled_cards(db, p, local_start, local_end):
+    for card, board, course, done in _scheduled_cards(db, actor, local_start, local_end):
         if board.section_id not in sections or done:
             continue
         due = as_utc(card.due_at)
@@ -2085,11 +2085,11 @@ def _cells(db: Session, p: Any, days: list[date], sections: set[uuid.UUID], self
             for day in days]
 
 
-def heatmap_cells(db: Session, p: Any, weeks: int = 4, start: date | None = None) -> dict:
+def heatmap_cells(db: Session, actor: Any, weeks: int = 4, start: date | None = None) -> dict:
     if not 1 <= weeks <= 16:
         raise ValidationFailed("Choose between 1 and 16 weeks.", code="BAD_WEEKS")
-    sections, self_only = _visible_sections(db, p)
-    user = db.get(User, p.id)
+    sections, self_only = _visible_sections(db, actor)
+    user = db.get(User, actor.id)
     if user is None:
         raise PermissionDenied()
     today = utcnow().astimezone(_zone(user)).date()
@@ -2099,7 +2099,7 @@ def heatmap_cells(db: Session, p: Any, weeks: int = 4, start: date | None = None
         raise ValidationFailed("Choose a start date within five years of today.", code="BAD_WEEK_START")
     week_start = start or _monday(today)
     days = [week_start + timedelta(days=i) for i in range(weeks * 7)]
-    cells = _cells(db, p, days, sections, self_only)
+    cells = _cells(db, actor, days, sections, self_only)
     return {"week_start": week_start.isoformat(), "weeks": weeks, "students": cells[0]["students"] if cells else 0, "days": cells}
 
 
@@ -2130,15 +2130,15 @@ def _week_summary(monday: date, days: list[dict]) -> dict:
     }
 
 
-def term_heatmap(db: Session, p: Any) -> dict:
-    sections, self_only = _visible_sections(db, p)
-    if p.institution_id is None:
+def term_heatmap(db: Session, actor: Any) -> dict:
+    sections, self_only = _visible_sections(db, actor)
+    if actor.institution_id is None:
         raise PermissionDenied()
-    term = _current_term(db, p.institution_id)
+    term = _current_term(db, actor.institution_id)
     first = _monday(term.start_date)
     week_count = ((term.end_date - first).days // 7) + 1
     all_days = [first + timedelta(days=i) for i in range((term.end_date - first).days + 1)]
-    cells = _cells(db, p, all_days, sections, self_only)
+    cells = _cells(db, actor, all_days, sections, self_only)
     by_week: dict[date, list[dict]] = defaultdict(list)
     for cell in cells:
         by_week[_monday(date.fromisoformat(cell["date"]))].append(cell)
@@ -2440,19 +2440,19 @@ def _open_terms(institution_id: uuid.UUID, today: date):
     ).order_by(Term.start_date)
 
 
-def workload_deadline_checks(db: Session, p: Any, term_id: uuid.UUID | None = None) -> dict:
-    if p.institution_id is None:
+def workload_deadline_checks(db: Session, actor: Any, term_id: uuid.UUID | None = None) -> dict:
+    if actor.institution_id is None:
         raise PermissionDenied()
-    sections, self_only = _visible_sections(db, p)
+    sections, self_only = _visible_sections(db, actor)
     if term_id:
-        terms = select(Term).where(Term.institution_id == p.institution_id, Term.id == term_id)
+        terms = select(Term).where(Term.institution_id == actor.institution_id, Term.id == term_id)
     else:
-        terms = _open_terms(p.institution_id, utcnow().date())
+        terms = _open_terms(actor.institution_id, utcnow().date())
     selected = list(db.scalars(terms))
     if not selected:
         raise NotFound("No active or upcoming term is available.", code="TERM_NOT_FOUND")
     return {"terms": [{"id": str(term.id), "code": term.code, "alerts": _deadline_analysis(
-        db, p.institution_id, term, sections, p.id if self_only else None
+        db, actor.institution_id, term, sections, actor.id if self_only else None
     )} for term in selected]}
 
 
@@ -2475,11 +2475,11 @@ def scan_institution_deadlines(db: Session, institution_id: uuid.UUID) -> dict:
     return {"institution_id": str(institution_id), "scanned_at": scanned_at.isoformat(), "terms": results}
 
 
-def _upsert_term(db: Session, p: Any, data: Any) -> Term:
+def _upsert_term(db: Session, actor: Any, data: Any) -> Term:
     term_code = data.code.strip().upper()
-    term = db.scalar(select(Term).where(Term.institution_id == p.institution_id, Term.code == term_code))
+    term = db.scalar(select(Term).where(Term.institution_id == actor.institution_id, Term.code == term_code))
     if term is None:
-        term = Term(institution_id=p.institution_id, code=term_code, name=data.name,
+        term = Term(institution_id=actor.institution_id, code=term_code, name=data.name,
                     start_date=data.start_date, end_date=data.end_date)
         db.add(term)
         db.flush()
@@ -2488,24 +2488,24 @@ def _upsert_term(db: Session, p: Any, data: Any) -> Term:
     return term
 
 
-def _upsert_program(db: Session, p: Any, batch: Any) -> Program:
+def _upsert_program(db: Session, actor: Any, batch: Any) -> Program:
     department_code = batch.department_code.strip().upper()
     program_code = batch.program_code.strip().upper()
     department = db.scalar(
-        select(Department).where(Department.institution_id == p.institution_id, Department.code == department_code)
+        select(Department).where(Department.institution_id == actor.institution_id, Department.code == department_code)
     )
     if department is None:
-        department = Department(institution_id=p.institution_id, code=department_code, name=batch.department_name)
+        department = Department(institution_id=actor.institution_id, code=department_code, name=batch.department_name)
         db.add(department)
         db.flush()
     else:
         department.name = batch.department_name
 
     program = db.scalar(
-        select(Program).where(Program.institution_id == p.institution_id, Program.code == program_code)
+        select(Program).where(Program.institution_id == actor.institution_id, Program.code == program_code)
     )
     if program is None:
-        program = Program(institution_id=p.institution_id, department_id=department.id,
+        program = Program(institution_id=actor.institution_id, department_id=department.id,
                           code=program_code, name=batch.program_name)
         db.add(program)
         db.flush()
@@ -2514,7 +2514,7 @@ def _upsert_program(db: Session, p: Any, batch: Any) -> Program:
     return program
 
 
-def _students_by_email(db: Session, p: Any, courses: list) -> dict[str, User]:
+def _students_by_email(db: Session, actor: Any, courses: list) -> dict[str, User]:
     emails = {
         normalize_email(str(email))
         for course in courses
@@ -2524,7 +2524,7 @@ def _students_by_email(db: Session, p: Any, courses: list) -> dict[str, User]:
     users = {
         user.email: user
         for user in db.scalars(
-            select(User).where(User.institution_id == p.institution_id, User.status == "active", User.email.in_(emails))
+            select(User).where(User.institution_id == actor.institution_id, User.status == "active", User.email.in_(emails))
         )
     } if emails else {}
     missing_emails = sorted(emails - set(users))
@@ -2607,21 +2607,21 @@ def _upsert_assessments(
         )
 
 
-def import_workload(db: Session, p: Any, batch: Any) -> dict:
+def import_workload(db: Session, actor: Any, batch: Any) -> dict:
     """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
     if (
-        p.institution_id is None
-        or "courses.write" not in p.capabilities
-        or not (set(p.roles) & {"admin", "superadmin"})
+        actor.institution_id is None
+        or "courses.write" not in actor.capabilities
+        or not (set(actor.roles) & {"admin", "superadmin"})
     ):
         raise PermissionDenied()
     course_codes = [course.code.strip().upper() for course in batch.courses]
     if len(course_codes) != len(set(course_codes)):
         raise ValidationFailed("Course codes must be unique within an import batch.", code="DUPLICATE_COURSE")
 
-    term = _upsert_term(db, p, batch.term)
-    program = _upsert_program(db, p, batch)
-    users = _students_by_email(db, p, batch.courses)
+    term = _upsert_term(db, actor, batch.term)
+    program = _upsert_program(db, actor, batch)
+    users = _students_by_email(db, actor, batch.courses)
 
     course_count = section_count = enrollment_count = assessment_count = 0
     for course_data in batch.courses:
@@ -2631,7 +2631,7 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
         course_code = course_data.code.strip().upper()
         course = db.scalar(select(Course).where(Course.term_id == term.id, Course.code == course_code))
         if course is None:
-            course = Course(institution_id=p.institution_id, term_id=term.id, program_id=program.id,
+            course = Course(institution_id=actor.institution_id, term_id=term.id, program_id=program.id,
                             code=course_code, title=course_data.title, color=course_data.color)
             db.add(course)
             db.flush()
@@ -2650,8 +2650,8 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
         db,
         "academic.workload_imported",
         category="academic",
-        actor_id=p.id,
-        institution_id=p.institution_id,
+        actor_id=actor.id,
+        institution_id=actor.institution_id,
         target_type="term",
         target_id=term.id,
         summary=f"Imported workload records for {term.code}",
@@ -2659,7 +2659,7 @@ def import_workload(db: Session, p: Any, batch: Any) -> dict:
               "assessments": assessment_count},
     )
     db.flush()
-    deadline_checks = _deadline_analysis(db, p.institution_id, term)
+    deadline_checks = _deadline_analysis(db, actor.institution_id, term)
     return {
         "term_id": term.id,
         "courses": course_count,
