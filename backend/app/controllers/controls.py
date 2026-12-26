@@ -105,7 +105,6 @@ RECOVERY_CODE_COUNT = 10
 class TokenPair:
     access_token: str
     refresh_token: str
-    session_id: uuid.UUID
     expires_in: int
 
 
@@ -543,7 +542,7 @@ def create_session(
         ip=ip,
         summary=f"Signed in ({method}{', 2FA' if mfa_verified else ''})",
     )
-    return TokenPair(_issue_access(user, sess), raw, sess.id, s.access_token_minutes * 60)
+    return TokenPair(_issue_access(user, sess), raw, s.access_token_minutes * 60)
 
 
 def session_is_active(sess: AuthSession | None, now: datetime) -> bool:
@@ -600,7 +599,7 @@ def refresh(db: Session, raw: str, ip: str | None) -> TokenPair:
     rt.replaced_by_id = new_rt.id
     sess.last_seen_at = user.last_active_at = now
     db.commit()
-    return TokenPair(_issue_access(user, sess), new_raw, sess.id, get_settings().access_token_minutes * 60)
+    return TokenPair(_issue_access(user, sess), new_raw, get_settings().access_token_minutes * 60)
 
 
 def logout(db: Session, raw: str, ip: str | None) -> None:
