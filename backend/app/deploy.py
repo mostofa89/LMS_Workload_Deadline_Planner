@@ -24,6 +24,43 @@ class SetupError(ValueError):
     """A setting is wrong. The message holds no private input, so the log may show it."""
 
 
+def _initial_invitations(db: Session, institution_id: uuid.UUID, raw_json: str) -> None:
+    """Provision one-use invitations only as part of the first installation.
+
+    This has no public endpoint. It is called under the same lock and transaction
+    as bootstrap. A restart must never reissue, replace or extend invitations.
+    """
+    if not raw_json:
+        return
+    try:
+        invites = json.loads(raw_json)
+    except ValueError:
+        raise SetupError("BOOTSTRAP_INVITATIONS must be a JSON object.") from None
+    if not isinstance(invites, dict) or not invites or set(invites) - set(security.SIGNUP_KEY_ROLES):
+        raise SetupError("Expected a nonempty mapping of supported signup roles to keys.")
+    now = utcnow()
+    for role, raw in invites.items():
+        prefix = security.role_prefix(role) + "-"
+        groups = raw.removeprefix(prefix).split("-") if isinstance(raw, str) else []
+        if (len(groups) != 6 or not raw.startswith(prefix)
+                or any(len(g) != 4 or not set(g) <= set(security.KEY_ALPHABET) for g in groups)):
+            raise SetupError("Invalid initial invitation. Generate fresh role-prefixed codes.")
+        days = 2 if role in ("admin", "superadmin") else 14
+        row = m.RegistrationKey(
+            institution_id=institution_id, role_key=role, scope_type="institution",
+            label="Initial private invitation", key_hash=controls.registration_key_digest(raw),
+            key_hint=raw[-4:], max_uses=1, expires_at=now + timedelta(days=days),
+        )
+        db.add(row)
+        db.flush()
+        security.record_audit(
+            db, "access.registration_key_issued", category="access", institution_id=institution_id,
+            target_type="registration_key", target_id=row.id,
+            summary=f"First installation issued a one-use {role} invitation",
+            meta={"role": role, "scope_type": "institution", "max_uses": 1, "days": days},
+        )
+
+
 def bootstrap(db: Session, env: Mapping[str, str]) -> None:
     """Create accounts only in a new installation. Never update or promote a user."""
     if db.scalar(select(m.User.id).limit(1)) or db.scalar(select(m.Institution.id).limit(1)):
@@ -90,6 +127,8 @@ def bootstrap(db: Session, env: Mapping[str, str]) -> None:
     for key, user in users.items():
         scope = roles[key].default_scope
         db.add(m.UserRole(user_id=user, role_id=roles[key].id, scope_type=scope, scope_id=scopes.get(scope)))
+
+    _initial_invitations(db, org, env.get("BOOTSTRAP_INVITATIONS", ""))
 
 
 def deploy() -> None:
