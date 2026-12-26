@@ -144,9 +144,9 @@ def user_role_keys(user: User) -> set[str]:
     return {ur.role.key for ur in user.roles}
 
 
-def user_capabilities(user: User, db: Session | None = None) -> set[str]:
+def user_capabilities(db: Session, user: User) -> set[str]:
     overrides: dict[str, dict[str, bool]] = {}
-    if db is not None and user.institution_id is not None:
+    if user.institution_id is not None:
         rows = db.scalars(
             select(PermissionOverride).where(PermissionOverride.institution_id == user.institution_id)
         )
