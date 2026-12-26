@@ -30,10 +30,12 @@ from app.views.community_routes import router as community_router
 from app.views.course_routes import router as course_router
 from app.views.estimate_routes import router as estimate_router
 from app.views.extension_request_routes import router as extension_request_router
+from app.views.kanban_routes import router as kanban_router
 from app.views.message_routes import router as message_router
 from app.views.milestone_routes import router as milestone_router
 from app.views.planner_routes import router as planner_router
 from app.views.profile_routes import router as profile_router
+from app.views.project_group_routes import router as project_group_router
 from app.views.reminder_routes import router as reminder_router
 from app.views.settings_routes import router as settings_router
 from app.views.student_workload_routes import router as student_workload_router
@@ -102,6 +104,8 @@ app.include_router(balancing_router, prefix="/api/v1")
 app.include_router(time_tracking_router, prefix="/api/v1")
 app.include_router(community_router, prefix="/api/v1")
 app.include_router(message_router, prefix="/api/v1")
+app.include_router(kanban_router, prefix="/api/v1")
+app.include_router(project_group_router, prefix="/api/v1")
 
 
 @app.exception_handler(AppError)

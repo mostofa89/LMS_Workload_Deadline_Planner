@@ -380,6 +380,12 @@ class ProjectBoard(UUIDPk, Timestamps, Base):
     section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(160))
     columns: Mapped[list[dict]] = mapped_column(JSON)
+    # Boards that teaching staff make for a group project know the assessment; students' own boards don't.
+    assessment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("assessments.id", ondelete="SET NULL"), index=True
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    role_requirements: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
 
 
 class BoardMember(Base):
@@ -387,6 +393,7 @@ class BoardMember(Base):
 
     board_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project_boards.id", ondelete="CASCADE"), primary_key=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    role: Mapped[str] = mapped_column(String(60), default="Member", server_default="Member")
 
 
 class ProjectCard(UUIDPk, Timestamps, Base):
@@ -400,6 +407,9 @@ class ProjectCard(UUIDPk, Timestamps, Base):
     estimated_hours: Mapped[float] = mapped_column(Float)
     labels: Mapped[list[str]] = mapped_column(JSON)
     checklist: Mapped[list[dict]] = mapped_column(JSON)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    priority: Mapped[str] = mapped_column(String(10), default="medium", server_default="medium")
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class BoardActivity(UUIDPk, Base):
