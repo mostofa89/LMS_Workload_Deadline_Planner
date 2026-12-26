@@ -31,10 +31,16 @@ hints and short descriptions.
 - Before the first change, 215 tests passed, and `/openapi.json` was saved. 59 new tests then recorded code that no test
   covered: sign-in, sign-up and token paths, email delivery, workload, boards, warnings and the worker.
 - After every commit, all 274 tests ran and `/openapi.json` was compared with the saved copy. To save time, these runs
-  used a cheaper password hash and a quicker way to empty the test database. The last commit was also tested without
-  these shortcuts.
-- Old and new code answered the same 4,400 generated requests for two institutions. The answers and the saved rows were
-  identical, and no answer named the other institution.
+  used a cheaper password hash and a quicker way to empty the test database. The last code
+  change was also tested without these shortcuts: 273 of 274 tests passed.
+- **One new test fails with the real password hash:** `test_an_old_password_hash_is_renewed_at_sign_in`. Its set-up is
+  wrong: Argon2 refuses 8 KiB of memory unless `parallelism=1` is given. It fails the same way on the code from before
+  the refactoring, and the cheaper hash hid it. With the set-up corrected in a scratch copy, it passes on the old and
+  the new code, and fails when the renewal is switched off. The test itself has not been changed yet.
+- The tests cover 97.5% of the code, up from 93.8%.
+- Old and new code answered the same generated requests for two institutions, about 5,600 in all. The answers and the
+  saved rows were identical. About 3,500 of them were also searched for the other institution's name, and it
+  never appeared.
 - The tests use temporary databases. `.env` and the real database were not used.
 
 ### Removed
