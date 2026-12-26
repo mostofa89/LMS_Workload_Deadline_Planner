@@ -3,6 +3,7 @@ from __future__ import annotations
 import secrets
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Any
@@ -2660,20 +2661,20 @@ def _monitor_sections(db: Session, actor: Any) -> set[uuid.UUID]:
     return set(db.scalars(stmt))
 
 
-def _institution_boards(actor):
+def _institution_boards(actor: Any) -> Select:
     if not actor.institution_id:
         raise PermissionDenied()
     return (select(ProjectBoard).join(Section, Section.id == ProjectBoard.section_id)
             .join(Course, Course.id == Section.course_id).where(Course.institution_id == actor.institution_id))
 
 
-def _on_team(actor):
+def _on_team(actor: Any) -> ColumnElement[bool]:
     """The SQL condition for boards the caller is a member of, while still enrolled in the section."""
     membership = select(BoardMember.board_id).where(BoardMember.user_id == actor.id)
     return ProjectBoard.id.in_(membership) & ProjectBoard.section_id.in_(_enrolled_sections(actor))
 
 
-def _visible_boards(db, actor):
+def _visible_boards(db: Session, actor: Any) -> Select:
     """The caller's own boards, and those of the sections they teach."""
     stmt = _institution_boards(actor)
     scope = ProjectBoard.section_id.in_(_monitor_sections(db, actor))
@@ -2682,18 +2683,18 @@ def _visible_boards(db, actor):
     return stmt.where(scope)
 
 
-def _one_board(db, stmt):
+def _one_board(db: Session, stmt: Select) -> ProjectBoard:
     board = db.scalar(stmt)
     if board is None:
         raise NotFound("Board not found.")
     return board
 
 
-def _board(db, actor, board_id):
+def _board(db: Session, actor: Any, board_id: uuid.UUID) -> ProjectBoard:
     return _one_board(db, _visible_boards(db, actor).where(ProjectBoard.id == board_id))
 
 
-def _editable_board(db, actor, board_id):
+def _editable_board(db: Session, actor: Any, board_id: uuid.UUID) -> ProjectBoard:
     """One of the caller's own boards, locked. Teaching staff can look at a board but not change it."""
     stmt = _institution_boards(actor)
     if "student" not in actor.roles:
@@ -2701,7 +2702,7 @@ def _editable_board(db, actor, board_id):
     return _one_board(db, stmt.where(_on_team(actor), ProjectBoard.id == board_id).with_for_update(of=ProjectBoard))
 
 
-def _members(db, board):
+def _members(db: Session, board: ProjectBoard) -> Sequence[Any]:
     return db.execute(
         select(User.id, User.full_name).join(BoardMember, BoardMember.user_id == User.id)
         .join(Enrollment, Enrollment.student_id == User.id)
@@ -2710,11 +2711,13 @@ def _members(db, board):
     ).all()
 
 
-def _board_summary(board):
+def _board_summary(board: ProjectBoard) -> dict[str, Any]:
     return {"id": board.id, "section_id": board.section_id, "title": board.title, "columns": board.columns}
 
 
-def _activity(db, actor, board, action, card=None, **details):
+def _activity(
+    db: Session, actor: Any, board: ProjectBoard, action: str, card: ProjectCard | None = None, **details: Any
+) -> BoardActivity:
     if card:
         details["card_title"] = card.title
     event = BoardActivity(board_id=board.id, actor_id=actor.id, action=action, details=details,
@@ -2725,7 +2728,7 @@ def _activity(db, actor, board, action, card=None, **details):
     return event
 
 
-def board_sections(db, actor):
+def board_sections(db: Session, actor: Any) -> list[dict[str, Any]]:
     if "student" not in actor.roles or not actor.institution_id:
         raise PermissionDenied()
     rows = db.execute(
@@ -2737,7 +2740,7 @@ def board_sections(db, actor):
             for sid, section, course, term in rows]
 
 
-def create_board(db, actor, body):
+def create_board(db: Session, actor: Any, body: Any) -> dict[str, Any]:
     if body.section_id not in {section["id"] for section in board_sections(db, actor)}:
         raise PermissionDenied()
     emails = {normalize_email(str(email)) for email in body.member_emails} | {normalize_email(actor.email)}
@@ -2759,11 +2762,11 @@ def create_board(db, actor, body):
     return board_detail(db, actor, board.id)
 
 
-def list_boards(db, actor):
+def list_boards(db: Session, actor: Any) -> list[dict[str, Any]]:
     return [_board_summary(b) for b in db.scalars(_visible_boards(db, actor).order_by(ProjectBoard.updated_at.desc()))]
 
 
-def update_columns(db, actor, board_id, body):
+def update_columns(db: Session, actor: Any, board_id: uuid.UUID, body: Any) -> dict[str, Any]:
     board = _editable_board(db, actor, board_id)
     existing = {c["id"] for c in board.columns}
     columns = []
@@ -2782,13 +2785,13 @@ def update_columns(db, actor, board_id, body):
     return _board_summary(board)
 
 
-def _card_data(card):
+def _card_data(card: ProjectCard) -> dict[str, Any]:
     return {"id": card.id, "board_id": card.board_id, "title": card.title, "column_id": card.column_id,
             "assignee_id": card.assignee_id, "due_at": as_utc(card.due_at),
             "estimated_hours": card.estimated_hours, "labels": card.labels, "checklist": card.checklist}
 
 
-def board_detail(db, actor, board_id):
+def board_detail(db: Session, actor: Any, board_id: uuid.UUID) -> dict[str, Any]:
     board = _board(db, actor, board_id)
     cards = {c.id: dict(_card_data(c), comments=[], attachments=[]) for c in db.scalars(
         select(ProjectCard).where(ProjectCard.board_id == board.id).order_by(ProjectCard.created_at)
@@ -2807,7 +2810,7 @@ def board_detail(db, actor, board_id):
             "cards": list(cards.values())}
 
 
-def board_activity(db, actor, board_id, offset, limit):
+def board_activity(db: Session, actor: Any, board_id: uuid.UUID, offset: int, limit: int) -> list[dict[str, Any]]:
     board = _board(db, actor, board_id)
     rows = db.execute(
         select(BoardActivity, User.full_name).outerjoin(User, User.id == BoardActivity.actor_id)
@@ -2819,14 +2822,14 @@ def board_activity(db, actor, board_id, offset, limit):
             for event, name in rows]
 
 
-def _card(db, board, card_id):
+def _card(db: Session, board: ProjectBoard, card_id: uuid.UUID) -> ProjectCard:
     card = db.scalar(select(ProjectCard).where(ProjectCard.board_id == board.id, ProjectCard.id == card_id))
     if card is None:
         raise NotFound("Card not found.")
     return card
 
 
-def _checked_card_values(db, board, body, values):
+def _checked_card_values(db: Session, board: ProjectBoard, body: Any, values: dict[str, Any]) -> dict[str, Any]:
     """`values` (the fields of `body` to store), checked and in the form the table keeps them."""
     if body.assignee_id and body.assignee_id not in {uid for uid, _ in _members(db, board)}:
         raise ValidationFailed("Choose an active team member.")
@@ -2841,7 +2844,7 @@ def _checked_card_values(db, board, body, values):
     return values
 
 
-def _apply_card_changes(card, body, values):
+def _apply_card_changes(card: ProjectCard, body: Any, values: dict[str, Any]) -> dict[str, Any]:
     """Stores the values that differ. Returns them with the old ones, for the activity log."""
     changes = {}
     encoded = body.model_dump(mode="json")
@@ -2858,7 +2861,7 @@ def _apply_card_changes(card, body, values):
     return changes
 
 
-def create_card(db, actor, board_id, body):
+def create_card(db: Session, actor: Any, board_id: uuid.UUID, body: Any) -> dict[str, Any]:
     board = _editable_board(db, actor, board_id)
     card = ProjectCard(board_id=board.id, **_checked_card_values(db, board, body, body.model_dump()))
     db.add(card)
@@ -2867,7 +2870,7 @@ def create_card(db, actor, board_id, body):
     return _card_data(card)
 
 
-def update_card(db, actor, board_id, card_id, body):
+def update_card(db: Session, actor: Any, board_id: uuid.UUID, card_id: uuid.UUID, body: Any) -> dict[str, Any]:
     """Fields that weren't sent keep their value."""
     board = _editable_board(db, actor, board_id)
     values = _checked_card_values(db, board, body, body.model_dump(exclude_unset=True))
@@ -2879,25 +2882,27 @@ def update_card(db, actor, board_id, card_id, body):
     return _card_data(card)
 
 
-def _editable_card(db, actor, board_id, card_id):
+def _editable_card(
+    db: Session, actor: Any, board_id: uuid.UUID, card_id: uuid.UUID
+) -> tuple[ProjectBoard, ProjectCard]:
     board = _editable_board(db, actor, board_id)
     return board, _card(db, board, card_id)
 
 
-def delete_card(db, actor, board_id, card_id):
+def delete_card(db: Session, actor: Any, board_id: uuid.UUID, card_id: uuid.UUID) -> None:
     board, card = _editable_card(db, actor, board_id, card_id)
     _activity(db, actor, board, "card_deleted", card)
     db.execute(delete(CardAttachment).where(CardAttachment.card_id == card.id))
     db.delete(card)
 
 
-def comment_card(db, actor, board_id, card_id, body):
+def comment_card(db: Session, actor: Any, board_id: uuid.UUID, card_id: uuid.UUID, body: Any) -> dict[str, Any]:
     board, card = _editable_card(db, actor, board_id, card_id)
     event = _activity(db, actor, board, "comment_added", card, text=body.text)
     return {"id": event.id, "actor_id": actor.id, "text": body.text, "created_at": event.created_at}
 
 
-def attach_file(db, actor, board_id, card_id, upload):
+def attach_file(db: Session, actor: Any, board_id: uuid.UUID, card_id: uuid.UUID, upload: Any) -> dict[str, Any]:
     board, card = _editable_card(db, actor, board_id, card_id)
     name = (upload.filename or "").strip()
     if not name or len(name) > 255 or not name.isprintable() or "/" in name or "\\" in name:
@@ -2912,7 +2917,7 @@ def attach_file(db, actor, board_id, card_id, upload):
     return {"id": file.id, "filename": name}
 
 
-def _attachment(db, card, attachment_id):
+def _attachment(db: Session, card: ProjectCard, attachment_id: uuid.UUID) -> CardAttachment:
     file = db.scalar(select(CardAttachment).where(
         CardAttachment.id == attachment_id, CardAttachment.card_id == card.id
     ))
@@ -2921,19 +2926,25 @@ def _attachment(db, card, attachment_id):
     return file
 
 
-def card_file(db, actor, board_id, card_id, attachment_id):
+def card_file(
+    db: Session, actor: Any, board_id: uuid.UUID, card_id: uuid.UUID, attachment_id: uuid.UUID
+) -> CardAttachment:
     card = _card(db, _board(db, actor, board_id), card_id)
     return _attachment(db, card, attachment_id)
 
 
-def remove_card_file(db, actor, board_id, card_id, attachment_id):
+def remove_card_file(
+    db: Session, actor: Any, board_id: uuid.UUID, card_id: uuid.UUID, attachment_id: uuid.UUID
+) -> None:
     board, card = _editable_card(db, actor, board_id, card_id)
     file = _attachment(db, card, attachment_id)
     _activity(db, actor, board, "file_removed", card, filename=file.filename, attachment_id=str(file.id))
     db.delete(file)
 
 
-def _scheduled_cards(db, actor, start, end):
+def _scheduled_cards(
+    db: Session, actor: Any, start: datetime | None, end: datetime | None
+) -> Iterator[tuple[ProjectCard, ProjectBoard, Course, bool]]:
     visible = _visible_boards(db, actor).with_only_columns(ProjectBoard.id)
     stmt = (select(ProjectCard, ProjectBoard, Course).select_from(ProjectCard)
             .join(ProjectBoard, ProjectBoard.id == ProjectCard.board_id)
@@ -2948,7 +2959,7 @@ def _scheduled_cards(db, actor, start, end):
         yield card, board, course, done
 
 
-def project_calendar(db, actor, start, end):
+def project_calendar(db: Session, actor: Any, start: datetime | None, end: datetime | None) -> list[dict[str, Any]]:
     if start and end and start >= end:
         raise ValidationFailed("Choose an end date after the start date.")
     return [{"id": card.id, "title": card.title, "board_id": board.id, "board": board.title,
