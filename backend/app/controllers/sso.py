@@ -48,12 +48,12 @@ class SsoFailed(Exception):
 
 def _post_token(url: str, data: dict[str, str]) -> dict[str, Any]:
     try:
-        r = httpx.post(url, data=data, headers={"Accept": "application/json"}, timeout=10)
+        response = httpx.post(url, data=data, headers={"Accept": "application/json"}, timeout=10)
     except httpx.HTTPError as exc:
         raise SsoFailed("provider unreachable") from exc
-    if r.status_code != 200:
-        raise SsoFailed(f"token endpoint answered {r.status_code}")
-    return r.json()
+    if response.status_code != 200:
+        raise SsoFailed(f"token endpoint answered {response.status_code}")
+    return response.json()
 
 
 @lru_cache(maxsize=4)
@@ -142,8 +142,8 @@ class Google(OidcProvider):
     ISSUERS = ("https://accounts.google.com", "accounts.google.com")
 
     def configured(self) -> bool:
-        s = get_settings()
-        return bool(s.google_client_id and s.google_client_secret.get_secret_value())
+        settings = get_settings()
+        return bool(settings.google_client_id and settings.google_client_secret.get_secret_value())
 
     def redirect_uri(self) -> str:
         return get_settings().public_app_url.rstrip("/") + "/sso/callback/google"
@@ -178,9 +178,9 @@ class Apple(OidcProvider):
     ISSUERS = ("https://appleid.apple.com",)
 
     def configured(self) -> bool:
-        s = get_settings()
-        return bool(s.apple_client_id and s.apple_team_id and s.apple_key_id
-                    and s.apple_private_key.get_secret_value())
+        settings = get_settings()
+        return bool(settings.apple_client_id and settings.apple_team_id and settings.apple_key_id
+                    and settings.apple_private_key.get_secret_value())
 
     def redirect_uri(self) -> str:
         # Apple posts the result (form_post), so it comes back to the API, which redirects to the web app.
@@ -245,9 +245,9 @@ def get_provider(key: str) -> Any | None:
 
 def available() -> list[dict[str, str]]:
     """Providers the web app may show. The simulated one is listed only outside production."""
-    out = []
-    for p in PROVIDERS.values():
-        if p.key == "simulated" and not p.configured():
+    providers = []
+    for provider in PROVIDERS.values():
+        if provider.key == "simulated" and not provider.configured():
             continue
-        out.append({"key": p.key, "label": p.label, "status": "configured" if p.configured() else "not_configured"})
-    return out
+        providers.append({"key": provider.key, "label": provider.label, "status": "configured" if provider.configured() else "not_configured"})
+    return providers

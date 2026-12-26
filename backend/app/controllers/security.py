@@ -55,10 +55,10 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, password_hash: str | None) -> bool:
     try:
-        ok = _hasher.verify(password_hash or _DUMMY_HASH, password)
+        matches = _hasher.verify(password_hash or _DUMMY_HASH, password)
     except (InvalidHashError, VerificationError, VerifyMismatchError):
-        ok = False
-    return bool(ok and password_hash is not None)
+        matches = False
+    return bool(matches and password_hash is not None)
 
 
 def needs_rehash(password_hash: str) -> bool:
@@ -66,10 +66,10 @@ def needs_rehash(password_hash: str) -> bool:
 
 
 def password_problems(password: str, email: str | None = None) -> list[str]:
-    s = get_settings()
+    settings = get_settings()
     problems: list[str] = []
-    if len(password) < s.password_min_length:
-        problems.append(f"Password must be at least {s.password_min_length} characters.")
+    if len(password) < settings.password_min_length:
+        problems.append(f"Password must be at least {settings.password_min_length} characters.")
     if len(password) > 128:
         problems.append("Password must be at most 128 characters.")
     if password.lower() in COMMON_PASSWORDS:
