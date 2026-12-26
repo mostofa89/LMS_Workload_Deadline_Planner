@@ -22,8 +22,9 @@ In `frontend/`, `src/app/` holds the pages, `src/components/` their parts, `src/
 You need Python 3.12 or newer, Node.js 20 or newer, and Docker.
 
 ```bash
-# 1. Settings: copy the template and fill in the secrets (see "Environment variables" below)
-cp .env.example .env
+# 1. Settings, the first time only: copy the template and fill in the secrets (see "Environment variables" below).
+#    -n keeps an .env that you already have
+cp -n .env.example .env
 
 # 2. PostgreSQL and Redis
 docker compose up -d db redis
