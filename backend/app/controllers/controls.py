@@ -1605,21 +1605,7 @@ def list_users(db: Session, institution_id: uuid.UUID | None) -> list[User]:
     )
 
 
-def create_user(
-    db: Session,
-    actor: Any,
-    email: str,
-    full_name: str,
-    tz: str = "UTC",
-    role_key: str | None = None,
-) -> User:
-    email = normalize_email(email)
-    full_name = " ".join(full_name.split())
-    if not full_name:
-        raise ValidationFailed("Enter a full name.", code="NAME_REQUIRED")
-    if db.scalar(select(User).where(User.email == email)):
-        raise Conflict("A user with that email already exists.", code="EMAIL_EXISTS")
-
+def _add_user(db: Session, actor: Any, email: str, full_name: str, tz: str) -> User:
     user = User(
         institution_id=actor.institution_id,
         email=email,
@@ -1640,6 +1626,25 @@ def create_user(
         ip=getattr(actor, "ip", None),
         summary="User account created by administrator",
     )
+    return user
+
+
+def create_user(
+    db: Session,
+    actor: Any,
+    email: str,
+    full_name: str,
+    tz: str = "UTC",
+    role_key: str | None = None,
+) -> User:
+    email = normalize_email(email)
+    full_name = " ".join(full_name.split())
+    if not full_name:
+        raise ValidationFailed("Enter a full name.", code="NAME_REQUIRED")
+    if db.scalar(select(User).where(User.email == email)):
+        raise Conflict("A user with that email already exists.", code="EMAIL_EXISTS")
+
+    user = _add_user(db, actor, email, full_name, tz)
     if role_key:
         grant_role(
             db,
