@@ -106,3 +106,28 @@ def test_assessments_of_another_section(campus, call, account, role):
             ("PATCH", f"{COURSES}/assessments/{essay['id']}", {"title": "Mine"}),
             ("DELETE", f"{COURSES}/assessments/{essay['id']}", None), status=403, code="PERMISSION_DENIED")
     assert [a["title"] for a in call(campus.sam, "GET", campus.assessments, 200)] == ["Essay"]
+
+
+def test_the_report_of_another_section(campus, call):
+    path = f"{REPORTS}/sections/{campus.section['id']}/submissions.xlsx"
+    refused(call, campus.omar, ("GET", path, None), status=403, code="PERMISSION_DENIED")
+    call(campus.ines, "GET", path, 200)
+
+
+def test_a_teacher_by_role(campus, call, db):
+    """Imported sections have no `instructor_id`: their teachers have a role for the section."""
+    section = call(campus.admin, "POST", f"{COURSES}/courses/{campus.course['id']}/sections", 201,
+                   json={"section_code": "B"})
+    db.query(UserRole).filter_by(user_id=campus.omar.id).one().scope_id = uuid.UUID(section["id"])
+    db.commit()
+    call(campus.admin, "POST", f"{COURSES}/sections/{section['id']}/enrollments", 201,
+         json={"student_id": str(campus.sam.id)})
+    work = f"{COURSES}/sections/{section['id']}/assessments"
+    call(campus.ines, "POST", work, 403, json={"title": "Quiz", "due_at": ahead(5)})
+    quiz = call(campus.omar, "POST", work, 201, json={"title": "Quiz", "due_at": ahead(5), "status": "published"})
+    grade = f"{WORK}/submissions/{submit(call, campus.sam, quiz)['id']}/grade"
+    call(campus.ines, "PATCH", grade, 403, json={"raw_score": 1})
+    call(campus.omar, "PATCH", grade, 200, json={"raw_score": 70})
+    call(campus.omar, "GET", f"{REPORTS}/sections/{section['id']}/submissions.xlsx", 200)
+    call(campus.ines, "DELETE", f"{COURSES}/assessments/{quiz['id']}", 403)
+    call(campus.omar, "DELETE", f"{COURSES}/assessments/{quiz['id']}", 200)

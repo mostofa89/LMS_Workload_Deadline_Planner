@@ -12,11 +12,12 @@ from reportlab.pdfgen import canvas
 from sqlalchemy.orm import Session
 
 from app.controllers import dashboard
+from app.controllers.academics import section_teachers
 from app.controllers.exceptions import NotFound, PermissionDenied
 from app.models import Assessment, Enrollment, Section, Submission, User
 from app.views.schemas import Principal
 
-STAFF_ROLES = {"instructor", "coordinator", "admin", "super_admin", "department_head"}
+STAFF_ROLES = {"coordinator", "admin", "super_admin", "department_head"}  # besides the teachers of the section
 
 
 def _role_keys(p: Principal) -> set[str]:
@@ -25,11 +26,8 @@ def _role_keys(p: Principal) -> set[str]:
 
 
 def _require_section_staff(db: Session, section: Section, p: Principal) -> None:
-    if _role_keys(p) & STAFF_ROLES:
-        return
-    if section.instructor_id == p.id:
-        return
-    raise PermissionDenied("Only assigned staff can export section reports.")
+    if not _role_keys(p) & STAFF_ROLES and p.id not in section_teachers(db, section, {"instructor"}):
+        raise PermissionDenied("Only assigned staff can export section reports.")
 
 
 def build_student_workload_xlsx(

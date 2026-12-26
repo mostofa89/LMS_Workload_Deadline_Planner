@@ -149,4 +149,4 @@ def test_the_section_workbook(campus, call, account):
     call(account("tia", "teaching_assistant"), "GET", path, 403)
     call(campus.ines, "GET", f"{REPORTS}/sections/{uuid.uuid4()}/submissions.xlsx", 404)
     empty = call(campus.admin, "POST", f"{COURSES}/courses/{campus.course['id']}/sections", 201, json={"section_code": "B"})
-    assert len(sheets(call(campus.ines, "GET", f"{REPORTS}/sections/{empty['id']}/submissions.xlsx", 200))["Submissions"]) == 1
+    assert len(sheets(call(campus.admin, "GET", f"{REPORTS}/sections/{empty['id']}/submissions.xlsx", 200))["Submissions"]) == 1
