@@ -3425,21 +3425,25 @@ def _save_snapshot(db, actor, role, body, now):
     return row
 
 
-def personal_warnings(db, actor, role_key=None, body=None):
-    now = utcnow()
-    roles = select(Role).join(UserRole, UserRole.role_id == Role.id).where(
+def _assigned_roles(actor):
+    return select(Role).join(UserRole, UserRole.role_id == Role.id).where(
         UserRole.user_id == actor.id, or_(Role.institution_id.is_(None), Role.institution_id == actor.institution_id))
-    if role_key is not None:
-        roles = roles.where(Role.key == role_key)
-    assigned = db.scalars(roles.order_by(Role.key)).unique().all()
-    if role_key is not None and len(assigned) != 1:
-        raise PermissionDenied()
-    snapshots = {r.role_id: r for r in db.scalars(select(RoleWorkload).where(
+
+
+def personal_warnings(db, actor):
+    now = utcnow()
+    roles = db.scalars(_assigned_roles(actor).order_by(Role.key)).unique().all()
+    snapshots = {row.role_id: row for row in db.scalars(select(RoleWorkload).where(
         RoleWorkload.user_id == actor.id, RoleWorkload.institution_id == actor.institution_id))}
-    if body is not None:
-        role = assigned[0]
-        return _personal_result(role.key, _save_snapshot(db, actor, role, body, now), now)
-    return [_personal_result(role.key, snapshots.get(role.id), now) for role in assigned]
+    return [_personal_result(role.key, snapshots.get(role.id), now) for role in roles]
+
+
+def save_personal_warning(db, actor, role_key, body):
+    now = utcnow()
+    roles = db.scalars(_assigned_roles(actor).where(Role.key == role_key)).unique().all()
+    if len(roles) != 1:
+        raise PermissionDenied()
+    return _personal_result(role_key, _save_snapshot(db, actor, roles[0], body, now), now)
 
 
 def _grant_share(db, actor, body, now):

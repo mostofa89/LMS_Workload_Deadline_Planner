@@ -910,7 +910,7 @@ def update_personal_workload(role_key: str, body: schemas.WeeklyWorkload, respon
                              p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     """Replace this week's workload snapshot for one of your roles."""
     response.headers["Cache-Control"] = "private, no-store"
-    result = controls.personal_warnings(db, p, role_key, body)
+    result = controls.save_personal_warning(db, p, role_key, body)
     db.commit()
     return result
 
