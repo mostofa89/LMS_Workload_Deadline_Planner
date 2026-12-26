@@ -103,7 +103,9 @@ function VerifyEmailForm() {
           ) : (
             <AuthField id="token" label="Verification token" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste the token from your email link" />
           )}
-          <AuthField id="new-password" label="New password (only if you were invited)" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+          {!params.get("email") && ( // the sign-up page sends the email along: that person already chose a password
+            <AuthField id="new-password" label="New password (only if you were invited)" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+          )}
           {error && <p role="alert" className={a.fieldError}>{error}</p>}
           {notice && !error && <p role="status" className={a.rowNote}>{notice}</p>}
           <AuthCta busy={loading} disabled={mode === "link" && !token}>Confirm email</AuthCta>

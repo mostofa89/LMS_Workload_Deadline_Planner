@@ -1,4 +1,5 @@
 // Complete tasks from start to finish, as a person does them.
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { email, openMenu, openSecurity, password, signIn, signUp, typeLogin, unique } from "./person";
 
@@ -12,6 +13,16 @@ async function changePassword(page: Page, from: string, to: string) {
   await page.getByRole("button", { name: "Change password" }).click();
   await expect(page.getByText("Password changed", { exact: true })).toBeVisible();
 }
+
+test("the chosen account type is readable on the sign-up page", async ({ page }) => {
+  await page.goto("/signup");
+  for (const type of [/^Parent/, /^Staff/, /^Student/]) {
+    await page.getByRole("radio", { name: type }).check();
+    await page.waitForTimeout(300); // the colour changes gradually
+    const result = await new AxeBuilder({ page: page as never }).include("main section").withRules(["color-contrast"]).analyze();
+    expect(result.violations.flatMap((v) => v.nodes.map((n) => n.html))).toEqual([]);
+  }
+});
 
 test("a new student signs up with a key from the admin, and a second person can't reuse it", async ({
   page,
@@ -27,11 +38,13 @@ test("a new student signs up with a key from the admin, and a second person can'
   const student = await newVisitor(browser);
   const mail = `new.${unique()}@example.com`;
   await signUp(student, key, mail);
-  await student.getByRole("link", { name: "Enter the confirmation code" }).click();
   await student.waitForURL("**/verify-email**");
+  await expect(student.getByLabel("Email", { exact: true })).toHaveValue(mail);
   await student.getByLabel("Confirmation code").fill(await email(mail, /is (\d{6})/));
   await student.getByRole("button", { name: "Confirm email" }).click();
   await expect(student.getByText(/confirmed|verified/i).first()).toBeVisible();
+  const next = student.getByRole("link", { name: "Continue to sign in" });
+  await expect(next).toHaveCSS("color", "rgb(249, 250, 251)"); // light text: the button is black
   await signIn(student, mail, "Good-Password-2026");
 
   const second = await newVisitor(browser);

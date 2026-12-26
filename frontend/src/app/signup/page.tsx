@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { BadgeCheck, CheckCircle2 } from "lucide-react";
+import { BadgeCheck } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { authApi, errorMessage } from "@/lib/api";
@@ -39,7 +39,6 @@ export default function SignupPage() {
   const [form, setForm] = useState({ name: "", email: "", password: "", confirm: "", institution: "", code: "", role: "" });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
   const router = useRouter();
   const { completeSsoSignup } = useAuth();
   const demo = useQuery({ queryKey: ["demo-mode"], queryFn: authApi.demoMode, staleTime: Infinity });
@@ -92,8 +91,9 @@ export default function SignupPage() {
         router.replace(status === "authenticated" ? "/login" : "/two-factor"); // /login forwards to the dashboard
         return;
       }
-      const r = await authApi.signup({ ...common, email: form.email.trim().toLowerCase(), password: form.password });
-      setDone(r.message);
+      const email = form.email.trim().toLowerCase();
+      await authApi.signup({ ...common, email, password: form.password });
+      router.push(`/verify-email?email=${encodeURIComponent(email)}`); // enter the emailed code there
     } catch (err) {
       setError(errorMessage(err, "Sign-up failed."));
     } finally {
@@ -108,84 +108,74 @@ export default function SignupPage() {
       back={{ href: "/login", label: "Back to sign in" }}
       footer={[{ href: "/", label: "Home" }, { href: "/#faq", label: "Help" }, { href: "/login", label: "Sign in" }]}
     >
-      {done ? (
-        <div role="status" className={a.form}>
-          <p className={a.notice}><CheckCircle2 className="mr-1.5 inline h-4 w-4 text-success" aria-hidden="true" />{done} The email has a 6-digit confirmation code.</p>
-          <div className={a.ctaSlot}>
-            <Link className={a.cta} href={`/verify-email?email=${encodeURIComponent(form.email.trim().toLowerCase())}`}>Enter the confirmation code</Link>
+      <form onSubmit={submit} className={a.form} noValidate>
+        {sso && (
+          <div role="status" className={a.notice}>
+            <p className="flex items-center gap-1.5 font-semibold">
+              <BadgeCheck className="h-4 w-4 text-success" aria-hidden="true" /> Verified with {PROVIDER_NAMES[sso.provider] ?? "your provider"}
+            </p>
+            <p className={cn(a.rowNote, "mt-1")}>
+              Signing up as <span className="font-medium text-foreground">{sso.email}</span>. No password needed.{" "}
+              <button type="button" onClick={leaveSso} className={a.linkStrong}>Use email and password instead</button>
+            </p>
           </div>
-          <p className={a.switch}><Link href="/login">Go to sign in</Link></p>
-        </div>
-      ) : (
-        <form onSubmit={submit} className={a.form} noValidate>
-          {sso && (
-            <div role="status" className={a.notice}>
-              <p className="flex items-center gap-1.5 font-semibold">
-                <BadgeCheck className="h-4 w-4 text-success" aria-hidden="true" /> Verified with {PROVIDER_NAMES[sso.provider] ?? "your provider"}
-              </p>
-              <p className={cn(a.rowNote, "mt-1")}>
-                Signing up as <span className="font-medium text-foreground">{sso.email}</span>. No password needed.{" "}
-                <button type="button" onClick={leaveSso} className={a.linkStrong}>Use email and password instead</button>
-              </p>
+        )}
+        <RadioGroup value={type} onValueChange={(v) => { setType(v as AccountType); setError(null); }} className="grid gap-2" aria-label="Account type">
+          {TYPES.map((t) => (
+            <Label key={t.value} htmlFor={`t-${t.value}`} className={cn("flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors", type === t.value ? "border-foreground bg-foreground/5" : "border-border")}>
+              <RadioGroupItem id={`t-${t.value}`} value={t.value} className="mt-0.5" />
+              <span><span className="block text-sm font-medium">{t.label}</span><span className="text-[12px] font-normal text-muted-foreground">{t.hint}</span></span>
+            </Label>
+          ))}
+        </RadioGroup>
+        <AuthField id="r-name" label="Full name" value={form.name} onChange={set("name")} autoComplete="name" />
+        <AuthField
+          id="r-email" label="Email" type="email" value={form.email} onChange={set("email")} autoComplete="email"
+          readOnly={!!sso} aria-describedby={sso ? "r-email-note" : undefined}
+        />
+        {sso && <p id="r-email-note" className={a.rowNote}>This is the address your provider verified, so it can&apos;t be changed here.</p>}
+        {type === "student" ? (
+          <>
+            <div className={a.field}>
+              <label htmlFor="r-inst" className={a.label}>Institution</label>
+              <div className={a.control}>
+                <select id="r-inst" value={form.institution} onChange={set("institution")} className={cn(a.input, a.inputPlain)}>
+                  <option value="">{options.isLoading ? "Loading…" : institutions.length ? "Choose…" : "No institution allows student sign-up"}</option>
+                  {institutions.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                </select>
+              </div>
             </div>
-          )}
-          <RadioGroup value={type} onValueChange={(v) => { setType(v as AccountType); setError(null); }} className="grid gap-2" aria-label="Account type">
-            {TYPES.map((t) => (
-              <Label key={t.value} htmlFor={`t-${t.value}`} className={cn("flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors", type === t.value ? "border-foreground bg-muted/60" : "border-border")}>
-                <RadioGroupItem id={`t-${t.value}`} value={t.value} className="mt-0.5" />
-                <span><span className="block text-sm font-medium">{t.label}</span><span className="text-[12px] font-normal text-muted-foreground">{t.hint}</span></span>
-              </Label>
-            ))}
-          </RadioGroup>
-          <AuthField id="r-name" label="Full name" value={form.name} onChange={set("name")} autoComplete="name" />
-          <AuthField
-            id="r-email" label="Email" type="email" value={form.email} onChange={set("email")} autoComplete="email"
-            readOnly={!!sso} aria-describedby={sso ? "r-email-note" : undefined}
-          />
-          {sso && <p id="r-email-note" className={a.rowNote}>This is the address your provider verified, so it can&apos;t be changed here.</p>}
-          {type === "student" ? (
-            <>
+            <AuthField id="r-code" label="Student signup key" value={form.code} onChange={set("code")} autoComplete="off" className="font-mono" />
+          </>
+        ) : (
+          <>
+            {type === "staff" && (
               <div className={a.field}>
-                <label htmlFor="r-inst" className={a.label}>Institution</label>
+                <label htmlFor="r-role" className={a.label}>Role assigned to your registration key</label>
                 <div className={a.control}>
-                  <select id="r-inst" value={form.institution} onChange={set("institution")} className={cn(a.input, a.inputPlain)}>
-                    <option value="">{options.isLoading ? "Loading…" : institutions.length ? "Choose…" : "No institution allows student sign-up"}</option>
-                    {institutions.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                  <select id="r-role" value={form.role} onChange={set("role")} className={cn(a.input, a.inputPlain)}>
+                    <option value="">Choose a role…</option>
+                    {(options.data?.staff_roles ?? []).map((role) => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}
                   </select>
                 </div>
               </div>
-              <AuthField id="r-code" label="Student signup key" value={form.code} onChange={set("code")} autoComplete="off" className="font-mono" />
-            </>
-          ) : (
-            <>
-              {type === "staff" && (
-                <div className={a.field}>
-                  <label htmlFor="r-role" className={a.label}>Role assigned to your registration key</label>
-                  <div className={a.control}>
-                    <select id="r-role" value={form.role} onChange={set("role")} className={cn(a.input, a.inputPlain)}>
-                      <option value="">Choose a role…</option>
-                      {(options.data?.staff_roles ?? []).map((role) => <option key={role} value={role}>{role.replaceAll("_", " ")}</option>)}
-                    </select>
-                  </div>
-                </div>
-              )}
-              <AuthField
-                id="r-code" label={type === "staff" ? "Role-based registration key" : "Invite code from the student"}
-                value={form.code} onChange={set("code")} autoComplete="off" className="font-mono"
-              />
-            </>
-          )}
-          {!sso && (
-            <>
-              <AuthField id="r-pw" label="Password (at least 12 characters)" type="password" value={form.password} onChange={set("password")} autoComplete="new-password" />
-              <AuthField id="r-pw2" label="Confirm password" type="password" value={form.confirm} onChange={set("confirm")} autoComplete="new-password" />
-            </>
-          )}
-          {error && <p role="alert" className={a.fieldError}>{error}</p>}
-          <AuthCta busy={loading}>Create account</AuthCta>
-        </form>
-      )}
-      {!done && !sso && <SsoOptions demoMode={!!demo.data?.enabled} mode="signup" />}
+            )}
+            <AuthField
+              id="r-code" label={type === "staff" ? "Role-based registration key" : "Invite code from the student"}
+              value={form.code} onChange={set("code")} autoComplete="off" className="font-mono"
+            />
+          </>
+        )}
+        {!sso && (
+          <>
+            <AuthField id="r-pw" label="Password (at least 12 characters)" type="password" value={form.password} onChange={set("password")} autoComplete="new-password" />
+            <AuthField id="r-pw2" label="Confirm password" type="password" value={form.confirm} onChange={set("confirm")} autoComplete="new-password" />
+          </>
+        )}
+        {error && <p role="alert" className={a.fieldError}>{error}</p>}
+        <AuthCta busy={loading}>Create account</AuthCta>
+      </form>
+      {!sso && <SsoOptions demoMode={!!demo.data?.enabled} mode="signup" />}
       <p className={a.switch}>Already have an account? <Link href="/login">Sign in</Link></p>
     </AuthShell>
   );

@@ -292,6 +292,7 @@
   font: inherit; font-size: calc(14 * var(--u)); line-height: calc(20 * var(--u)); font-weight: 500; cursor: pointer;
   transition: background-color 0.15s ease;
 }
+a.cta { color: var(--on-ink); } /* stronger than `.root a`, which would make the text as dark as the button */
 .cta svg { width: calc(16 * var(--u)); height: calc(16 * var(--u)); }
 @media (hover: hover) { .cta:hover { background: #111827; } :global(.dark) .cta:hover { background: #e5e7eb; } }
 .cta:focus-visible { outline: calc(2 * var(--u)) solid #9ca3af; outline-offset: calc(2 * var(--u)); }
