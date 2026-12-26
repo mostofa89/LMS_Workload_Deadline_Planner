@@ -1333,22 +1333,22 @@ def admin_reset_mfa(db: Session, actor: Any, user_id: uuid.UUID, reason: str) ->
     reason = _require_reason(reason)
     db.execute(delete(MfaFactor).where(MfaFactor.user_id == target.id))
     db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == target.id))
-    n = revoke_all_sessions(db, target.id, "mfa_reset")
+    count = revoke_all_sessions(db, target.id, "mfa_reset")
     record(db, "auth.mfa_reset_by_admin", category="security", actor_id=actor.id, institution_id=target.institution_id,
            target_type="user", target_id=target.id, ip=actor.ip, summary="Two-step verification reset by administrator",
-           meta={"reason": reason, "sessions_revoked": n})
+           meta={"reason": reason, "sessions_revoked": count})
     db.commit()
 
 
 def admin_sign_out_user(db: Session, actor: Any, user_id: uuid.UUID, reason: str) -> int:
     target = _recovery_target(db, actor, user_id)
     reason = _require_reason(reason)
-    n = revoke_all_sessions(db, target.id, "revoked_by_admin")
+    count = revoke_all_sessions(db, target.id, "revoked_by_admin")
     record(db, "auth.sessions_revoked_by_admin", category="security", actor_id=actor.id,
            institution_id=target.institution_id, target_type="user", target_id=target.id, ip=actor.ip,
-           summary=f"Signed out of {n} sessions by administrator", meta={"reason": reason})
+           summary=f"Signed out of {count} sessions by administrator", meta={"reason": reason})
     db.commit()
-    return n
+    return count
 
 
 def admin_unlock_user(db: Session, actor: Any, user_id: uuid.UUID, reason: str) -> None:
