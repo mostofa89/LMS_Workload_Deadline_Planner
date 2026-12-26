@@ -134,7 +134,7 @@ Each run issues a new set of keys, and older keys stay valid. The script is in `
 
 ### Current local dev keys
 
-These were issued on 2026-11-07 against the maintainer's local database and expire on 2026-12-07. **They won't work on any other database.** Run the seed script to get your own.
+These work on the maintainer's local demo database, for Northfield University, until 2027-01-25 (50 uses each). **They won't work on any other database.** To get your own, sign in as an administrator and open Registration keys, or run the seed script.
 
 | Role | Key |
 | --- | --- |
