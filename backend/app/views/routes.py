@@ -875,7 +875,8 @@ def warning_list(
 ):
     """List accessible students by descending score. Unscored students appear last."""
     response.headers["Cache-Control"] = "private, no-store"
-    result = controls.early_warnings(db, p, term_id=term_id, days=days, level=level, offset=offset, limit=limit)
+    wanted = controls.WarningFilter(term_id=term_id, days=days, level=level, offset=offset, limit=limit)
+    result = controls.early_warnings(db, p, wanted)
     db.commit()
     return result
 
@@ -891,7 +892,8 @@ def student_warning(
 ):
     """Return a student's score, explanations and support options within the caller's scope."""
     response.headers["Cache-Control"] = "private, no-store"
-    result = controls.early_warnings(db, p, student_id=student_id, term_id=term_id, days=days)
+    wanted = controls.WarningFilter(term_id=term_id, student_id=student_id, days=days)
+    result = controls.early_warnings(db, p, wanted)
     db.commit()
     return result["students"][0]
 

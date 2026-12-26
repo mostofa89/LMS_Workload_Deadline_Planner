@@ -3311,37 +3311,55 @@ def _student_warning(observations: list, period: WarningPeriod, institution_id: 
             "suggested_actions": _suggested_actions(level, signals)}
 
 
-def early_warnings(db: Session, actor: Any, *, term_id=None, student_id=None, days=42,
-                   level=None, offset=0, limit=50):
-    now = utcnow()
-    since = now - timedelta(days=days)
-    roster = _authorized_roster(db, actor, term_id)
-    if student_id:
-        roster = roster.where(User.id == student_id)
-    students = dict(db.execute(roster.with_only_columns(User.id, User.full_name).distinct()).all())
-    if student_id and not students:
-        raise NotFound("Student not found.")
+@dataclass(frozen=True)
+class WarningFilter:
+    """Which students' warnings to show: everyone the caller may see, unless narrowed down."""
+
+    term_id: uuid.UUID | None = None
+    student_id: uuid.UUID | None = None
+    days: int = 42
+    level: str | None = None
+    offset: int = 0
+    limit: int = 50
+
+
+def _roster_observations(db: Session, roster: Any, period: WarningPeriod) -> dict[uuid.UUID, list]:
+    """Each student's assessments with a deadline, or an extended one, since the start of the period."""
     rows = _roster_assessments(roster).join(AssessmentProgress, and_(
         AssessmentProgress.student_id == User.id, AssessmentProgress.assessment_id == Assessment.id
     )).with_only_columns(Assessment, AssessmentProgress).where(
-        Assessment.due_at <= now, or_(Assessment.due_at >= since, AssessmentProgress.extended_due_at >= since)
+        Assessment.due_at <= period.now,
+        or_(Assessment.due_at >= period.since, AssessmentProgress.extended_due_at >= period.since),
     )
     observations = defaultdict(list)
     for assessment, progress in db.execute(rows).unique():
         observations[progress.student_id].append((assessment, progress))
-    period = WarningPeriod(since, now)
+    return observations
+
+
+def early_warnings(db: Session, actor: Any, wanted: WarningFilter) -> dict:
+    now = utcnow()
+    period = WarningPeriod(now - timedelta(days=wanted.days), now)
+    roster = _authorized_roster(db, actor, wanted.term_id)
+    if wanted.student_id:
+        roster = roster.where(User.id == wanted.student_id)
+    students = dict(db.execute(roster.with_only_columns(User.id, User.full_name).distinct()).all())
+    if wanted.student_id and not students:
+        raise NotFound("Student not found.")
+    observations = _roster_observations(db, roster, period)
     warnings = [
-        {"student_id": student, "name": name,
-         **_student_warning(observations[student], period, actor.institution_id)}
-        for student, name in students.items()
+        {"student_id": student_id, "name": name,
+         **_student_warning(observations[student_id], period, actor.institution_id)}
+        for student_id, name in students.items()
     ]
-    if level:
-        warnings = [item for item in warnings if (item["level"] or "Unscored") == level]
+    if wanted.level:
+        warnings = [item for item in warnings if (item["level"] or "Unscored") == wanted.level]
     warnings.sort(key=lambda item: (item["score"] is None, -(item["score"] or 0),
                                     item["name"].casefold(), str(item["student_id"])))
     record(db, "advising.warnings_viewed", category="access", actor_id=actor.id, institution_id=actor.institution_id,
-           target_type="student" if student_id else "term", target_id=student_id or term_id)
-    return {"as_of": now, "since": since, "total": len(warnings), "students": warnings[offset:offset + limit]}
+           target_type="student" if wanted.student_id else "term", target_id=wanted.student_id or wanted.term_id)
+    return {"as_of": now, "since": period.since, "total": len(warnings),
+            "students": warnings[wanted.offset:wanted.offset + wanted.limit]}
 
 
 # Personal workload uses the same scale for every role, with separate inputs per duty.
