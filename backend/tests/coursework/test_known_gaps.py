@@ -7,11 +7,6 @@ from app.models import GuardianLink
 from tests.coursework.conftest import COMMUNITY, COURSES, DASHBOARD, REPORTS, WORK, ahead
 
 
-def test_an_instructor_of_another_section_deletes(campus, call):
-    essay = campus.assessment()
-    call(campus.omar, "DELETE", f"{COURSES}/assessments/{essay['id']}", 200)
-
-
 def test_a_super_administrator_is_refused(campus, call, account):
     """The code looks for `super_admin`; the role's key is `superadmin`."""
     boss = account("root", "superadmin")

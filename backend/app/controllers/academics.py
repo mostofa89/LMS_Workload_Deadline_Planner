@@ -20,6 +20,7 @@ from app.views.schemas import Principal
 # The names this API uses for the columns of `assessments`.
 ASSESSMENT_COLUMNS = {"assessment_type": "kind", "available_from": "release_at", "max_score": "max_marks",
                       "status": "state"}
+TEACHING_ROLES = {"instructor", "teaching_assistant"}
 
 
 def _assessment_values(data: AssessmentCreate | AssessmentUpdate, **options: bool) -> dict[str, Any]:
@@ -35,6 +36,14 @@ def section_teachers(db: Session, section: Section, roles: set[str]) -> set[uuid
     by_role = select(UserRole.user_id).join(Role).where(
         UserRole.scope_type == "section", UserRole.scope_id == section.id, Role.key.in_(roles))
     return {section.instructor_id, *db.scalars(by_role)} - {None}
+
+
+def _check_teacher(db: Session, section: Section, principal: Principal) -> None:
+    """Instructors and teaching assistants manage the work of their own sections, and of those nobody teaches yet."""
+    if set(principal.roles) <= TEACHING_ROLES:
+        teachers = section_teachers(db, section, TEACHING_ROLES)
+        if teachers and principal.id not in teachers:
+            raise PermissionDenied("You are not assigned to this section.")
 
 
 def get_assessment(
@@ -153,8 +162,7 @@ def create_assessment(db: Session, section_id: uuid.UUID, data: AssessmentCreate
     if not _staff(principal):
         raise PermissionDenied("Only authorized course staff can create assessments.")
     section = _section(db, section_id, principal)
-    if principal.roles == ["instructor"] and section.instructor_id not in (None, principal.id):
-        raise PermissionDenied("You are not assigned to this section.")
+    _check_teacher(db, section, principal)
     assessment = Assessment(section_id=section.id, created_by=principal.id, **_assessment_values(data))
     db.add(assessment)
     audit_record(db, "assessment.created", category="academic", actor_id=principal.id, institution_id=principal.institution_id, target_type="assessment", target_id=assessment.id, summary=f"Created {assessment.kind}: {assessment.title}")
@@ -186,8 +194,7 @@ def update_assessment(db: Session, assessment_id: uuid.UUID, data: AssessmentUpd
     if assessment is None:
         raise NotFound("Assessment not found.", code="ASSESSMENT_NOT_FOUND")
     section = _section(db, assessment.section_id, principal)
-    if principal.roles == ["instructor"] and section.instructor_id not in (None, principal.id):
-        raise PermissionDenied("You are not assigned to this section.")
+    _check_teacher(db, section, principal)
     for key, value in _assessment_values(data, exclude_unset=True).items():
         setattr(assessment, key, value)
     if assessment.release_at and assessment.available_until and assessment.available_until < assessment.release_at:
@@ -205,7 +212,7 @@ def delete_assessment(db: Session, assessment_id: uuid.UUID, principal: Principa
     assessment = db.get(Assessment, assessment_id)
     if assessment is None:
         raise NotFound("Assessment not found.", code="ASSESSMENT_NOT_FOUND")
-    _section(db, assessment.section_id, principal)
+    _check_teacher(db, _section(db, assessment.section_id, principal), principal)
     db.delete(assessment)
     audit_record(db, "assessment.deleted", category="academic", actor_id=principal.id, institution_id=principal.institution_id, target_type="assessment", target_id=assessment.id, summary=f"Deleted assessment {assessment.title}")
     db.commit()

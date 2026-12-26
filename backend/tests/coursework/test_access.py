@@ -97,3 +97,12 @@ def test_an_instructor_of_another_section(campus, call):
             ("PATCH", f"{WORK}/submissions/{work['id']}/grade", {"raw_score": 1}),
             ("PATCH", f"{WORK}/submissions/{work['id']}/waive-penalty", {"reason": "Why not"}),
             status=403, code="PERMISSION_DENIED")
+
+
+@pytest.mark.parametrize("role", ["instructor", "teaching_assistant"])
+def test_assessments_of_another_section(campus, call, account, role):
+    other, essay = account("other", role), campus.assessment()
+    refused(call, other, ("POST", campus.assessments, {"title": "Mine", "due_at": ahead(5)}),
+            ("PATCH", f"{COURSES}/assessments/{essay['id']}", {"title": "Mine"}),
+            ("DELETE", f"{COURSES}/assessments/{essay['id']}", None), status=403, code="PERMISSION_DENIED")
+    assert [a["title"] for a in call(campus.sam, "GET", campus.assessments, 200)] == ["Essay"]
