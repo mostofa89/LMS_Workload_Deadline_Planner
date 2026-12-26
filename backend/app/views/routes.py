@@ -834,6 +834,10 @@ workload_router.include_router(boards)
 warnings_router = APIRouter(prefix="/early-warning", tags=["early warning"])
 
 
+def _keep_private(response: Response) -> None:
+    response.headers["Cache-Control"] = "private, no-store"
+
+
 @warnings_router.put("/assignments")
 def advisor_assignment(body: schemas.AdvisorLink, p: Principal = Depends(get_principal),
                        db: Session = Depends(get_db)):
@@ -864,7 +868,7 @@ def warning_list(
     db: Session = Depends(get_db),
 ):
     """List accessible students by descending score. Unscored students appear last."""
-    response.headers["Cache-Control"] = "private, no-store"
+    _keep_private(response)
     wanted = controls.WarningFilter(term_id=term_id, days=days, level=level, offset=offset, limit=limit)
     result = controls.early_warnings(db, p, wanted)
     db.commit()
@@ -881,7 +885,7 @@ def student_warning(
     db: Session = Depends(get_db),
 ):
     """Return a student's score, explanations and support options within the caller's scope."""
-    response.headers["Cache-Control"] = "private, no-store"
+    _keep_private(response)
     wanted = controls.WarningFilter(term_id=term_id, student_id=student_id, days=days)
     result = controls.early_warnings(db, p, wanted)
     db.commit()
@@ -891,7 +895,7 @@ def student_warning(
 @warnings_router.get("/me", response_model=list[schemas.PersonalWarning])
 def personal_workloads(response: Response, p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     """Return the caller's private workload score for each currently assigned role."""
-    response.headers["Cache-Control"] = "private, no-store"
+    _keep_private(response)
     return controls.personal_warnings(db, p)
 
 
@@ -899,7 +903,7 @@ def personal_workloads(response: Response, p: Principal = Depends(get_principal)
 def update_personal_workload(role_key: str, body: schemas.WeeklyWorkload, response: Response,
                              p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     """Replace this week's workload snapshot for one of your roles."""
-    response.headers["Cache-Control"] = "private, no-store"
+    _keep_private(response)
     result = controls.save_personal_warning(db, p, role_key, body)
     db.commit()
     return result
@@ -907,7 +911,7 @@ def update_personal_workload(role_key: str, body: schemas.WeeklyWorkload, respon
 
 @warnings_router.get("/shares")
 def list_warning_shares(response: Response, p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
-    response.headers["Cache-Control"] = "private, no-store"
+    _keep_private(response)
     return controls.list_warning_shares(db, p)
 
 
@@ -915,7 +919,7 @@ def list_warning_shares(response: Response, p: Principal = Depends(get_principal
 def share_warning(body: schemas.ShareWarning, response: Response,
                   p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     """Give a named staff member temporary access to your academic warning summary."""
-    response.headers["Cache-Control"] = "private, no-store"
+    _keep_private(response)
     result = controls.share_warning(db, p, body)
     db.commit()
     return result
@@ -924,7 +928,7 @@ def share_warning(body: schemas.ShareWarning, response: Response,
 @warnings_router.delete("/shares/{grant_id}")
 def revoke_warning_share(grant_id: uuid.UUID, response: Response,
                          p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
-    response.headers["Cache-Control"] = "private, no-store"
+    _keep_private(response)
     result = controls.revoke_warning_share(db, p, grant_id)
     db.commit()
     return result
