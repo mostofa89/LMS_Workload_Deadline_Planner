@@ -25,7 +25,6 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.controllers.audit import record
-from app.database import as_utc, utcnow
 from app.models import User
 
 log = logging.getLogger("app.email")
@@ -56,12 +55,6 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "body": "Hello {name},\n\n{message}\n\nContributing deadlines:\n{items}\n\n"
         "Suggested alternative dates: {suggestions}\n\n"
         "Open the workload planner for the full heatmap and to act on this alert.\n\n— {app}",
-    },
-    "email_test": {
-        "subject": "[{app}] Test email — your SMTP setup works",
-        "body": "Hello {name},\n\nThis is a test message from {app}, sent to verify the email "
-        "configuration.\n\nServer: {host}:{port} ({secure})\nMode: {mode}\nSent at: {when}\n\n"
-        "If you can read this in your inbox, deadline reminders and alert emails will arrive too.\n\n— {app}",
     },
 }
 
@@ -152,27 +145,6 @@ def _deliver(to: str, subject: str, body: str) -> None:
     deliver_email(to, subject, body)
 
 
-def email_configuration_status() -> dict[str, Any]:
-    """What the admin panel needs to show about the mail setup (no secrets)."""
-    s = get_settings()
-    if s.smtp_host:
-        mode = "smtp"
-        secure = "ssl" if s.smtp_port == 465 else ("starttls" if s.smtp_starttls else "none")
-    elif s.env == "production":
-        mode, secure = "unconfigured", "none"
-    else:
-        mode, secure = "dev_outbox", "none"
-    return {
-        "mode": mode,
-        "smtp_host": s.smtp_host or None,
-        "smtp_port": s.smtp_port,
-        "security": secure,
-        "smtp_user": s.smtp_user or None,
-        "email_from": s.email_from,
-        "app_url": s.public_app_url,
-    }
-
-
 #==============================================================================================
 # Rendered mail with audit trail                                                             ||
 #==============================================================================================
@@ -211,22 +183,3 @@ def send_transactional_email(db: Session, user: User, template: str, context: di
     """Security emails bypass notification preferences. `key` identifies the message for auditing."""
     send_app_email(db, to=user.email, template=template, context=context, key=key,
                    actor_id=user.id, institution_id=user.institution_id)
-
-
-def send_test_email(db: Session, actor: User, to: str | None = None) -> dict[str, Any]:
-    """The admin 'Send test email' button — proves the SMTP settings before students rely on them."""
-    status = email_configuration_status()
-    target = to or actor.email
-    ok = send_app_email(
-        db, to=target, template="email_test", key="email_test",
-        context={
-            "name": actor.full_name,
-            "host": status["smtp_host"] or "(dev outbox)",
-            "port": status["smtp_port"],
-            "secure": status["security"],
-            "mode": status["mode"],
-            "when": as_utc(utcnow()).isoformat(timespec="seconds"),
-        },
-        actor_id=actor.id, institution_id=actor.institution_id,
-    )
-    return {"to": target, "delivered": ok, "configuration": status}
