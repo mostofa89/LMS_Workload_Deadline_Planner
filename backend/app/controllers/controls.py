@@ -595,6 +595,23 @@ def revoke_all_sessions(db: Session, user_id: uuid.UUID, reason: str, except_id:
     return db.execute(stmt).rowcount or 0
 
 
+def _end_reused_session(db: Session, session: AuthSession, user: User | None, ip: str | None) -> None:
+    """Someone holds an old copy of this session's refresh token: end the session for both of them."""
+    revoke_session(session, "refresh_reuse")
+    record(
+        db,
+        "auth.refresh_reuse_detected",
+        category="security",
+        actor_id=session.user_id,
+        institution_id=user.institution_id if user else None,
+        target_type="session",
+        target_id=session.id,
+        ip=ip,
+        summary="Refresh token reused; session revoked",
+    )
+    db.commit()
+
+
 def refresh(db: Session, raw: str, ip: str | None) -> TokenPair:
     """Rotate: the presented refresh token is used up and a new one issued for the same session."""
     now = utcnow()
@@ -604,20 +621,7 @@ def refresh(db: Session, raw: str, ip: str | None) -> TokenPair:
         raise session_ended()
     user = db.get(User, session.user_id)
     if token.used_at is not None:
-        # Someone holds an old copy of this token: end the whole session for both of them.
-        revoke_session(session, "refresh_reuse")
-        record(
-            db,
-            "auth.refresh_reuse_detected",
-            category="security",
-            actor_id=session.user_id,
-            institution_id=user.institution_id if user else None,
-            target_type="session",
-            target_id=session.id,
-            ip=ip,
-            summary="Refresh token reused; session revoked",
-        )
-        db.commit()
+        _end_reused_session(db, session, user, ip)
         raise session_ended()
     if token.revoked_at is not None or _expired(token.expires_at, now) or not session_is_active(session, now):
         raise session_ended()
