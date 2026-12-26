@@ -1204,16 +1204,18 @@ def _user_for_identity(db: Session, identity: sso.Identity, email: str, ip: str 
     when the provider has confirmed that address."""
     link = db.scalar(select(SsoIdentity).where(SsoIdentity.provider == identity.provider, SsoIdentity.subject == identity.subject))
     user = db.get(User, link.user_id) if link is not None else None
-    if user is None and identity.email_verified and email:
-        user = _user_by_email(db, email)
-        if user is not None:
-            if user.email_verified_at is None:
-                # Whoever created this account never proved they own the address; the provider just
-                # did. Their password must not keep working on the real owner's account.
-                user.password_hash = None
-                revoke_all_sessions(db, user.id, "unverified_account_claimed")
-            db.add(SsoIdentity(user_id=user.id, provider=identity.provider, subject=identity.subject, email=email))
-            _record_security(db, user, ip, "auth.sso_linked", f"{identity.provider} account linked by verified email")
+    if user is not None or not (identity.email_verified and email):
+        return user
+    user = _user_by_email(db, email)
+    if user is None:
+        return None
+    if user.email_verified_at is None:
+        # Whoever created this account never proved they own the address; the provider just did.
+        # Their password must not keep working on the real owner's account.
+        user.password_hash = None
+        revoke_all_sessions(db, user.id, "unverified_account_claimed")
+    db.add(SsoIdentity(user_id=user.id, provider=identity.provider, subject=identity.subject, email=email))
+    _record_security(db, user, ip, "auth.sso_linked", f"{identity.provider} account linked by verified email")
     return user
 
 
