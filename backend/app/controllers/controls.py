@@ -968,7 +968,7 @@ def _verify_code_digest(token_id: uuid.UUID, code: str) -> str:
 def issue_email_verification(db: Session, user: User) -> None:
     """Sends a single-use link and a 6-digit code (both hashed at rest, expiring). Earlier unused ones
     stop working. The caller commits."""
-    s = get_settings()
+    settings = get_settings()
     now = utcnow()
     db.execute(
         update(EmailVerificationToken)
@@ -976,21 +976,21 @@ def issue_email_verification(db: Session, user: User) -> None:
         .values(used_at=now)
     )
     raw = new_token(32)
-    t = EmailVerificationToken(
+    token = EmailVerificationToken(
         user_id=user.id,
         email=user.email,
         token_hash=token_digest("verify:" + raw),
         created_at=now,
-        expires_at=now + timedelta(hours=s.email_verification_hours),
+        expires_at=now + timedelta(hours=settings.email_verification_hours),
     )
-    db.add(t)
+    db.add(token)
     db.flush()
     code = new_numeric_code()
-    t.code_hash = _verify_code_digest(t.id, code)
-    link = f"{s.public_app_url}/verify-email#token={raw}"  # fragment: never sent to servers or logs
+    token.code_hash = _verify_code_digest(token.id, code)
+    link = f"{settings.public_app_url}/verify-email#token={raw}"  # fragment: never sent to servers or logs
     send_transactional_email(db, user, "email_verification",
-                             {"link": link, "code": code, "hours": s.email_verification_hours},
-                             key=f"verify:{t.id}")
+                             {"link": link, "code": code, "hours": settings.email_verification_hours},
+                             key=f"verify:{token.id}")
 
 
 def resend_email_verification(db: Session, email: str) -> None:
@@ -1005,9 +1005,9 @@ def resend_email_verification(db: Session, email: str) -> None:
     db.commit()
 
 
-def _complete_email_verification(db: Session, t: EmailVerificationToken, user: User, ip: str | None) -> User:
+def _complete_email_verification(db: Session, token: EmailVerificationToken, user: User, ip: str | None) -> User:
     now = utcnow()
-    t.used_at = now
+    token.used_at = now
     user.email_verified_at = now
     record(db, "auth.email_verified", category="security", actor_id=user.id, institution_id=user.institution_id,
            ip=ip, summary="Email address confirmed")
@@ -1018,13 +1018,13 @@ def _complete_email_verification(db: Session, t: EmailVerificationToken, user: U
 def confirm_email_verification(db: Session, raw: str, ip: str | None) -> User:
     """Confirms with the link token."""
     now = utcnow()
-    t = db.scalar(select(EmailVerificationToken)
+    token = db.scalar(select(EmailVerificationToken)
                   .where(EmailVerificationToken.token_hash == token_digest("verify:" + raw)).with_for_update())
-    user = db.get(User, t.user_id) if t is not None else None
-    if t is None or user is None or t.used_at is not None or _expired(t.expires_at, now) or user.email != t.email:
+    user = db.get(User, token.user_id) if token is not None else None
+    if token is None or user is None or token.used_at is not None or _expired(token.expires_at, now) or user.email != token.email:
         raise AppError("This confirmation link is invalid or has expired. Request a new one.",
                        code="VERIFY_LINK_INVALID", status_code=400)
-    return _complete_email_verification(db, t, user, ip)
+    return _complete_email_verification(db, token, user, ip)
 
 
 def confirm_email_verification_code(db: Session, email: str, code: str, ip: str | None) -> User:
@@ -1035,9 +1035,9 @@ def confirm_email_verification_code(db: Session, email: str, code: str, ip: str 
     keys = [("verifycode:" + token_digest(email)[:60], 10), ("verifycode-ip:" + (ip or "unknown")[:60], 50)]
     throttle.check(db, keys, now)
     user = db.scalar(select(User).where(User.email == email))
-    t = None
+    token = None
     if user is not None:
-        t = db.scalar(
+        token = db.scalar(
             select(EmailVerificationToken)
             .where(
                 EmailVerificationToken.user_id == user.id,
@@ -1049,21 +1049,21 @@ def confirm_email_verification_code(db: Session, email: str, code: str, ip: str 
             .limit(1)
             .with_for_update()
         )
-    ok = (
-        t is not None
-        and not _expired(t.expires_at, now)
-        and t.code_attempts < EmailVerificationToken.MAX_CODE_ATTEMPTS
-        and constant_time_equals(t.code_hash or "", _verify_code_digest(t.id, code.strip()))
+    accepted = (
+        token is not None
+        and not _expired(token.expires_at, now)
+        and token.code_attempts < EmailVerificationToken.MAX_CODE_ATTEMPTS
+        and constant_time_equals(token.code_hash or "", _verify_code_digest(token.id, code.strip()))
     )
-    if not ok:
-        if t is not None:
-            t.code_attempts += 1
+    if not accepted:
+        if token is not None:
+            token.code_attempts += 1
         throttle.register_failure(db, keys, now)
         db.commit()
         raise invalid_code()
-    assert t is not None and user is not None
+    assert token is not None and user is not None
     throttle.clear(db, keys)
-    return _complete_email_verification(db, t, user, ip)
+    return _complete_email_verification(db, token, user, ip)
 
 
 #=============================================================================================
@@ -1072,7 +1072,7 @@ def confirm_email_verification_code(db: Session, email: str, code: str, ip: str 
 
 def request_password_reset(db: Session, email: str, ip: str | None) -> None:
     """Public. Doesn't reveal whether the account exists: unknown emails are throttled the same way."""
-    s = get_settings()
+    settings = get_settings()
     now = utcnow()
     keys = [("reset:" + token_digest(normalize_email(email))[:60], 5)]
     throttle.check(db, keys, now, advice=" before asking for another email.")
@@ -1082,13 +1082,13 @@ def request_password_reset(db: Session, email: str, ip: str | None) -> None:
         db.commit()
         return
     raw = new_token(32)
-    t = PasswordResetToken(user_id=user.id, token_hash=token_digest("reset:" + raw),
-                           expires_at=now + timedelta(minutes=s.password_reset_minutes))
-    db.add(t)
+    token = PasswordResetToken(user_id=user.id, token_hash=token_digest("reset:" + raw),
+                           expires_at=now + timedelta(minutes=settings.password_reset_minutes))
+    db.add(token)
     db.flush()
-    link = f"{s.public_app_url}/reset-password#token={raw}"
-    send_transactional_email(db, user, "password_reset", {"link": link, "minutes": s.password_reset_minutes},
-                             key=f"reset:{t.id}")
+    link = f"{settings.public_app_url}/reset-password#token={raw}"
+    send_transactional_email(db, user, "password_reset", {"link": link, "minutes": settings.password_reset_minutes},
+                             key=f"reset:{token.id}")
     record(db, "auth.password_reset_requested", category="security", actor_id=user.id,
            institution_id=user.institution_id, ip=ip, summary="Password reset requested")
     db.commit()
@@ -1096,10 +1096,10 @@ def request_password_reset(db: Session, email: str, ip: str | None) -> None:
 
 def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | None) -> None:
     now = utcnow()
-    t = db.scalar(select(PasswordResetToken)
+    token = db.scalar(select(PasswordResetToken)
                   .where(PasswordResetToken.token_hash == token_digest("reset:" + raw)).with_for_update())
-    user = db.get(User, t.user_id) if t is not None else None
-    if t is None or user is None or t.used_at is not None or _expired(t.expires_at, now):
+    user = db.get(User, token.user_id) if token is not None else None
+    if token is None or user is None or token.used_at is not None or _expired(token.expires_at, now):
         raise AppError("This reset link is invalid or has expired. Request a new one.",
                        code="RESET_LINK_INVALID", status_code=400)
     _require_strong_password(new_password, user.email)
