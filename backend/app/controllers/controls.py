@@ -2150,7 +2150,7 @@ class ClashRules:
         except (ZoneInfoNotFoundError, ValueError):
             tz = timezone.utc
         return cls(
-            major_types={str(value).casefold() for value in setting_value(settings, "clash.major_types")},
+            major_types={str(kind).casefold() for kind in setting_value(settings, "clash.major_types")},
             window_hours=max(1, min(int(setting_value(settings, "clash.window_hours")), 168)),
             spread_days=_spread_days(settings),
             suggestion_days=max(1, min(int(setting_value(settings, "clash.suggestion_days")), 30)),
@@ -3026,7 +3026,8 @@ def _match_observations(db: Session, actor: Any, term_id: uuid.UUID, incoming: d
     stmt = _roster_assessments(_warning_roster(actor.institution_id, term_id)).with_only_columns(
         User.id, User.email, Course.code, Assessment.id, Assessment.external_id, Assessment.due_at
     ).where(User.email.in_(emails), Course.code.in_(courses), Assessment.external_id.in_(external_ids))
-    matches = {(email, code, external_id): (student_id, assessment_id, due) for student_id, email, code, assessment_id, external_id, due in db.execute(stmt)}
+    matches = {(email, code, external_id): (student_id, assessment_id, due)
+               for student_id, email, code, assessment_id, external_id, due in db.execute(stmt)}
     if incoming.keys() - matches.keys():
         raise ValidationFailed("Check term, student enrollment and published assessment identifiers.")
     return matches
