@@ -977,6 +977,17 @@ def _use_up_tokens(
     db.execute(update(model).where(model.user_id == user_id, model.used_at.is_(None)).values(used_at=now))
 
 
+def _open_link(
+    db: Session, model: type[EmailVerificationToken] | type[PasswordResetToken], digest: str, now: datetime
+) -> tuple[Any, User] | tuple[None, None]:
+    """The token behind an emailed link, locked, and its user. Nothing if it is unknown, used or expired."""
+    token = db.scalar(select(model).where(model.token_hash == digest).with_for_update())
+    user = db.get(User, token.user_id) if token is not None else None
+    if token is None or user is None or token.used_at is not None or _expired(token.expires_at, now):
+        return None, None
+    return token, user
+
+
 def issue_email_verification(db: Session, user: User) -> None:
     """Sends a single-use link and a 6-digit code (both hashed at rest, expiring). Earlier unused ones
     stop working. The caller commits."""
@@ -1029,11 +1040,8 @@ def _complete_email_verification(db: Session, token: EmailVerificationToken, use
 
 def confirm_email_verification(db: Session, raw: str, ip: str | None) -> User:
     """Confirms with the link token."""
-    now = utcnow()
-    token = db.scalar(select(EmailVerificationToken)
-                  .where(EmailVerificationToken.token_hash == token_digest("verify:" + raw)).with_for_update())
-    user = db.get(User, token.user_id) if token is not None else None
-    if token is None or user is None or token.used_at is not None or _expired(token.expires_at, now) or user.email != token.email:
+    token, user = _open_link(db, EmailVerificationToken, token_digest("verify:" + raw), utcnow())
+    if token is None or user is None or user.email != token.email:
         raise AppError("This confirmation link is invalid or has expired. Request a new one.",
                        code="VERIFY_LINK_INVALID", status_code=400)
     return _complete_email_verification(db, token, user, ip)
@@ -1105,10 +1113,8 @@ def request_password_reset(db: Session, email: str, ip: str | None) -> None:
 
 def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | None) -> None:
     now = utcnow()
-    token = db.scalar(select(PasswordResetToken)
-                  .where(PasswordResetToken.token_hash == token_digest("reset:" + raw)).with_for_update())
-    user = db.get(User, token.user_id) if token is not None else None
-    if token is None or user is None or token.used_at is not None or _expired(token.expires_at, now):
+    _, user = _open_link(db, PasswordResetToken, token_digest("reset:" + raw), now)
+    if user is None:
         raise AppError("This reset link is invalid or has expired. Request a new one.",
                        code="RESET_LINK_INVALID", status_code=400)
     _require_strong_password(new_password, user.email)
