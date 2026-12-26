@@ -69,7 +69,7 @@ _HTML_STYLE = (
 )
 
 
-def _html_wrapper(subject: str, text: str) -> str:
+def html_wrapper(subject: str, text: str) -> str:
     safe_subject = escape(subject)
     body = escape(text, quote=False)
     return (
@@ -163,7 +163,7 @@ def send_app_email(
     values = {"app": get_settings().app_name, **context}
     subject = texts["subject"].format(**values)
     body = texts["body"].format(**values)
-    delivered = deliver_email(to, subject, body, html=_html_wrapper(subject, body))
+    delivered = deliver_email(to, subject, body, html=html_wrapper(subject, body))
     record(
         db,
         "email.sent" if delivered else "email.failed",

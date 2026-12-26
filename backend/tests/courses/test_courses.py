@@ -2,8 +2,10 @@
 
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
+from alembic.script import ScriptDirectory
 from sqlalchemy import select, text
 
 from app.database import utcnow
@@ -31,7 +33,8 @@ API = "/api/v1"
 
 
 def test_migration(migrated):
-    assert migrated.scalar(text("SELECT version_num FROM alembic_version")) == "c0d1e2f3a4b5"
+    newest = ScriptDirectory(str(Path(__file__).resolve().parents[2] / "migrations")).get_current_head()
+    assert migrated.scalar(text("SELECT version_num FROM alembic_version")) == newest
 
 
 def hdr(world, user):

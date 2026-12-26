@@ -60,6 +60,7 @@ from app.models.model import (
     UserRole,
     WarningShare,
 )
+from app.models.notifications import Notification, NotificationDelivery
 
 __all__ = [
     "EffortLog",
@@ -123,4 +124,6 @@ __all__ = [
     "ProjectBoard",
     "ProjectCard",
     "DeadlineScan",
+    "Notification",
+    "NotificationDelivery",
 ]
