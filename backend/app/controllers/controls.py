@@ -2524,7 +2524,8 @@ def _students_by_email(db: Session, actor: Any, courses: list) -> dict[str, User
     users = {
         user.email: user
         for user in db.scalars(
-            select(User).where(User.institution_id == actor.institution_id, User.status == "active", User.email.in_(emails))
+            select(User).where(User.institution_id == actor.institution_id, User.status == "active",
+                               User.email.in_(emails))
         )
     } if emails else {}
     missing_emails = sorted(emails - set(users))
