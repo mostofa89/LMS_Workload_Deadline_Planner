@@ -286,6 +286,7 @@ def signup(
     ip: str | None = None,
     identity: sso.Identity | None = None,
 ) -> User | None:
+    """Creates the account. Returns None if the address already has one; its owner is told by email."""
     now = utcnow()
     email = normalize_email(email)
     full_name = " ".join(profile.full_name.split())
@@ -325,18 +326,25 @@ def signup(
         target_id=user.id,
         ip=ip,
         summary=f"Self sign-up ({profile.account_type})",
-        meta={
-            "account_type": profile.account_type,
-            "role": key_row.role_key if key_row else "parent",
-            "registration_key_id": str(key_row.id) if key_row else None,
-            "guardian_invite_id": str(invite.id) if invite else None,
-            "sso_provider": identity.provider if identity else None,
-        },
+        meta=_signup_details(profile.account_type, key_row, invite, identity),
     )
     if identity is None:
         issue_email_verification(db, user)
     db.commit()
     return user
+
+
+def _signup_details(
+    account_type: str, key_row: RegistrationKey | None, invite: GuardianInvite | None, identity: sso.Identity | None
+) -> dict[str, Any]:
+    """What the audit record of a sign-up keeps besides who and when."""
+    return {
+        "account_type": account_type,
+        "role": key_row.role_key if key_row else "parent",
+        "registration_key_id": str(key_row.id) if key_row else None,
+        "guardian_invite_id": str(invite.id) if invite else None,
+        "sso_provider": identity.provider if identity else None,
+    }
 
 
 def _redeem_signup_code(
