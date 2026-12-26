@@ -98,6 +98,7 @@ from app.models import (
     UserRole,
 )
 
+ASSESSMENT_TYPES = ("exam", "project", "presentation", "assignment", "quiz", "lab")
 RECOVERY_CODE_COUNT = 10
 EMAIL_REQUEST_LIMIT = 5  # emails per address before a wait
 
@@ -1678,8 +1679,27 @@ def revoke_guardian_link(db: Session, actor_user: User, link_id: uuid.UUID, ip: 
         db.commit()
 
 
+def _check_daily_ratios(ratios: Any) -> None:
+    known = INSTITUTION_SETTING_DEFAULTS["workload.daily_thresholds"].keys()
+    if not isinstance(ratios, dict) or set(ratios) - known or any(
+        type(v) not in (float, int) or not 0 < v < float("inf") for v in ratios.values()
+    ):
+        raise ValidationFailed("Invalid daily workload ratios.")
+
+
+def _check_major_types(kinds: Any) -> None:
+    if not isinstance(kinds, list) or not kinds or any(k not in ASSESSMENT_TYPES for k in kinds):
+        raise ValidationFailed("Choose valid major assessment types.")
+
+
+def _check_timezone(name: Any) -> None:
+    try:
+        ZoneInfo(name)
+    except (TypeError, ValueError, ZoneInfoNotFoundError) as exc:
+        raise ValidationFailed("Choose a valid time zone.") from exc
+
+
 def _check_settings(settings_patch: dict[str, Any]) -> None:
-    allowed_keys = set(INSTITUTION_SETTING_DEFAULTS) | {"timezone"}
     for key, high in (("workload.spread_days", 30), ("clash.window_hours", 168), ("clash.suggestion_days", 30)):
         value = settings_patch.get(key, 1)
         if type(value) is not int or not 1 <= value <= high:
@@ -1688,25 +1708,14 @@ def _check_settings(settings_patch: dict[str, Any]) -> None:
         value = settings_patch.get(key, 1)
         if type(value) not in (float, int) or not 0 < value <= 168:
             raise ValidationFailed(f"{key} must be positive and at most 168.")
-    if "workload.daily_thresholds" in settings_patch:
-        limits = settings_patch["workload.daily_thresholds"]
-        defaults = INSTITUTION_SETTING_DEFAULTS["workload.daily_thresholds"]
-        if not isinstance(limits, dict) or set(limits) - defaults.keys() or any(
-            type(v) not in (float, int) or not 0 < v < float("inf") for v in limits.values()
-        ):
-            raise ValidationFailed("Invalid daily workload ratios.")
-    if "clash.major_types" in settings_patch:
-        kinds = settings_patch["clash.major_types"]
-        if not isinstance(kinds, list) or not kinds or any(
-            k not in ("exam", "project", "presentation", "assignment", "quiz", "lab") for k in kinds
-        ):
-            raise ValidationFailed("Choose valid major assessment types.")
-    if "timezone" in settings_patch:
-        try:
-            ZoneInfo(settings_patch["timezone"])
-        except (TypeError, ValueError, ZoneInfoNotFoundError):
-            raise ValidationFailed("Choose a valid time zone.")
-    unknown = set(settings_patch.keys()) - allowed_keys
+    for key, check in (
+        ("workload.daily_thresholds", _check_daily_ratios),
+        ("clash.major_types", _check_major_types),
+        ("timezone", _check_timezone),
+    ):
+        if key in settings_patch:
+            check(settings_patch[key])
+    unknown = set(settings_patch) - set(INSTITUTION_SETTING_DEFAULTS) - {"timezone"}
     if unknown:
         raise ValidationFailed("Unknown setting(s): " + ", ".join(sorted(unknown)), code="UNKNOWN_SETTING")
 
