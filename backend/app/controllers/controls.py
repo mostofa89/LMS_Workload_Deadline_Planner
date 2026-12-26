@@ -2273,12 +2273,13 @@ def _overload_alert(
 
 @dataclass(frozen=True)
 class TermLoad:
-    """What a proposed date is compared with: the term's deadlines and every student's hours."""
+    """What a proposed date is compared with: the term's deadlines, and every student's limits and hours
+    (per day, and per week by its Monday)."""
 
     term: Term
     rules: ClashRules
     major: list[dict]
-    prefs: dict[uuid.UUID, UserPreferences | None]
+    limits: dict[uuid.UUID, tuple[float, float]]
     daily: dict[tuple[uuid.UUID, date], float]
     weekly: dict[tuple[uuid.UUID, date], float]
 
@@ -2300,8 +2301,7 @@ def _date_score(task: dict, candidate_at: datetime, load: TermLoad) -> float:
     peak_ratio = 0.0
     weekly_peak_ratio = 0.0
     for student_id in task["members"]:
-        prefs = load.prefs.get(student_id)
-        capacity, weekly_capacity = load.rules.limits_for(prefs)
+        capacity, weekly_capacity = load.limits[student_id]
         weekly_delta: dict[date, float] = defaultdict(float)
         for day in current_days:
             weekly_delta[_monday(day)] -= daily_hours
@@ -2344,6 +2344,30 @@ def _suggest_date(task: dict, load: TermLoad) -> str | None:
     return alternatives[0][2].isoformat() if alternatives and alternatives[0][0] < baseline else None
 
 
+def _overload_alerts(load: TermLoad, tasks_by_day: dict[date, list[dict]]) -> list[dict]:
+    alerts = []
+    daily_limits = {student_id: daily for student_id, (daily, _) in load.limits.items()}
+    for day, students in _overloaded_students(load.daily, daily_limits):
+        alerts.append(_overload_alert("daily_overload", day, students, tasks_by_day[day]))
+    weekly_limits = {student_id: weekly for student_id, (_, weekly) in load.limits.items()}
+    for monday, students in _overloaded_students(load.weekly, weekly_limits):
+        week_tasks = [t for i in range(7) for t in tasks_by_day.get(monday + timedelta(days=i), ())]
+        alerts.append(_overload_alert("weekly_overload", monday, students, week_tasks))
+    return alerts
+
+
+def _add_suggestions(alerts: list[dict], tasks: list[dict], load: TermLoad) -> None:
+    """Gives clashes and overloaded tasks concrete lower-load dates within the configured window."""
+    affected_ids = {assessment_id for alert in alerts for assessment_id in alert["assessment_ids"]}
+    for task in tasks:
+        if task["id"] not in affected_ids:
+            continue
+        suggestion = _suggest_date(task, load)
+        for alert in alerts:
+            if task["id"] in alert["assessment_ids"]:
+                alert.setdefault("suggestions", {})[task["id"]] = suggestion
+
+
 def _deadline_analysis(
     db: Session,
     institution_id: uuid.UUID,
@@ -2356,31 +2380,15 @@ def _deadline_analysis(
     tasks, prefs_by_student = _load_tasks(db, institution_id, term, section_scope, self_id)
 
     major = [task for task in tasks if task["type"].casefold() in rules.major_types]
-    alerts = _find_clashes(major, rules)
-
-    daily_load, tasks_by_day = _daily_load(tasks, term, rules)
-
+    daily, tasks_by_day = _daily_load(tasks, term, rules)
     weekly: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
-    for (student_id, day), hours in daily_load.items():
+    for (student_id, day), hours in daily.items():
         weekly[(student_id, _monday(day))] += hours
-    daily_limits = {student_id: rules.limits_for(prefs)[0] for student_id, prefs in prefs_by_student.items()}
-    weekly_limits = {student_id: rules.limits_for(prefs)[1] for student_id, prefs in prefs_by_student.items()}
-    for day, students in _overloaded_students(daily_load, daily_limits):
-        alerts.append(_overload_alert("daily_overload", day, students, tasks_by_day[day]))
-    for monday, students in _overloaded_students(weekly, weekly_limits):
-        week_tasks = [t for i in range(7) for t in tasks_by_day.get(monday + timedelta(days=i), ())]
-        alerts.append(_overload_alert("weekly_overload", monday, students, week_tasks))
+    limits = {student_id: rules.limits_for(prefs) for student_id, prefs in prefs_by_student.items()}
+    load = TermLoad(term, rules, major, limits, daily, weekly)
 
-    # Give clashes and overloaded tasks concrete lower-load dates within the configured window.
-    affected_ids = {assessment_id for alert in alerts for assessment_id in alert.get("assessment_ids", [])}
-    load = TermLoad(term, rules, major, prefs_by_student, daily_load, weekly)
-    for task in tasks:
-        if task["id"] not in affected_ids:
-            continue
-        suggestion = _suggest_date(task, load)
-        for alert in alerts:
-            if task["id"] in alert.get("assessment_ids", []):
-                alert.setdefault("suggestions", {})[task["id"]] = suggestion
+    alerts = _find_clashes(major, rules) + _overload_alerts(load, tasks_by_day)
+    _add_suggestions(alerts, tasks, load)
     return alerts
 
 
