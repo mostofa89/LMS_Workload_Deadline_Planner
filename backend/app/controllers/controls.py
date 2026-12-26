@@ -3040,16 +3040,22 @@ def _roster_assessments(stmt):
             .where(Assessment.course_id == Course.id, Assessment.state == "published"))
 
 
-def import_progress(db: Session, p: Any, body: Any) -> dict:
-    """Replace complete observations atomically. Older snapshots cannot roll back corrections."""
-    _warning_admin(p, "courses.write")
+def _new_observations(observations: list) -> dict[tuple[str, str, str], Any]:
+    """The observations by student email, course code and external ID."""
     incoming = {}
     now = utcnow()
-    for item in body.observations:
+    for item in observations:
         key = (normalize_email(str(item.student_email)), item.course_code.upper(), item.external_id)
         if key in incoming or item.observed_at > now:
             raise ValidationFailed("Duplicate observation or future observation time.")
         incoming[key] = item
+    return incoming
+
+
+def import_progress(db: Session, p: Any, body: Any) -> dict:
+    """Replace complete observations atomically. Older snapshots cannot roll back corrections."""
+    _warning_admin(p, "courses.write")
+    incoming = _new_observations(body.observations)
     emails, courses, external_ids = map(set, zip(*incoming))
     stmt = _roster_assessments(_warning_roster(p.institution_id, body.term_id)).with_only_columns(
         User.id, User.email, Course.code, Assessment.id, Assessment.external_id, Assessment.due_at
