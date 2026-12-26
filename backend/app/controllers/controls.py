@@ -101,6 +101,7 @@ from app.models import (
 ASSESSMENT_TYPES = ("exam", "project", "presentation", "assignment", "quiz", "lab")
 RECOVERY_CODE_COUNT = 10
 TOTP_STEP_SECONDS = 30
+OTP_RESEND_SECONDS = 30
 EMAIL_REQUEST_LIMIT = 5  # emails per address before a wait
 
 
@@ -864,15 +865,15 @@ def send_otp(db: Session, mfa_token: str, channel: str) -> None:
     now = utcnow()
     recent = db.scalar(
         select(OtpChallenge.id).where(
-            OtpChallenge.user_id == user.id, OtpChallenge.created_at > now - timedelta(seconds=30)
+            OtpChallenge.user_id == user.id, OtpChallenge.created_at > now - timedelta(seconds=OTP_RESEND_SECONDS)
         )
     )
     if recent:
-        raise TooManyRequests("A code was just sent. Wait 30 seconds before asking for another.",
-                              headers={"Retry-After": "30"})
+        raise TooManyRequests(f"A code was just sent. Wait {OTP_RESEND_SECONDS} seconds before asking for another.",
+                              headers={"Retry-After": str(OTP_RESEND_SECONDS)})
     code = new_numeric_code()
     challenge = OtpChallenge(user_id=user.id, channel=channel, code_hash="", created_at=now,
-                      expires_at=now + timedelta(minutes=OtpChallenge.EXPIRY_MINUTES))
+                             expires_at=now + timedelta(minutes=OtpChallenge.EXPIRY_MINUTES))
     db.add(challenge)
     db.flush()
     challenge.code_hash = _otp_digest(challenge.id, code)
