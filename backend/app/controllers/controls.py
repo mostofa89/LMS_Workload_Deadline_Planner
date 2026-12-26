@@ -172,6 +172,15 @@ def _record_security(db: Session, user: User, ip: str | None, action: str, summa
            summary=summary, **details)
 
 
+def _record_admin(
+    db: Session, actor: Any, action: str, summary: str, *, category: str = "access", **details: Any
+) -> None:
+    """Audit something an administrator did in their institution. `details` are further fields of `record`."""
+    record(db, action, category=category, actor_id=actor.id, institution_id=actor.institution_id, ip=actor.ip,
+           summary=summary, **details)
+
+
+
 # ==================================================================================================
 # SIGN-UP                                                                                         ||
 # ==================================================================================================
@@ -1346,9 +1355,9 @@ def admin_reset_mfa(db: Session, actor: Any, user_id: uuid.UUID, reason: str) ->
     db.execute(delete(MfaFactor).where(MfaFactor.user_id == target.id))
     db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == target.id))
     count = revoke_all_sessions(db, target.id, "mfa_reset")
-    record(db, "auth.mfa_reset_by_admin", category="security", actor_id=actor.id, institution_id=target.institution_id,
-           target_type="user", target_id=target.id, ip=actor.ip, summary="Two-step verification reset by administrator",
-           meta={"reason": reason, "sessions_revoked": count})
+    _record_admin(db, actor, "auth.mfa_reset_by_admin", "Two-step verification reset by administrator",
+                  target_type="user", target_id=target.id, meta={"reason": reason, "sessions_revoked": count},
+                  category="security")
     db.commit()
 
 
@@ -1356,9 +1365,8 @@ def admin_sign_out_user(db: Session, actor: Any, user_id: uuid.UUID, reason: str
     target = _recovery_target(db, actor, user_id)
     reason = _require_reason(reason)
     count = revoke_all_sessions(db, target.id, "revoked_by_admin")
-    record(db, "auth.sessions_revoked_by_admin", category="security", actor_id=actor.id,
-           institution_id=target.institution_id, target_type="user", target_id=target.id, ip=actor.ip,
-           summary=f"Signed out of {count} sessions by administrator", meta={"reason": reason})
+    _record_admin(db, actor, "auth.sessions_revoked_by_admin", f"Signed out of {count} sessions by administrator",
+                  target_type="user", target_id=target.id, meta={"reason": reason}, category="security")
     db.commit()
     return count
 
@@ -1368,9 +1376,8 @@ def admin_unlock_user(db: Session, actor: Any, user_id: uuid.UUID, reason: str) 
     target = _recovery_target(db, actor, user_id)
     reason = _require_reason(reason)
     db.execute(delete(LoginThrottle).where(LoginThrottle.key.in_(throttle.account_keys(target))))
-    record(db, "auth.unlocked_by_admin", category="security", actor_id=actor.id, institution_id=target.institution_id,
-           target_type="user", target_id=target.id, ip=actor.ip, summary="Sign-in lockout cleared by administrator",
-           meta={"reason": reason})
+    _record_admin(db, actor, "auth.unlocked_by_admin", "Sign-in lockout cleared by administrator", target_type="user",
+                  target_id=target.id, meta={"reason": reason}, category="security")
     db.commit()
 
 
@@ -1446,18 +1453,8 @@ def create_custom_role(
     )
     db.add(role)
     db.flush()
-    record(
-        db,
-        "access.role_created",
-        category="access",
-        actor_id=actor.id,
-        institution_id=actor.institution_id,
-        target_type="role",
-        target_id=role.id,
-        ip=getattr(actor, "ip", None),
-        summary=f"Custom role '{role.key}' created by administrator",
-        meta={"capabilities": sorted(set(caps))},
-    )
+    _record_admin(db, actor, "access.role_created", f"Custom role '{role.key}' created by administrator",
+                  target_type="role", target_id=role.id, meta={"capabilities": sorted(set(caps))})
     db.commit()
     return role
 
@@ -1472,18 +1469,8 @@ def update_role_capabilities(db: Session, actor: Any, role_id: uuid.UUID, caps: 
     _check_role_scope(role.default_scope, caps)
     ensure_no_escalation(actor, set(caps))
     role.capabilities = [RoleCapability(capability=c) for c in sorted(set(caps))]
-    record(
-        db,
-        "access.role_updated",
-        category="access",
-        actor_id=actor.id,
-        institution_id=actor.institution_id,
-        target_type="role",
-        target_id=role.id,
-        ip=getattr(actor, "ip", None),
-        summary=f"Capabilities updated for role '{role.key}'",
-        meta={"capabilities": sorted(set(caps))},
-    )
+    _record_admin(db, actor, "access.role_updated", f"Capabilities updated for role '{role.key}'", target_type="role",
+                  target_id=role.id, meta={"capabilities": sorted(set(caps))})
     db.commit()
     return role
 
@@ -1495,15 +1482,7 @@ def list_permission_overrides(db: Session, institution_id: uuid.UUID | None) -> 
 
 def _reset_override(db: Session, actor: Any, role_key: str, existing: PermissionOverride) -> None:
     db.delete(existing)
-    record(
-        db,
-        "access.permission_override_reset",
-        category="access",
-        actor_id=actor.id,
-        institution_id=actor.institution_id,
-        ip=getattr(actor, "ip", None),
-        summary=f"Permission overrides reset for role '{role_key}'",
-    )
+    _record_admin(db, actor, "access.permission_override_reset", f"Permission overrides reset for role '{role_key}'")
     db.commit()
 
 
@@ -1526,16 +1505,8 @@ def _save_override(
         existing.overrides = dict(overrides)
         existing.updated_by = actor.id
 
-    record(
-        db,
-        "access.permission_override_updated",
-        category="access",
-        actor_id=actor.id,
-        institution_id=actor.institution_id,
-        ip=getattr(actor, "ip", None),
-        summary=f"Permission overrides updated for role '{role_key}'",
-        meta={"overrides": dict(overrides)},
-    )
+    _record_admin(db, actor, "access.permission_override_updated",
+                  f"Permission overrides updated for role '{role_key}'", meta={"overrides": dict(overrides)})
     db.commit()
     return existing
 
@@ -1584,18 +1555,8 @@ def revoke_role(db: Session, actor: Any, user_id: uuid.UUID, grant_id: uuid.UUID
         raise PermissionDenied("Only a super administrator can revoke a superadmin role.", code="ESCALATION_DENIED")
     role_key = grant.role.key
     db.delete(grant)
-    record(
-        db,
-        "access.role_revoked",
-        category="access",
-        actor_id=actor.id,
-        institution_id=actor.institution_id,
-        target_type="user",
-        target_id=target.id,
-        ip=getattr(actor, "ip", None),
-        summary=f"Revoked role '{role_key}' from user",
-        meta={"role": role_key, "grant_id": str(grant_id)},
-    )
+    _record_admin(db, actor, "access.role_revoked", f"Revoked role '{role_key}' from user", target_type="user",
+                  target_id=target.id, meta={"role": role_key, "grant_id": str(grant_id)})
     db.commit()
 
 
@@ -1622,17 +1583,8 @@ def _add_user(db: Session, actor: Any, email: str, full_name: str, tz: str) -> U
     db.add(user)
     db.flush()
     db.add(UserPreferences(user_id=user.id))
-    record(
-        db,
-        "access.user_created",
-        category="access",
-        actor_id=actor.id,
-        institution_id=actor.institution_id,
-        target_type="user",
-        target_id=user.id,
-        ip=getattr(actor, "ip", None),
-        summary="User account created by administrator",
-    )
+    _record_admin(db, actor, "access.user_created", "User account created by administrator", target_type="user",
+                  target_id=user.id)
     return user
 
 
@@ -1675,18 +1627,8 @@ def admin_set_user_status(db: Session, actor: Any, user_id: uuid.UUID, status: s
     revoked = 0
     if status == "disabled":
         revoked = revoke_all_sessions(db, target.id, "account_disabled")
-    record(
-        db,
-        f"access.user_{status}",
-        category="security",
-        actor_id=actor.id,
-        institution_id=target.institution_id,
-        target_type="user",
-        target_id=target.id,
-        ip=getattr(actor, "ip", None),
-        summary=f"Account set to '{status}' by administrator",
-        meta={"reason": reason, "sessions_revoked": revoked},
-    )
+    _record_admin(db, actor, f"access.user_{status}", f"Account set to '{status}' by administrator", target_type="user",
+                  target_id=target.id, meta={"reason": reason, "sessions_revoked": revoked}, category="security")
     db.commit()
     return target
 
@@ -1711,18 +1653,8 @@ def revoke_registration_key(db: Session, actor: Any, key_id: uuid.UUID, reason: 
         return
     reason = _require_reason(reason)
     key_row.revoked_at = utcnow()
-    record(
-        db,
-        "access.registration_key_revoked",
-        category="access",
-        actor_id=actor.id,
-        institution_id=actor.institution_id,
-        target_type="registration_key",
-        target_id=key_row.id,
-        ip=getattr(actor, "ip", None),
-        summary=f"Registration key ••••{key_row.key_hint} revoked",
-        meta={"reason": reason},
-    )
+    _record_admin(db, actor, "access.registration_key_revoked", f"Registration key ••••{key_row.key_hint} revoked",
+                  target_type="registration_key", target_id=key_row.id, meta={"reason": reason})
     db.commit()
 
 
