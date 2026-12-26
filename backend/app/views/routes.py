@@ -375,6 +375,15 @@ def sso_start(provider: str, response: Response) -> schemas.OAuthStartOut:
     return schemas.OAuthStartOut(url=url)
 
 
+def _apple_name(user: str) -> str:
+    """The name Apple sends with the first consent only: a suggestion for the sign-up form."""
+    try:
+        name = json.loads(user).get("name") or {}
+        return " ".join(str(name.get(k) or "").strip() for k in ("firstName", "lastName")).strip()[:100]
+    except (ValueError, AttributeError):
+        return ""
+
+
 @identity_router.post("/sso/apple/return", include_in_schema=False)
 def sso_apple_return(
     code: str = Form(default="", max_length=2000),
@@ -385,15 +394,9 @@ def sso_apple_return(
     """Apple posts its result here. Nothing is trusted or stored at this step: the values are passed
     to the web app's callback page, which completes sign-in through the callback route below."""
     params = {"code": code, "state": state} if code and not error else {"error": error or "cancelled"}
-    if user and not error:
-        # Apple sends the name only on first consent; pass it on as a suggestion for the sign-up form.
-        try:
-            name = json.loads(user).get("name") or {}
-            full = " ".join(str(name.get(k) or "").strip() for k in ("firstName", "lastName")).strip()
-            if full:
-                params["name"] = full[:100]
-        except (ValueError, AttributeError):
-            pass
+    name = _apple_name(user) if not error else ""
+    if name:
+        params["name"] = name
     url = f"{get_settings().public_app_url.rstrip('/')}/sso/callback/apple?{urlencode(params)}"
     return RedirectResponse(url, status_code=303)
 
