@@ -35,3 +35,6 @@ backend/scripts/seed_keys.py
 
 # The template has names only, no secrets
 !.env.example
+
+# Files uploaded while developing
+.uploads/
