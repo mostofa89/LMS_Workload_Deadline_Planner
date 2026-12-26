@@ -1,7 +1,7 @@
 # Build from the repository root:
-#   docker build -f dockerfile -t workloadhub-backend .
+#   docker build -f dockerfile -t deadlinex-backend .
 # Run with runtime configuration (do not bake secrets into this image):
-#   docker run -p 3030:3030 workloadhub-backend
+#   docker run -p 3030:3030 deadlinex-backend
 
 FROM python:3.14-slim
 
