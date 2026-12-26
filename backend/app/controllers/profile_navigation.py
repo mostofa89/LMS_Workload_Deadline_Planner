@@ -1,7 +1,11 @@
 """F03 sidebar presentation only. Authorization stays in the destination role system."""
 
+
 from typing import Any
 
+from app.controllers.roles import SYSTEM_ROLES
+
+ROLE_LABELS = {key: role["name"] for key, role in SYSTEM_ROLES.items()}
 ROLE_PRECEDENCE = [
     "superadmin",
     "admin",
@@ -312,3 +316,6 @@ def nav_for(role: str, flags: dict[str, bool]) -> list[dict[str, Any]]:
         if items:
             groups.append({"title": group["title"], "items": items})
     return groups
+
+
+

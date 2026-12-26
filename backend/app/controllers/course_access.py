@@ -156,6 +156,10 @@ def academic_principal(db: Session, identity: Identity) -> Principal:
     user = db.get(User, identity.id)
     if not user or not user.institution_id or user.institution_id != identity.institution_id:
         raise PermissionDenied()
+    return principal_of(db, user, identity.ip)
+
+
+def principal_of(db: Session, user: User, ip: str | None = None) -> Principal:
     overrides = {
         r.role_key: r.overrides
         for r in db.scalars(
@@ -180,7 +184,7 @@ def academic_principal(db: Session, identity: Identity) -> Principal:
             granted = set(assignment.granted_capabilities)
             caps &= granted.union(*(FINER.get(key, set()) for key in granted))
         grants.append(Grant(role.key, caps, scope, scope_id))
-    return Principal(user, identity.ip, grants)
+    return Principal(user, ip, grants)
 
 
 @dataclass(frozen=True)

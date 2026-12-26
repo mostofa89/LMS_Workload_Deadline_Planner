@@ -27,6 +27,7 @@ from app.models.calendar import (
 from app.models.course_results import Assessment, AttendanceRecord, Grade, Submission
 from app.models.effort import EffortLog, StudentEstimate, TimeEntry, WorkloadEstimate
 from app.models.files import StoredFile
+from app.models.messages import Conversation, ConversationMember, DiscussionLike, Message
 from app.models.model import (
     AdvisorAssignment,
     Announcement,
@@ -137,4 +138,8 @@ __all__ = [
     "ClashRecord",
     "DeadlineChangeRequest",
     "StudyPlan",
+    "Conversation",
+    "ConversationMember",
+    "DiscussionLike",
+    "Message",
 ]

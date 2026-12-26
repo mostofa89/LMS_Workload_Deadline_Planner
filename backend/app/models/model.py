@@ -582,7 +582,7 @@ class Announcement(UUIDPk, Timestamps, Base):
         ForeignKey("users.id", ondelete="RESTRICT"), index=True
     )
     title: Mapped[str] = mapped_column(String(200))
-    body: Mapped[str] = mapped_column(String(8000))
+    body: Mapped[str] = mapped_column(Text)
     is_pinned: Mapped[bool] = mapped_column(Boolean, default=False)
     publish_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -603,9 +603,11 @@ class DiscussionThread(UUIDPk, Timestamps, Base):
         ForeignKey("users.id", ondelete="RESTRICT"), index=True
     )
     title: Mapped[str] = mapped_column(String(200))
-    body: Mapped[str] = mapped_column(String(6000))
+    body: Mapped[str] = mapped_column(Text)
     is_locked: Mapped[bool] = mapped_column(Boolean, default=False)
     is_pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    tags: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    view_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class DiscussionReply(UUIDPk, Timestamps, Base):
@@ -625,6 +627,6 @@ class DiscussionReply(UUIDPk, Timestamps, Base):
     parent_reply_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("discussion_replies.id", ondelete="SET NULL"), nullable=True
     )
-    body: Mapped[str] = mapped_column(String(6000))
+    body: Mapped[str] = mapped_column(Text)
     is_accepted_answer: Mapped[bool] = mapped_column(Boolean, default=False)
     is_moderated: Mapped[bool] = mapped_column(Boolean, default=False)
