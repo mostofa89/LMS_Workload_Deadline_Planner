@@ -44,6 +44,7 @@ from app.controllers.formatting import KEY_ALPHABET, human_code, normalize_code,
 from app.controllers.notifications import send_transactional_email
 from app.controllers.roles import (
     INSTITUTION_SETTING_DEFAULTS,
+    KNOWN_CAPABILITIES,
     SIGNUP_KEY_ROLES,
     STAFF_ONLY,
     SYSTEM_ROLES,
@@ -1560,7 +1561,8 @@ def update_role_capabilities(db: Session, actor: Any, role_id: uuid.UUID, caps: 
 
 def list_permission_overrides(db: Session, institution_id: uuid.UUID | None) -> dict[str, dict[str, bool]]:
     rows = db.scalars(select(PermissionOverride).where(PermissionOverride.institution_id == institution_id))
-    return {row.role_key: dict(row.overrides or {}) for row in rows}
+    return {row.role_key: {cap: on for cap, on in (row.overrides or {}).items() if cap in KNOWN_CAPABILITIES}
+            for row in rows}
 
 
 def _override_row(db: Session, actor: Any, role_key: str) -> PermissionOverride | None:
@@ -1602,7 +1604,9 @@ def update_permission_override(db: Session, actor: Any, role_key: str, overrides
     if row is None:
         row = PermissionOverride(institution_id=actor.institution_id, role_key=role_key)
         db.add(row)
-    row.overrides = dict(overrides)
+    # The finer permissions, which the web page of `role_permissions.py` switches, stay as they are.
+    finer = {cap: on for cap, on in (row.overrides or {}).items() if cap not in KNOWN_CAPABILITIES}
+    row.overrides = finer | overrides
     row.updated_by = actor.id
     _record_admin(db, actor, "access.permission_override_updated",
                   f"Permission overrides updated for role '{role_key}'", meta={"overrides": dict(overrides)})

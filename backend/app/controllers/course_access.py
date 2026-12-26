@@ -152,6 +152,12 @@ def _with_overrides(caps: set[str], overrides: dict[str, bool]) -> set[str]:
     return caps
 
 
+def role_caps(role_key: str, overrides: dict[str, bool], stored: set[str] | None = None) -> set[str]:
+    """What a role can do in an institution with these changes. `stored` are permissions kept with a custom role."""
+    caps = _with_overrides((stored or set()) | DEFAULTS.get(role_key, set()), overrides)
+    return caps & TA_CAPS if role_key == "teaching_assistant" else caps
+
+
 def academic_principal(db: Session, identity: Identity) -> Principal:
     user = db.get(User, identity.id)
     if not user or not user.institution_id or user.institution_id != identity.institution_id:
@@ -176,10 +182,7 @@ def principal_of(db: Session, user: User, ip: str | None = None) -> Principal:
             if scope_id not in (None, user.institution_id):
                 continue
             scope_id = user.institution_id
-        caps = {c.capability for c in role.capabilities} | DEFAULTS.get(role.key, set())
-        caps = _with_overrides(caps, overrides.get(role.key, {}))
-        if role.key == "teaching_assistant":
-            caps &= TA_CAPS
+        caps = role_caps(role.key, overrides.get(role.key, {}), {c.capability for c in role.capabilities})
         if assignment.granted_capabilities is not None:
             granted = set(assignment.granted_capabilities)
             caps &= granted.union(*(FINER.get(key, set()) for key in granted))

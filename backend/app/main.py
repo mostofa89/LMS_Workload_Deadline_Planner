@@ -46,6 +46,7 @@ from app.views.project_group_routes import router as project_group_router
 from app.views.reminder_routes import router as reminder_router
 from app.views.report_export_routes import router as report_export_router
 from app.views.risk_routes import router as risk_router
+from app.views.role_permission_routes import router as role_permission_router
 from app.views.settings_routes import router as settings_router
 from app.views.student_workload_routes import router as student_workload_router
 from app.views.submission_routes import router as submission_router
@@ -126,6 +127,7 @@ app.include_router(exam_router, prefix="/api/v1")
 app.include_router(administration_router, prefix="/api/v1")
 app.include_router(ticket_router, prefix="/api/v1")
 app.include_router(advising_router, prefix="/api/v1")
+app.include_router(role_permission_router, prefix="/api/v1")
 
 
 @app.exception_handler(AppError)
