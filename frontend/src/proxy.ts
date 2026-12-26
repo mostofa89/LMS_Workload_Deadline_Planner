@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-// The sign-in pages from app/(account)/layout.tsx, plus /status, which a web server shows to anyone.
+// Public authentication and status pages.
 const PUBLIC = [
   "/login",
   "/signup",
+  "/register",
   "/two-factor",
   "/verify-email",
   "/reset-password",

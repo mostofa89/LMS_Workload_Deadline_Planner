@@ -8,6 +8,7 @@ const backend = process.env.BACKEND_ORIGIN ?? "http://127.0.0.1:8080";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  env: { NEXT_PUBLIC_FULL_LMS: process.env.NEXT_PUBLIC_FULL_LMS ?? "true" },
   reactStrictMode: true,
   poweredByHeader: false,
   // No trailing-slash redirects anywhere in the chain (avoids proxy redirect loops).
