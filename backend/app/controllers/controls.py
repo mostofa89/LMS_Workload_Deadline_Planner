@@ -9,7 +9,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pyotp
-from sqlalchemy import and_, delete, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, delete, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.config import get_settings
@@ -1809,7 +1809,7 @@ def _caller(db: Session, actor: Any) -> User:
     return user
 
 
-def _zone(user: User):
+def _zone(user: User) -> tzinfo:
     try:
         return ZoneInfo(user.timezone or "UTC")
     except ZoneInfoNotFoundError:
@@ -1825,7 +1825,7 @@ def _monday(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
-def _institution_sections(institution_id: uuid.UUID):
+def _institution_sections(institution_id: uuid.UUID) -> Select:
     return (
         select(Section.id)
         .join(Course, Course.id == Section.course_id)
@@ -1833,7 +1833,7 @@ def _institution_sections(institution_id: uuid.UUID):
     )
 
 
-def _enrolled_sections(actor: Any):
+def _enrolled_sections(actor: Any) -> Select:
     return select(Enrollment.section_id).where(
         Enrollment.student_id == actor.id, Enrollment.status == "active"
     )
@@ -1867,7 +1867,7 @@ def _granted_sections(db: Session, actor: Any) -> set[uuid.UUID]:
     return section_ids
 
 
-def _published_assessments(institution_id: uuid.UUID):
+def _published_assessments(institution_id: uuid.UUID) -> Select:
     """Each published assessment with its course, once per section it is set for, in order of deadline."""
     return (
         select(Assessment, Course, AssessmentSection.section_id)
@@ -2404,7 +2404,7 @@ def _deadline_analysis(
     return alerts
 
 
-def _open_terms(institution_id: uuid.UUID, today: date):
+def _open_terms(institution_id: uuid.UUID, today: date) -> Select:
     return select(Term).where(
         Term.institution_id == institution_id, Term.status == "active", Term.end_date >= today
     ).order_by(Term.start_date)
@@ -2959,7 +2959,7 @@ def project_calendar(db, actor, start, end):
 
 # FEATURE 22: AT-RISK STUDENT EARLY WARNING
 
-def _role_users(institution_id, key):
+def _role_users(institution_id: uuid.UUID, key: str) -> Select:
     return (select(UserRole.user_id).join(Role, Role.id == UserRole.role_id)
             .where(Role.key == key, or_(Role.institution_id.is_(None), Role.institution_id == institution_id)))
 
@@ -2988,7 +2988,7 @@ def set_advisor_link(db: Session, actor: Any, body: Any) -> dict:
     return {"id": link.id, "active": link.active}
 
 
-def _warning_roster(institution_id, term_id):
+def _warning_roster(institution_id: uuid.UUID, term_id: uuid.UUID | None) -> Select:
     stmt = (
         select(User.id, User.full_name, Enrollment.section_id)
         .select_from(User).join(Enrollment, Enrollment.student_id == User.id)
@@ -3003,7 +3003,7 @@ def _warning_roster(institution_id, term_id):
     return stmt
 
 
-def _roster_assessments(stmt):
+def _roster_assessments(stmt: Select) -> Select:
     return (stmt.join(AssessmentSection, AssessmentSection.section_id == Section.id)
             .join(Assessment, Assessment.id == AssessmentSection.assessment_id)
             .where(Assessment.course_id == Course.id, Assessment.state == "published"))
@@ -3102,7 +3102,7 @@ _TEACHING_SCOPES = {
 }
 
 
-def _access_rule(db: Session, actor: Any, grant: Any):
+def _access_rule(db: Session, actor: Any, grant: Any) -> ColumnElement[bool] | None:
     """The SQL condition for the students this grant shows, or None if it shows nobody."""
     role, scope = grant.key, grant.scope_type
     if role == "student":
@@ -3129,7 +3129,7 @@ def _access_rule(db: Session, actor: Any, grant: Any):
     return None
 
 
-def _authorized_roster(db: Session, actor: Any, term_id):
+def _authorized_roster(db: Session, actor: Any, term_id: uuid.UUID | None) -> Select:
     """Match each role to its own grant. An advisor's institution scope never widens teaching access."""
     if not actor.institution_id:
         raise PermissionDenied()
@@ -3325,7 +3325,7 @@ class WarningFilter:
     limit: int = 50
 
 
-def _roster_observations(db: Session, roster: Any, period: WarningPeriod) -> dict[uuid.UUID, list]:
+def _roster_observations(db: Session, roster: Select, period: WarningPeriod) -> dict[uuid.UUID, list]:
     """Each student's assessments with a deadline, or an extended one, since the start of the period."""
     rows = _roster_assessments(roster).join(AssessmentProgress, and_(
         AssessmentProgress.student_id == User.id, AssessmentProgress.assessment_id == Assessment.id
