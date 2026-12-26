@@ -7,13 +7,6 @@ from app.models import GuardianLink
 from tests.coursework.conftest import COMMUNITY, COURSES, DASHBOARD, REPORTS, WORK, ahead
 
 
-def test_a_guardian_sees_the_dashboard_before_the_student_agrees(campus, call, account, db):
-    parent = account("pat", "parent")
-    db.add(GuardianLink(guardian_id=parent.id, student_id=campus.sam.id, status="pending"))
-    db.commit()
-    call(parent, "GET", f"{DASHBOARD}?student_id={campus.sam.id}", 200)
-
-
 def test_work_for_a_draft(campus, call):
     """A student can hand in, discuss and ask for more time for an assessment that isn't published."""
     from tests.coursework.test_extensions import ask, submit

@@ -69,6 +69,7 @@ def _can_view_student_dashboard(db: Session, student_id: uuid.UUID, p: Principal
             .filter(
                 GuardianLink.guardian_id == p.id,
                 GuardianLink.student_id == student_id,
+                GuardianLink.status == "active",
                 GuardianLink.revoked_at.is_(None),
             )
             .first()

@@ -143,3 +143,16 @@ def test_a_super_administrator_works_like_an_administrator(campus, call, account
     call(boss, "POST", f"{COMMUNITY}/announcements", 201, json={"title": "Hello", "body": "Hi"})
     call(boss, "GET", f"{DASHBOARD}?student_id={campus.sam.id}", 200)
     call(boss, "GET", f"{REPORTS}/sections/{campus.section['id']}/submissions.xlsx", 200)
+
+
+def test_a_guardian_waits_for_the_student(campus, call, account, db):
+    parent = account("pat", "parent")
+    link = GuardianLink(guardian_id=parent.id, student_id=campus.sam.id, status="pending")
+    db.add(link)
+    db.commit()
+    pages = f"{DASHBOARD}?student_id={campus.sam.id}", f"{REPORTS}/workload.xlsx?student_id={campus.sam.id}"
+    for status, expected in (("pending", 403), ("active", 200), ("revoked", 403)):
+        link.status = status
+        db.commit()
+        for page in pages:
+            call(parent, "GET", page, expected)
