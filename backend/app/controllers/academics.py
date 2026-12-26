@@ -30,6 +30,16 @@ def _staff(principal: Principal) -> bool:
     return bool(set(principal.roles) & {"instructor", "teaching_assistant", "coordinator", "department_head", "registrar", "admin", "superadmin"})
 
 
+def get_assessment(
+    db: Session, assessment_id: uuid.UUID, principal: Principal, missing: str = "Assessment not found."
+) -> Assessment:
+    """The assessment. One of another institution is `missing`, like one that does not exist."""
+    assessment = db.get(Assessment, assessment_id)
+    if assessment is None or assessment.section.institution_id != principal.institution_id:
+        raise NotFound(missing)
+    return assessment
+
+
 def _course(db: Session, course_id: uuid.UUID, principal: Principal) -> Course:
     course = db.get(Course, course_id)
     if course is None or course.institution_id != principal.institution_id:

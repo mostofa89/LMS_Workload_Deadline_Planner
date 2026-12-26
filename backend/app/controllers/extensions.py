@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
+from app.controllers.academics import get_assessment
 from app.controllers.exceptions import Conflict, NotFound, PermissionDenied, ValidationFailed
 from app.models import (
     Assessment,
@@ -40,13 +41,6 @@ def _ensure_tz(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt
-
-
-def _get_assessment(db: Session, assessment_id: uuid.UUID) -> Assessment:
-    a = db.get(Assessment, assessment_id)
-    if not a:
-        raise NotFound("Assessment not found.")
-    return a
 
 
 def _is_enrolled(db: Session, section_id: uuid.UUID, student_id: uuid.UUID) -> bool:
@@ -109,7 +103,7 @@ def compute_penalty_percent(
 def create_extension_request(
     db: Session, assessment_id: uuid.UUID, data: ExtensionRequestCreate, p: Principal
 ) -> ExtensionRequest:
-    assessment = _get_assessment(db, assessment_id)
+    assessment = get_assessment(db, assessment_id, p)
     if not _is_enrolled(db, assessment.section_id, p.id):
         raise PermissionDenied("You are not enrolled in this assessment's section.")
 
@@ -155,7 +149,7 @@ def list_my_extensions(db: Session, p: Principal) -> list[ExtensionRequest]:
 def list_assessment_extensions(
     db: Session, assessment_id: uuid.UUID, p: Principal
 ) -> list[ExtensionRequest]:
-    assessment = _get_assessment(db, assessment_id)
+    assessment = get_assessment(db, assessment_id, p)
     _require_staff_for_assessment(db, assessment, p)
     return (
         db.query(ExtensionRequest)
@@ -171,7 +165,7 @@ def review_extension_request(
     req = db.get(ExtensionRequest, request_id)
     if not req:
         raise NotFound("Extension request not found.")
-    assessment = _get_assessment(db, req.assessment_id)
+    assessment = get_assessment(db, req.assessment_id, p, "Extension request not found.")
     _require_staff_for_assessment(db, assessment, p)
     if req.status != "pending":
         raise Conflict(f"Extension request is already {req.status}.")
@@ -215,7 +209,7 @@ def review_extension_request(
 def upsert_late_policy(
     db: Session, assessment_id: uuid.UUID, data: LatePolicyUpsert, p: Principal
 ) -> LatePolicy:
-    assessment = _get_assessment(db, assessment_id)
+    assessment = get_assessment(db, assessment_id, p)
     _require_staff_for_assessment(db, assessment, p)
 
     policy = db.query(LatePolicy).filter(LatePolicy.assessment_id == assessment_id).first()
@@ -243,7 +237,7 @@ def upsert_late_policy(
 def submit_work(
     db: Session, assessment_id: uuid.UUID, data: SubmissionCreate, p: Principal
 ) -> Submission:
-    assessment = _get_assessment(db, assessment_id)
+    assessment = get_assessment(db, assessment_id, p)
     if not _is_enrolled(db, assessment.section_id, p.id):
         raise PermissionDenied("You are not enrolled in this assessment's section.")
 
@@ -289,7 +283,7 @@ def grade_submission(
     sub = db.get(Submission, submission_id)
     if not sub:
         raise NotFound("Submission not found.")
-    assessment = _get_assessment(db, sub.assessment_id)
+    assessment = get_assessment(db, sub.assessment_id, p, "Submission not found.")
     _require_staff_for_assessment(db, assessment, p)
 
     effective_penalty = 0.0 if sub.waived else sub.penalty_percent
@@ -310,7 +304,7 @@ def waive_submission_penalty(
     sub = db.get(Submission, submission_id)
     if not sub:
         raise NotFound("Submission not found.")
-    assessment = _get_assessment(db, sub.assessment_id)
+    assessment = get_assessment(db, sub.assessment_id, p, "Submission not found.")
     _require_staff_for_assessment(db, assessment, p)
 
     sub.waived = True

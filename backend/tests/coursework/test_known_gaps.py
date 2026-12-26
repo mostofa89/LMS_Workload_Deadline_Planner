@@ -8,16 +8,8 @@ from tests.coursework.conftest import COMMUNITY, COURSES, DASHBOARD, REPORTS, WO
 
 
 def test_staff_of_another_institution_get_in(campus, call):
-    """Extensions, grades, discussions, announcements and section reports never compare the institution."""
-    from tests.coursework.test_extensions import ask, submit
-
+    """Discussions, announcements and section reports never compare the institution."""
     essay, stranger = campus.assessment(), campus.stranger
-    request, work = ask(call, campus.sam, essay), submit(call, campus.sam, essay)
-    call(stranger, "GET", f"{WORK}/assessments/{essay['id']}/extensions", 200)
-    call(stranger, "PATCH", f"{WORK}/extensions/{request['id']}/review", 200, json={"decision": "approved"})
-    call(stranger, "PUT", f"{WORK}/assessments/{essay['id']}/late-policy", 200, json={})
-    call(stranger, "PATCH", f"{WORK}/submissions/{work['id']}/grade", 200, json={"raw_score": 1})
-    call(stranger, "PATCH", f"{WORK}/submissions/{work['id']}/waive-penalty", 200, json={"reason": "Why not"})
     call(stranger, "GET", f"{REPORTS}/sections/{campus.section['id']}/submissions.xlsx", 200)
     call(stranger, "GET", f"{COMMUNITY}/assessments/{essay['id']}/threads", 200)
     news = call(campus.ines, "POST", f"{COMMUNITY}/announcements", 201, json={"title": "Exam", "body": "Room 4"})
