@@ -3290,7 +3290,7 @@ def _score_signals(
         complete=signals.available.issuperset(risk_model.SIGNALS),
     )
     explanations = _explanations(signals)
-    trained = method == "xgboost_outcomes"
+    trained = method == risk_model.OUTCOMES_METHOD
     if trained and signals.requests == 1 and impacts[-1] > 0:
         explanations["extension_requests"] = "Recorded one extension request."
     reasons = [{"signal": key, "points": impact, "explanation": explanations[key]}
@@ -3319,7 +3319,7 @@ class WarningFilter:
 
     term_id: uuid.UUID | None = None
     student_id: uuid.UUID | None = None
-    days: int = 42
+    days: int = risk_model.OUTCOME_WINDOW_DAYS
     level: str | None = None
     offset: int = 0
     limit: int = 50

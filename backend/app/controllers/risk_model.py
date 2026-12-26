@@ -16,6 +16,8 @@ SIGNALS = ("missed_deadlines", "late_frequency", "low_tracking", "grade_decline"
 POLICY = Path(__file__).resolve().parents[1] / "models" / "risk_policy.ubj"
 WORKLOAD_POLICY = POLICY.with_name("workload_policy.ubj")
 WORKLOAD_SIGNALS = ("overdue", "late_frequency", "capacity_excess", "blocked", "urgent")
+POLICY_METHOD, OUTCOMES_METHOD = "xgboost_policy", "xgboost_outcomes"
+OUTCOME_WINDOW_DAYS = 42  # an institution's own model only fits observations over this many days
 log = logging.getLogger(__name__)
 
 
@@ -76,7 +78,7 @@ def train(source: Path | None, destination: Path, *, workload=False):
         "max_depth": 1 if policy else 3, "eta": 0.2 if policy else 0.05,
         "monotone_constraints": "(1,1,1,1,1)", "seed": 22, "nthread": 1,
     }, data, num_boost_round=400 if policy else 100)
-    model.set_attr(scoring_method="xgboost_policy" if policy else "xgboost_outcomes")
+    model.set_attr(scoring_method=POLICY_METHOD if policy else OUTCOMES_METHOD)
     destination.parent.mkdir(parents=True, exist_ok=True)
     model.save_model(destination)
     print(f"Saved {model.attr('scoring_method')} from {len(rows)} rows to {destination}")
@@ -101,10 +103,10 @@ def predict(values, institution_id, days, *, complete):
     """Return score, method and the independent score drop from neutralizing each signal."""
     directory = os.getenv("RISK_MODEL_DIR")
     outcome = Path(directory) / f"{institution_id}.ubj" if directory else None
-    if complete and days == 42 and outcome and outcome.is_file():
-        model = _load(outcome, "xgboost_outcomes")
+    if complete and days == OUTCOME_WINDOW_DAYS and outcome and outcome.is_file():
+        model = _load(outcome, OUTCOMES_METHOD)
     else:
-        model = _load(POLICY, "xgboost_policy")
+        model = _load(POLICY, POLICY_METHOD)
     if model is None:
         points = policy_points(values)
         return sum(points), "rules", points
@@ -112,7 +114,7 @@ def predict(values, institution_id, days, *, complete):
 
 
 def predict_workload(values):
-    model = _load(WORKLOAD_POLICY, "xgboost_policy", WORKLOAD_SIGNALS)
+    model = _load(WORKLOAD_POLICY, POLICY_METHOD, WORKLOAD_SIGNALS)
     if model is None:
         points = workload_points(values)
         return sum(points), "rules", points
@@ -125,7 +127,7 @@ def _score(model, values):
     np.fill_diagonal(matrix[1:], 0)
     scores = model.inplace_predict(matrix)
     method = model.attr("scoring_method")
-    if method == "xgboost_outcomes":
+    if method == OUTCOMES_METHOD:
         scores = scores * 100
     scores = np.clip(np.rint(scores), 0, 100).astype(int)
     return int(scores[0]), method, (scores[0] - scores[1:]).tolist()
