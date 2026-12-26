@@ -8,12 +8,9 @@ from tests.coursework.conftest import COMMUNITY, COURSES, DASHBOARD, REPORTS, WO
 
 
 def test_staff_of_another_institution_get_in(campus, call):
-    """Announcements and section reports never compare the institution."""
+    """Section reports never compare the institution."""
     stranger = campus.stranger
     call(stranger, "GET", f"{REPORTS}/sections/{campus.section['id']}/submissions.xlsx", 200)
-    news = call(campus.ines, "POST", f"{COMMUNITY}/announcements", 201, json={"title": "Exam", "body": "Room 4"})
-    assert [a["id"] for a in call(stranger, "GET", f"{COMMUNITY}/announcements", 200)] == [news["id"]]
-    call(stranger, "PATCH", f"{COMMUNITY}/announcements/{news['id']}", 200, json={"title": "Changed"})
 
 
 def test_an_instructor_of_another_section_grades_and_deletes(campus, call):

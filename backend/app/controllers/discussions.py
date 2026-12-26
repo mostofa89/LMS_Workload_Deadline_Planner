@@ -16,8 +16,8 @@ from app.models import (
     DiscussionReply,
     DiscussionThread,
     Enrollment,
+    Program,
     Section,
-    User,
 )
 from app.views.discussions_schemas import (
     AnnouncementCreate,
@@ -30,6 +30,7 @@ from app.views.schemas import Principal
 
 ANNOUNCER_ROLES = {"instructor", "coordinator", "admin", "super_admin", "department_head"}
 MODERATOR_ROLES = {"instructor", "ta", "teaching_assistant", "coordinator", "admin", "super_admin"}
+ANNOUNCEMENT_SCOPES = {"course": Course, "section": Section, "program": Program}
 
 
 def _now() -> datetime:
@@ -84,25 +85,15 @@ def create_announcement(
     db: Session, data: AnnouncementCreate, p: Principal
 ) -> Announcement:
     _require_announcer(p)
-    user = db.get(User, p.id)
-    institution_id = user.institution_id if user else None
-
-    if data.scope_type == "course" and data.scope_id:
-        course = db.get(Course, data.scope_id)
-        if not course:
-            raise NotFound("Course not found.")
-        institution_id = course.institution_id or institution_id
-    elif data.scope_type == "section" and data.scope_id:
-        section = db.get(Section, data.scope_id)
-        if not section:
-            raise NotFound("Section not found.")
-        course = db.get(Course, section.course_id)
-        if course:
-            institution_id = course.institution_id or institution_id
+    model = ANNOUNCEMENT_SCOPES.get(data.scope_type)
+    if model and data.scope_id:
+        scope = db.get(model, data.scope_id)
+        if not scope or scope.institution_id != p.institution_id:
+            raise NotFound(f"{model.__name__} not found.")
 
     publish_at = _ensure_tz(data.publish_at) if data.publish_at else _now()
     ann = Announcement(
-        institution_id=institution_id,
+        institution_id=p.institution_id,
         scope_type=data.scope_type,
         scope_id=data.scope_id,
         author_id=p.id,
@@ -125,7 +116,9 @@ def list_announcements(
     scope_id: uuid.UUID | None = None,
     include_scheduled: bool = False,
 ) -> list[Announcement]:
-    q = db.query(Announcement).filter(Announcement.is_archived.is_(False))
+    q = db.query(Announcement).filter(
+        Announcement.institution_id == p.institution_id, Announcement.is_archived.is_(False)
+    )
     if scope_type:
         q = q.filter(Announcement.scope_type == scope_type)
     if scope_id is not None:
@@ -143,7 +136,7 @@ def update_announcement(
 ) -> Announcement:
     _require_announcer(p)
     ann = db.get(Announcement, announcement_id)
-    if not ann:
+    if not ann or ann.institution_id != p.institution_id:
         raise NotFound("Announcement not found.")
 
     if data.title is not None:

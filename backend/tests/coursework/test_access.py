@@ -52,3 +52,24 @@ def test_discussions_of_another_institution(campus, call, outsider):
             ("PATCH", f"{COMMUNITY}/replies/{reply['id']}/accept", None),
             ("PATCH", f"{COMMUNITY}/replies/{reply['id']}/moderate", {"is_moderated": True}))
     assert call(campus.sam, "GET", replies, 200) == [reply]
+
+
+def test_announcements_of_another_institution(campus, call, account, other_institution, db, institution):
+    news = call(campus.ines, "POST", f"{COMMUNITY}/announcements", 201, json={"title": "Exam", "body": "Room 4"})
+    department = db.query(Department).filter_by(institution_id=institution.id).one()
+    program = Program(institution_id=institution.id, department_id=department.id, code="BSC", name="BSc")
+    db.add(program)
+    db.commit()
+    places = {"course": campus.course["id"], "section": campus.section["id"], "program": str(program.id)}
+    for role in ("instructor", "coordinator", "department_head", "admin"):
+        outsider = account(f"other-{role}", role, tenant=other_institution)
+        assert call(outsider, "GET", f"{COMMUNITY}/announcements?include_scheduled=true", 200) == []
+        refused(call, outsider, ("PATCH", f"{COMMUNITY}/announcements/{news['id']}", {"title": "Changed"}),
+                *(("POST", f"{COMMUNITY}/announcements",
+                   {"title": "Notice", "body": "Hi", "scope_type": kind, "scope_id": key})
+                  for kind, key in places.items()))
+    for kind, key in places.items():
+        call(campus.admin, "POST", f"{COMMUNITY}/announcements", 201,
+             json={"title": kind, "body": "Hi", "scope_type": kind, "scope_id": key})
+    assert [a["title"] for a in call(campus.sam, "GET", f"{COMMUNITY}/announcements", 200)] == [
+        "program", "section", "course", "Exam"]
