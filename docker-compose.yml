@@ -37,6 +37,7 @@ services:
       - PUBLIC_APP_URL=http://localhost:3000
       - API_PUBLIC_URL=http://localhost:8080
       - RISK_MODEL_DIR=/risk-models
+      - 'MFA_EXEMPT_ROLES=${MFA_EXEMPT_ROLES:-["admin"]}'  # [] asks administrators for a second factor
     volumes:
       - ./risk-models:/risk-models:ro
     depends_on:

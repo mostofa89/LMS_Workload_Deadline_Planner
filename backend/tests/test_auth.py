@@ -246,8 +246,8 @@ def test_email_code_as_second_factor(client, db, institution):
     assert me.status_code == 200
 
 
-def test_admins_must_enroll_before_signing_in(client, db, institution):
-    _signup(client, db, institution, email="ada@uni.edu", role="admin")
+def test_superadmins_must_enroll_before_signing_in(client, db, institution):
+    _signup(client, db, institution, email="ada@uni.edu", role="superadmin")
     r = _login(client, email="ada@uni.edu").json()
     assert r["status"] == "mfa_enrollment_required" and "access_token" not in {k for k, v in r.items() if v}
     secret = client.post(f"{API}/mfa/enrollment/start", json={"mfa_token": r["mfa_token"]}).json()["secret"]

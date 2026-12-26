@@ -153,6 +153,7 @@ class MfaStatusOut(BaseModel):
     methods: list[str]
     required_for_role: bool
     recovery_codes_left: int
+    exempt: bool = False  # sent only when true: this user is never asked for a second factor
 
 
 #=============================================================================================

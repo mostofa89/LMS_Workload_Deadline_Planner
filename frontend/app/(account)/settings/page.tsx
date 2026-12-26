@@ -23,6 +23,7 @@ export default function Settings() {
 
   const mfa = useData<{
     enrolled: boolean;
+    exempt?: boolean;
   }>("/auth/mfa");
 
   const { busy, run, message } = useTask();
@@ -87,6 +88,7 @@ export default function Settings() {
       </form>
 
       {mfa.data &&
+        !mfa.data.exempt &&
         !mfa.data.enrolled &&
         !codes.length && (
           <form
@@ -155,7 +157,7 @@ export default function Settings() {
           </form>
         )}
 
-      {mfa.data?.enrolled && (
+      {mfa.data?.enrolled && !mfa.data.exempt && (
         <p>Authenticator enabled</p>
       )}
 

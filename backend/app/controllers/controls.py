@@ -726,8 +726,14 @@ def mfa_methods(db: Session, user: User) -> list[str]:
     return methods
 
 
+def mfa_exempt(user: User) -> bool:
+    """Whether the user signs in without a second factor. A superadmin never does."""
+    roles = user_role_keys(user)
+    return "superadmin" not in roles and not roles.isdisjoint(get_settings().mfa_exempt_roles)
+
+
 def mfa_required_for(user: User) -> bool:
-    return bool(user_role_keys(user) & set(get_settings().mfa_required_roles))
+    return not mfa_exempt(user) and bool(user_role_keys(user) & set(get_settings().mfa_required_roles))
 
 
 def _record_failed_login(db: Session, user: User | None, ip: str | None) -> None:
@@ -773,7 +779,10 @@ def _finish_sign_in(db: Session, user: User, method: str, client: ClientInfo) ->
     """After the first factor (password or Google/Apple): ask for the second factor, require 2FA
     setup, or start the session. The caller commits."""
     token_life = timedelta(minutes=get_settings().mfa_token_minutes)
-    methods = mfa_methods(db, user)
+    exempt = mfa_exempt(user)
+    if exempt:
+        _record_security(db, user, client.ip, "auth.mfa_skipped", "Signed in without a second factor (exempt role)")
+    methods = [] if exempt else mfa_methods(db, user)
     if methods:
         token = create_jwt_token(user.id, "mfa", token_life, {"amr": method})
         return LoginOutcome(mfa_token=token, mfa_methods=methods)
@@ -1017,6 +1026,7 @@ def mfa_status(db: Session, user: User) -> dict[str, Any]:
         "enrolled": bool(confirmed_factors(db, user.id)),
         "methods": mfa_methods(db, user),
         "required_for_role": mfa_required_for(user),
+        "exempt": mfa_exempt(user),
         "recovery_codes_left": len(unused_codes.all()),
     }
 

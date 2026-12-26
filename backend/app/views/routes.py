@@ -281,7 +281,7 @@ def mfa_enrollment_confirm(
 # ---------------------------------------------------------------- managing two-step verification
 
 
-@identity_router.get("/mfa", response_model=schemas.MfaStatusOut)
+@identity_router.get("/mfa", response_model=schemas.MfaStatusOut, response_model_exclude_defaults=True)
 def mfa_status(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> schemas.MfaStatusOut:
     return schemas.MfaStatusOut(**controls.mfa_status(db, _user(db, p)))
 

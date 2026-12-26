@@ -76,6 +76,9 @@ class Settings(BaseSettings):
         "coordinator",
         "exam_controller",
     ]
+    # Users with one of these roles sign in with the first factor only, even if they have set up an
+    # authenticator app. Superadmins are never exempt. Set to [] to ask administrators again.
+    mfa_exempt_roles: list[str] = ["admin"]
 
     # ---- email verification and password reset
     require_email_verification: bool = True

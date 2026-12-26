@@ -224,7 +224,7 @@ def test_email_codes_can_be_turned_off(api, clock, person, monkeypatch):
 
 
 def test_required_two_step_setup(api, clock, person):
-    admin = person("admin", "admin")
+    admin = person("admin", "superadmin")
     assert answer(api(admin, "POST", "/auth/mfa/totp/remove", json={"password": PASSWORD, "code": "000000"})) == (403, "MFA_REQUIRED_FOR_ROLE")
     token = login(api, "admin").json()["mfa_token"]
     secret = api(None, "POST", "/auth/mfa/enrollment/start", json={"mfa_token": token}).json()["secret"]

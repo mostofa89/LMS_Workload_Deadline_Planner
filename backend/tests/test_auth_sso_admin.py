@@ -151,6 +151,8 @@ def test_google_id_token_is_verified(client, google):
 def _admin_access(client, db, institution, email="ada@uni.edu", role="admin") -> str:
     _signup(client, db, institution, email=email, role=role)
     r = _login(client, email=email).json()
+    if r["status"] == "authenticated":  # administrators sign in without a second factor
+        return r["access_token"]
     secret = client.post(f"{API}/mfa/enrollment/start", json={"mfa_token": r["mfa_token"]}).json()["secret"]
     done = client.post(f"{API}/mfa/enrollment/confirm",
                        json={"mfa_token": r["mfa_token"], "code": pyotp.TOTP(secret).now()})
