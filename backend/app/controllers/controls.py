@@ -257,19 +257,7 @@ def signup(
     if sso_identity is None:
         _require_strong_password(password or "", email)
 
-    guess_keys = [("signupcode:" + (ip or "unknown")[:60], 50)]
-    throttle.check(db, guess_keys, now)
-
-    key_row: RegistrationKey | None = None
-    invite: GuardianInvite | None = None
-
-    if profile.account_type in ("student", "staff"):
-        key_row = _redeem_registration_key(db, profile, email, guess_keys, now)
-        inst_id = key_row.institution_id
-    elif profile.account_type == "parent":
-        invite, inst_id = _redeem_guardian_invite(db, profile.guardian_code, guess_keys, now)
-    else:
-        raise ValidationFailed("Choose a valid account type.", code="INVALID_ACCOUNT_TYPE")
+    key_row, invite, inst_id = _redeem_signup_code(db, profile, email, ip, now)
 
     existing = db.scalar(select(User).where(User.email == email))
     if existing is not None and sso_identity is not None:
@@ -318,6 +306,21 @@ def signup(
         issue_email_verification(db, user)
     db.commit()
     return user
+
+
+def _redeem_signup_code(
+    db: Session, profile: SignupProfile, email: str, ip: str | None, now: datetime
+) -> tuple[RegistrationKey | None, GuardianInvite | None, uuid.UUID | None]:
+    """The registration key or the guardian invite (the other is None), and the institution it is for."""
+    guess_keys = [("signupcode:" + (ip or "unknown")[:60], 50)]
+    throttle.check(db, guess_keys, now)
+    if profile.account_type in ("student", "staff"):
+        key_row = _redeem_registration_key(db, profile, email, guess_keys, now)
+        return key_row, None, key_row.institution_id
+    if profile.account_type == "parent":
+        invite, inst_id = _redeem_guardian_invite(db, profile.guardian_code, guess_keys, now)
+        return None, invite, inst_id
+    raise ValidationFailed("Choose a valid account type.", code="INVALID_ACCOUNT_TYPE")
 
 
 def _redeem_registration_key(
