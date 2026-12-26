@@ -49,6 +49,10 @@ The local Uvicorn command serves [Swagger UI on port 8080](http://localhost:8080
 
 **Docker alternative** — After steps 1–4, run `docker compose up -d --build` from the repository root. Compose starts the API and deadline worker alongside PostgreSQL and Redis. Open [Swagger UI on port 8080](http://localhost:8080/docs) or check [API health](http://localhost:8080/api/health).
 
+### Browser tests
+
+`cd frontend && npm install && npm test` signs in as each role in Google Chrome and uses the site like a person would. In VS Code, the Playwright Test extension runs the same tests. Every run starts its own API, site and temporary PostgreSQL with sample data, so your data is never touched. It needs the virtualenv above and PostgreSQL's `initdb` and `postgres` on the path. The tests build the site for their own API, so run `npm run build` again before `npm start`.
+
 ### Environment variables
 
 Put these in `.env` at the repo root. The app doesn't start while a required secret is missing, too short or the old default.
