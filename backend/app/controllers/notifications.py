@@ -95,10 +95,7 @@ def _smtp_connect(settings: Any) -> smtplib.SMTP:
             smtp.ehlo()
             smtp.starttls(context=ssl.create_default_context())
     if settings.smtp_user:
-        password = settings.smtp_password
-        if hasattr(password, "get_secret_value"):
-            password = password.get_secret_value()
-        smtp.login(settings.smtp_user, password)
+        smtp.login(settings.smtp_user, settings.smtp_password)
     return smtp
 
 
