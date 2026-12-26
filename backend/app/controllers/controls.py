@@ -48,6 +48,7 @@ from app.controllers.roles import (
     STAFF_ONLY,
     SYSTEM_ROLES,
     check_caps_known,
+    ensure_may_assign,
     ensure_no_escalation,
     get_role,
     grant_role,
@@ -279,6 +280,7 @@ def issue_registration_key(
     role = get_role(db, institution_id, role_key)
     if actor is not None:
         ensure_no_escalation(actor, {c.capability for c in role.capabilities})
+        ensure_may_assign(actor, role.key)
     scope_id = _key_scope_id(scope_type, scope_id)
     if not (1 <= max_uses <= KEY_MAX_USES and 1 <= expires_in_days <= KEY_MAX_DAYS):
         raise ValidationFailed(f"Uses must be 1-{KEY_MAX_USES} and validity 1-{KEY_MAX_DAYS} days.",

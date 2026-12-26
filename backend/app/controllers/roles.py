@@ -195,6 +195,12 @@ def ensure_no_escalation(actor: Any, capabilities: set[str]) -> None:
         raise PermissionDenied("You can't grant capabilities you don't hold.", code="PRIVILEGE_ESCALATION")
 
 
+def ensure_may_assign(actor: Any, role_key: str) -> None:
+    """Administrators hold the same capabilities as super administrators, so the check above can't stop them."""
+    if role_key == "superadmin" and actor is not None and "superadmin" not in actor.roles:
+        raise PermissionDenied("Only a super administrator can give someone this role.", code="ESCALATION_DENIED")
+
+
 def _grant_scope_id(scope_type: str, scope_id: uuid.UUID | None) -> uuid.UUID | None:
     """The checked scope ID; None for a grant on the whole institution or on oneself."""
     if scope_type not in ("institution", "department", "program", "section", "self"):
@@ -240,6 +246,7 @@ def grant_role(
 
     role = get_role(db, actor.institution_id, role_key)
     ensure_no_escalation(actor, _effective_caps(role, granted_capabilities))
+    ensure_may_assign(actor, role.key)
 
     if _find_grant(db, target.id, role.id, scope_type, scope_id) is not None:
         raise Conflict("The user already holds that role in this scope.", code="ROLE_ALREADY_GRANTED")
