@@ -104,6 +104,9 @@ from app.models import (
 
 ASSESSMENT_TYPES = ("exam", "project", "presentation", "assignment", "quiz", "lab")
 DEFAULT_DAILY_HOURS, DEFAULT_WEEKLY_HOURS = 4.0, 20.0  # for students who haven't set their available hours
+LOAD_LEVELS = ("light", "moderate", "heavy", "overloaded")
+MAX_HEATMAP_WEEKS = 16
+MAX_START_DISTANCE_DAYS = 5 * 366
 MAX_INTENSITY = 1.5  # where the heatmap's colour scale ends
 RECOVERY_CODE_COUNT = 10
 KEY_MAX_USES, KEY_MAX_DAYS, INVITE_MAX_DAYS = 500, 90, 30
@@ -2049,19 +2052,20 @@ def _cells(db: Session, actor: Any, days: list[date], sections: set[uuid.UUID], 
 
 
 def heatmap_cells(db: Session, actor: Any, weeks: int = 4, start: date | None = None) -> dict:
-    if not 1 <= weeks <= 16:
-        raise ValidationFailed("Choose between 1 and 16 weeks.", code="BAD_WEEKS")
+    if not 1 <= weeks <= MAX_HEATMAP_WEEKS:
+        raise ValidationFailed(f"Choose between 1 and {MAX_HEATMAP_WEEKS} weeks.", code="BAD_WEEKS")
     sections, self_only = _visible_sections(db, actor)
     user = _caller(db, actor)
     today = utcnow().astimezone(_zone(user)).date()
     if start is not None and start.weekday() != 0:
         raise ValidationFailed("The heatmap start date must be a Monday.", code="BAD_WEEK_START")
-    if start is not None and abs((start - today).days) > 5 * 366:
+    if start is not None and abs((start - today).days) > MAX_START_DISTANCE_DAYS:
         raise ValidationFailed("Choose a start date within five years of today.", code="BAD_WEEK_START")
     week_start = start or _monday(today)
     days = [week_start + timedelta(days=i) for i in range(weeks * 7)]
     cells = _cells(db, actor, days, sections, self_only)
-    return {"week_start": week_start.isoformat(), "weeks": weeks, "students": cells[0]["students"] if cells else 0, "days": cells}
+    return {"week_start": week_start.isoformat(), "weeks": weeks,
+            "students": cells[0]["students"] if cells else 0, "days": cells}
 
 
 def _current_term(db: Session, institution_id: uuid.UUID) -> Term:
@@ -2086,7 +2090,7 @@ def _week_summary(monday: date, days: list[dict]) -> dict:
     return {
         "week_start": monday.isoformat(),
         "hours": hours,
-        "level": max((cell["level"] for cell in days), default="light", key=lambda level: {"light": 0, "moderate": 1, "heavy": 2, "overloaded": 3}[level]),
+        "level": max((cell["level"] for cell in days), default="light", key=LOAD_LEVELS.index),
         "deadlines": [task for cell in days for task in cell["tasks"]],
     }
 
@@ -2148,8 +2152,8 @@ class ClashRules:
 
     def limits_for(self, prefs: UserPreferences | None) -> tuple[float, float]:
         """The hours a student can take on per day and per week."""
-        daily = prefs.daily_available_hours if prefs else 4.0
-        weekly = prefs.available_hours_per_week if prefs else 20.0
+        daily = prefs.daily_available_hours if prefs else DEFAULT_DAILY_HOURS
+        weekly = prefs.available_hours_per_week if prefs else DEFAULT_WEEKLY_HOURS
         return min(daily * self.heavy_limit, self.daily_hours), min(weekly, self.weekly_hours)
 
     def clash(self, a: datetime, b: datetime) -> bool:
