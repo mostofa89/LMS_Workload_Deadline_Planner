@@ -1,3 +1,12 @@
+"""CONTROLLERS: the rules of the application (the C in MVC). Routes call these functions; models hold the data.
+
+The functions raise the errors in exceptions.py and return rows or plain dictionaries. In this order:
+sign-up, sign-in and account recovery, roles and administration, the workload heatmap (feature 12),
+deadline clashes (13) and the LMS import, project boards (19), and early warnings (22).
+
+`actor` is the signed-in caller (`views.schemas.Principal`), and `body` the checked request body.
+"""
+
 from __future__ import annotations
 
 import secrets

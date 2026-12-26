@@ -1,3 +1,5 @@
+"""The FastAPI application: start-up, CORS, routers and the handler for application errors."""
+
 from __future__ import annotations
 
 import logging

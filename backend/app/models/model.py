@@ -1,3 +1,5 @@
+"""MODELS: every database table (the M in MVC), in the order of the features that use them."""
+
 from __future__ import annotations
 
 import uuid

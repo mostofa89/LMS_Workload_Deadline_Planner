@@ -8,7 +8,7 @@ Set `SMTP_HOST` in `.env` to switch from simulated delivery to a real server:
                        and links can be followed locally. In production this logs a warning.
 
 Delivery never raises: a broken SMTP server must not turn a sign-up into a 500. Failures are
-logged (`email_delivery_failed`) and visible through GET /api/v1/admin/email/status.
+logged (`email_delivery_failed`) and recorded in the audit trail (`email.failed`).
 """
 
 from __future__ import annotations

@@ -40,8 +40,6 @@ ROLE_KEY_PREFIX: dict[str, str] = {
     "support": "SUP",
 }
 
-# Capabilities every built-in role carries, on top of any stored in `role_capabilities`.
-# auth.manage   recover other people's accounts: reset 2FA, sign them out, unlock them (Feature F1)
 CAPABILITY_CATALOG: dict[str, str] = {
     "auth.manage": "Recover accounts, reset 2FA, sign out or unlock users",
     "users.read": "View user profiles and directory",
@@ -84,6 +82,7 @@ SYSTEM_ROLES: dict[str, dict[str, Any]] = {
     "superadmin": {"name": "Super Administrator", "scope": "institution", "caps": sorted(KNOWN_CAPABILITIES)},
 }
 
+# Capabilities every built-in role carries, on top of any stored in `role_capabilities`.
 SYSTEM_ROLE_CAPABILITIES: dict[str, set[str]] = {
     key: set(spec["caps"]) for key, spec in SYSTEM_ROLES.items()
 }
