@@ -52,7 +52,8 @@ def bootstrap(db: Session, env: Mapping[str, str]) -> None:
         return row.id
 
     now = utcnow()
-    org = add(m.Institution(name="DeadlineX"))
+    # Anyone may join as a student. Staff need a key from an administrator.
+    org = add(m.Institution(name="DeadlineX", settings={"signup.student_key_required": False}))
     roles = controls.ensure_system_roles(db)
     users = {}
     for key, password in passwords.items():

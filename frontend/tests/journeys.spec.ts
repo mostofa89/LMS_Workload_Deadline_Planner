@@ -54,6 +54,26 @@ test("a new student signs up with a key from the admin, and a second person can'
   await expect(second.getByText("has reached its usage limit")).toBeVisible();
 });
 
+test("anyone joins as a student without a key where the institution allows it", async ({ page }) => {
+  const mail = `open.${unique()}@example.com`;
+  await page.goto("/signup");
+  await page.getByLabel("Institution", { exact: true }).selectOption({ label: "Northfield University" });
+  await expect(page.getByLabel("Student signup key")).toBeVisible();
+  await page.getByLabel("Institution", { exact: true }).selectOption({ label: "Riverton University" });
+  await expect(page.getByLabel("Student signup key")).toHaveCount(0);
+  await page.getByLabel("Full name").fill("New Person");
+  await page.getByLabel("Email", { exact: true }).fill(mail);
+  await page.getByLabel("Password (at least 12 characters)").fill("Good-Password-2026");
+  await page.getByLabel("Confirm password").fill("Good-Password-2026");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.waitForURL("**/verify-email**");
+  await page.getByLabel("Confirmation code").fill(await email(mail, /is (\d{6})/));
+  await page.getByRole("button", { name: "Confirm email" }).click();
+  await expect(page.getByText(/confirmed|verified/i).first()).toBeVisible();
+  await signIn(page, mail, "Good-Password-2026");
+  await expect(page).toHaveURL(/dashboard/);
+});
+
 test("wrong password shows a message, then the right one works", async ({ page }) => {
   await typeLogin(page, "student11", "not-my-password");
   await expect(page.locator("#password-error")).not.toBeEmpty();

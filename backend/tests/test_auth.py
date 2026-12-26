@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.controllers import security
+from app.controllers import controls, security
 from app.controllers.controls import issue_registration_key
 from app.models import AuthSession, User
 
@@ -62,6 +62,49 @@ def _csrf(client) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- sign-up and email verification
+
+
+def _join(client, institution_id, email="amara@uni.edu", **fields):
+    return client.post(f"{API}/signup", json={"full_name": "Amara Chen", "email": email, "password": PASSWORD,
+                                              "account_type": "student", "institution_id": str(institution_id), **fields})
+
+
+def _open(db, institution, **settings) -> None:
+    institution.settings = {"signup.student_key_required": False, **settings}
+    db.commit()
+
+
+def test_a_student_joins_without_a_key_only_if_the_institution_allows_it(client, db, institution):
+    refused = (400, "REGISTRATION_KEY_REQUIRED")
+    r = _join(client, institution.id)
+    assert (r.status_code, r.json()["code"]) == refused  # the default
+
+    _open(db, institution)
+    offered = client.get(f"{API}/signup/options").json()
+    assert offered["institutions"][0]["student_key_required"] is False and offered["email_confirmation"] is True
+    for r in (_join(client, institution.id, account_type="staff"),
+              _join(client, institution.id, account_type="staff", role_key="admin"),
+              _join(client, "00000000-0000-4000-8000-000000000000")):
+        assert (r.status_code, r.json()["code"]) == refused
+    assert not db.scalar(select(User.id))
+
+    assert _join(client, institution.id, role_key="superadmin").status_code == 202  # the role can't be chosen
+    grant = db.scalar(select(User)).roles[0]
+    assert (grant.role.key, grant.scope_type, grant.scope_id) == ("student", "self", None)
+    assert _login(client).json()["code"] == "EMAIL_NOT_VERIFIED"
+
+    _open(db, institution, **{"signup.student_open": False})
+    assert _join(client, institution.id, "ben@uni.edu").json()["code"] == "STUDENT_SIGNUP_CLOSED"
+
+
+def test_sign_ups_without_a_key_are_limited(client, db, institution, monkeypatch):
+    _open(db, institution)
+    monkeypatch.setattr(get_settings(), "login_free_attempts", 50)
+    tries = [_join(client, institution.id).status_code for _ in range(controls.OPEN_SIGNUPS_PER_EMAIL + 1)]
+    assert tries == [202] * controls.OPEN_SIGNUPS_PER_EMAIL + [429]  # every try sends this address an email
+
+    monkeypatch.setattr(controls, "OPEN_SIGNUPS_PER_HOUR", 2)
+    assert [_join(client, institution.id, f"{n}@uni.edu").status_code for n in "bcd"] == [202, 429, 429]
 
 
 def test_signup_assigns_role_and_requires_email_confirmation(client, db, institution):

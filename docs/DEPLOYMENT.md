@@ -17,14 +17,14 @@ Each database has its own keys, and a new one has no institution, users or keys.
 These steps work for the Docker service and for the Blueprint:
 
 1. In Render, open the API service → Environment. Check that `ENV` is `production` and that `DEMO_MODE` is `false` or not set.
-2. Add `BOOTSTRAP_ADMIN_EMAIL` (your own address) and `BOOTSTRAP_ADMIN_PASSWORD` (at least 20 characters, 10 of them different). Save and deploy. This creates the institution "DeadlineX" and the first administrator, only if the database is empty.
-3. Sign in on the website with that address and password. Open **Registration keys**, choose a role and press **Generate key**. Copy the key at once: it is shown one time. It works for one sign-up, for 14 days.
+2. Add `BOOTSTRAP_ADMIN_EMAIL` (your own address) and `BOOTSTRAP_ADMIN_PASSWORD` (at least 20 characters, 10 of them different). Save and deploy. This creates the institution "DeadlineX" and the first administrator, only if the database is empty. Anyone can then create a student account there without a key. To require a key again, see `signup.student_key_required` in the README.
+3. For staff accounts, sign in on the website with that address and password. Open **Registration keys**, choose a role and press **Generate key**. Copy the key at once: it is shown one time. It works for one sign-up, for 14 days.
 4. Remove both settings from Render again.
 
 New users must confirm their email address before they can sign in, so email has to work. Free Render services can't use SMTP. Choose one:
 
 - **Resend:** set `RESEND_API_KEY` and `EMAIL_FROM`. Writing to anyone but yourself needs your own domain, as in step 1 of the setup below.
-- **No email, only for a presentation with invented accounts:** set `REQUIRE_EMAIL_VERIFICATION` to `false`. Anyone with a key can then sign up with an address that isn't theirs, and password reset emails don't arrive. Also set `MFA_EMAIL_OTP_ENABLED` to `false`, so that roles with two-step verification go straight to setting up an authenticator app.
+- **No email, only for a presentation with invented accounts:** set `REQUIRE_EMAIL_VERIFICATION` to `false`. Anyone can then sign up with an address that isn't theirs, and password reset emails don't arrive. Also set `MFA_EMAIL_OTP_ENABLED` to `false`, so that roles with two-step verification go straight to setting up an authenticator app.
 
 ## Setup
 

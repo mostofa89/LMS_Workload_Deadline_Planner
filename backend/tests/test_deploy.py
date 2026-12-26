@@ -69,6 +69,10 @@ def test_the_first_admin_makes_a_key_and_a_student_signs_up(db, client):
     assert client.post("/api/v1/auth/signup", json=student).status_code == 202
     again = client.post("/api/v1/auth/signup", json=student | {"email": "second@uni.edu"})
     assert "usage limit" in again.json()["error"]  # keys from the page work once
+    anyone = student | {"email": "third@uni.edu", "registration_key": None,
+                        "institution_id": str(db.scalar(select(m.Institution.id)))}
+    assert client.post("/api/v1/auth/signup", json=anyone).status_code == 202
+    assert client.post("/api/v1/auth/signup", json=anyone | {"account_type": "staff"}).status_code == 400
 
 
 def test_render_start_twice(tmp_path):

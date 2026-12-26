@@ -1125,6 +1125,7 @@ def check_caps_known(caps: list[str] | set[str]) -> None:
 # Defaults for keys stored in `Institution.settings`.
 INSTITUTION_SETTING_DEFAULTS: dict[str, Any] = {
     "signup.student_open": True,
+    "signup.student_key_required": True,
     "signup.parent_open": True,
     "signup.student_email_domains": [],
     "workload.spread_days": 7,
@@ -2271,6 +2272,9 @@ SETTINGS_REGISTRY: dict[str, SettingDef] = {
     ),
     "signup.students_open": SettingDef(
         True, TypeAdapter(bool), "Students can create their own accounts (email confirmation required)."
+    ),
+    "signup.student_key_required": SettingDef(
+        True, TypeAdapter(bool), "Students need a registration key. If off, anyone can create a student account."
     ),
     "signup.guardians_open": SettingDef(
         True, TypeAdapter(bool), "Parents/guardians can sign up with a code issued by a student."

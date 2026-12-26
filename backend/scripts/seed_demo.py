@@ -77,7 +77,9 @@ def seed(db, password: str) -> None:
         return rows
 
     # ---- institutions and people: everyone belongs to the first institution
-    institutions = add([m.Institution(name=f"{PLACES[i % 10]} {KINDS[i // 10]}", domain=f"campus{i + 1}.example.com")
+    # Anyone may join the second one as a student; the others give out keys.
+    institutions = add([m.Institution(name=f"{PLACES[i % 10]} {KINDS[i // 10]}", domain=f"campus{i + 1}.example.com",
+                                      settings={"signup.student_key_required": False} if i == 1 else {})
                         for i in range(N)])
     home = institutions[0]
     password_hash = hash_password(password)

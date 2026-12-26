@@ -480,7 +480,7 @@ export const authApi = {
       accessToken = null;
     }
   },
-  signupOptions: () => get<{ institutions: { id: string; name: string; students_open: boolean; guardians_open: boolean; email_domains: string[] }[]; staff_roles: string[] }>("/auth/signup/options"),
+  signupOptions: () => get<{ institutions: { id: string; name: string; students_open: boolean; student_key_required: boolean; guardians_open: boolean; email_domains: string[] }[]; staff_roles: string[]; email_confirmation: boolean }>("/auth/signup/options"),
   signup: (body: Record<string, unknown>) => authPost<{ message: string }>("/auth/signup", body),
   verifyEmail: (token: string, newPassword?: string) =>
     authPost<{ message: string }>("/auth/email-verification/confirm", { token, new_password: newPassword || undefined }),

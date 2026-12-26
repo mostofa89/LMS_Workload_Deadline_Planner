@@ -289,6 +289,8 @@ KEY_MAX_USES, KEY_MAX_DAYS, INVITE_MAX_DAYS = 500, 90, 30
 TOTP_STEP_SECONDS = 30
 OTP_RESEND_SECONDS = 30
 GUESSES_PER_IP = 50  # wrong sign-up or confirmation codes before a lockout
+OPEN_SIGNUPS_PER_EMAIL = 5  # sign-ups without a key for one address before a lockout
+OPEN_SIGNUPS_PER_HOUR = 100  # new accounts in one institution before sign-ups without a key have to wait
 GUESSES_PER_EMAIL = 10
 EMAIL_REQUEST_LIMIT = 5  # emails per address before a wait
 
@@ -394,7 +396,8 @@ def _record_admin(
 # Self Sign-up (Owner: Member 1).
 #
 # Who can sign up (everyone confirms their email before they can sign in):
-#   student          with a student registration key, if the institution allows student sign-up
+#   student          with a student registration key, if the institution allows student sign-up; without one if
+#                    the institution turned `signup.student_key_required` off
 #   staff roles      with a registration key for that role; the key fixes institution, role and scope
 #   parent/guardian  with a code a student created (links them to that student)
 #
@@ -431,12 +434,14 @@ def signup_options(db: Session) -> dict[str, Any]:
                 "id": str(inst.id),
                 "name": inst.name,
                 "students_open": bool(institution_setting(db, inst.id, "signup.student_open")),
+                "student_key_required": bool(institution_setting(db, inst.id, "signup.student_key_required")),
                 "guardians_open": bool(institution_setting(db, inst.id, "signup.parent_open")),
                 "email_domains": list(institution_setting(db, inst.id, "signup.student_email_domains") or []),
             }
             for inst in institutions
         ],
         "staff_roles": sorted(role for role in SIGNUP_KEY_ROLES if role != "student"),
+        "email_confirmation": get_settings().require_email_verification,
     }
 
 
@@ -550,7 +555,7 @@ def _signup_details(
     """What the audit record of a sign-up keeps besides who and when."""
     return {
         "account_type": account_type,
-        "role": key_row.role_key if key_row else "parent",
+        "role": key_row.role_key if key_row else account_type,
         "registration_key_id": str(key_row.id) if key_row else None,
         "guardian_invite_id": str(invite.id) if invite else None,
         "sso_provider": identity.provider if identity else None,
@@ -560,7 +565,10 @@ def _signup_details(
 def _redeem_signup_code(
     db: Session, profile: SignupProfile, email: str, ip: str | None, now: datetime
 ) -> tuple[RegistrationKey | None, GuardianInvite | None, uuid.UUID | None]:
-    """The registration key or the guardian invite (the other is None), and the institution it is for."""
+    """The registration key or the guardian invite (the other is None), and the institution it is for.
+    Both are None for a student who may join without a key."""
+    if profile.account_type == "student" and not profile.registration_key:
+        return None, None, _join_without_key(db, profile.institution_id, email, now)
     guess_keys = [("signupcode:" + (ip or "unknown")[:60], GUESSES_PER_IP)]
     security.check_throttle(db, guess_keys, now)
     if profile.account_type in ("student", "staff"):
@@ -593,6 +601,24 @@ def _check_student_signup(db: Session, inst_id: uuid.UUID, email: str) -> None:
             "Use your institution email address (" + ", ".join("@" + d for d in domains) + ").",
             code="EMAIL_DOMAIN_NOT_ALLOWED",
         )
+
+
+def _join_without_key(db: Session, inst_id: uuid.UUID | None, email: str, now: datetime) -> uuid.UUID:
+    """The institution, if anyone may join it as a student. Limited for each address, because every try sends it an
+    email, and for the whole institution, because nothing else stops a script."""
+    inst = db.get(Institution, inst_id) if inst_id else None
+    if inst is None or inst.status != "active" or institution_setting(db, inst.id, "signup.student_key_required"):
+        raise ValidationFailed("Enter the registration key from your institution.",
+                               code="REGISTRATION_KEY_REQUIRED")
+    _check_student_signup(db, inst.id, email)
+    tries = [("opensignup:" + token_digest(email)[:60], OPEN_SIGNUPS_PER_EMAIL)]
+    security.check_throttle(db, tries, now)
+    security.register_failure(db, tries, now)
+    recent = db.scalar(select(func.count()).select_from(User).where(
+        User.institution_id == inst.id, User.created_at > now - timedelta(hours=1)))
+    if recent >= OPEN_SIGNUPS_PER_HOUR:
+        raise TooManyRequests("Too many people are signing up right now. Try again in an hour.")
+    return inst.id
 
 
 def _redeem_registration_key(
@@ -687,7 +713,8 @@ def _grant_signup_role(db: Session, user: User, account_type: str, key_row: Regi
             ("self", None) if account_type == "student" else (key_row.scope_type, key_row.scope_id)
         )
     else:
-        role_key, scope_type, scope_id = "parent", "institution", None
+        role_key, scope_id = account_type, None
+        scope_type = "self" if account_type == "student" else "institution"
     role = get_role(db, user.institution_id, role_key)
     db.add(UserRole(user_id=user.id, role_id=role.id, scope_type=scope_type, scope_id=scope_id))
     db.flush()

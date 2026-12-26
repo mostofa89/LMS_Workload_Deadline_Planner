@@ -168,6 +168,8 @@ Student:
 }
 ```
 
+An institution can let anyone join as a student: set `signup.student_key_required` to `false` with `PUT /api/v1/admin/settings/signup.student_key_required` and `{"value": false}`. Students then send `institution_id` instead of `registration_key`. Staff always need a key. These signups are limited to 5 for each address in 15 minutes, and stop for a while when an institution gets 100 new accounts in an hour.
+
 Staff (`role_key` is optional: the role comes from the key. If you send it, it must match, or you get `ROLE_KEY_MISMATCH`):
 
 ```json
@@ -200,7 +202,7 @@ Every successful signup answers `202` with the same message, including when the 
 | Code | Meaning |
 | --- | --- |
 | `SIGNUP_REJECTED` | The key isn't in this database, or it's expired, revoked or used up |
-| `REGISTRATION_KEY_REQUIRED` | No `registration_key` was sent for a student or staff signup |
+| `REGISTRATION_KEY_REQUIRED` | No `registration_key` was sent for a staff signup, or for a student signup at an institution that requires one |
 | `ROLE_KEY_MISMATCH` | `role_key` doesn't match the key's role, or `role_key` is missing for staff |
 | `WEAK_PASSWORD` | The password doesn't meet the strength rules |
 | `INSTITUTION_MISMATCH` | `institution_id` was sent and doesn't match the key's institution |

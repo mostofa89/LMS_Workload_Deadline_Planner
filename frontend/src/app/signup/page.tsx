@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { BadgeCheck } from "lucide-react";
+import { toast } from "sonner";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { authApi, errorMessage } from "@/lib/api";
@@ -19,8 +20,9 @@ import { clearPendingSsoSignup, PROVIDER_NAMES, readPendingSsoSignup, type Pendi
 
 // ============================================================
 // Sign-up (POST /api/v1/auth/signup). Students choose their institution (if it allows self
-// sign-up), parents/guardians use the code a student gave them, staff use a registration key
-// from an administrator. Every account confirms its email before signing in.
+// sign-up) and enter its key, unless anyone may join. Parents/guardians use the code a student gave
+// them, staff use a registration key from an administrator. Every account confirms its email before
+// signing in, unless the site has that turned off.
 //
 // Sign up with Google or Apple (POST /api/v1/auth/signup/sso): after the provider verifies the person,
 // they land here with the email fixed and no password to choose. The key or code is still required.
@@ -64,22 +66,26 @@ export default function SignupPage() {
 
   const institutions = (options.data?.institutions ?? []).filter((i) => (type === "student" ? i.students_open : true));
 
+  const institution = form.institution || (institutions.length === 1 ? institutions[0].id : "");
+  const needsCode = type !== "student" || (institutions.find((i) => i.id === institution)?.student_key_required ?? false);
+  const confirmsEmail = options.data?.email_confirmation ?? true;
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     if (form.name.trim().length < 2) return setError("Enter your full name.");
     if (!sso && form.password.length < 12) return setError("Use at least 12 characters for your password.");
     if (!sso && form.password !== form.confirm) return setError("The passwords don't match.");
-    if (type === "student" && !form.institution) return setError("Choose your institution.");
-    if (!form.code.trim()) return setError(type === "staff" ? "Enter your registration key." : type === "student" ? "Enter your student signup key." : "Enter the invite code.");
+    if (type === "student" && !institution) return setError("Choose your institution.");
+    if (needsCode && !form.code.trim()) return setError(type === "staff" ? "Enter your registration key." : type === "student" ? "Enter your student signup key." : "Enter the invite code.");
     if (type === "staff" && !form.role) return setError("Choose the role assigned to your registration key.");
     setLoading(true);
     const common = {
       account_type: type,
       full_name: form.name.trim(),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
-      ...(type === "student" ? { institution_id: form.institution } : {}),
-      ...(type === "staff" || type === "student" ? { registration_key: form.code.trim() } : {}),
+      ...(type === "student" ? { institution_id: institution } : {}),
+      ...(needsCode && type !== "parent" ? { registration_key: form.code.trim() } : {}),
       ...(type === "staff" ? { role_key: form.role } : {}),
       ...(type === "student" ? { role_key: "student" } : {}),
       ...(type === "parent" ? { guardian_code: form.code.trim() } : {}),
@@ -93,7 +99,12 @@ export default function SignupPage() {
       }
       const email = form.email.trim().toLowerCase();
       await authApi.signup({ ...common, email, password: form.password });
-      router.push(`/verify-email?email=${encodeURIComponent(email)}`); // enter the emailed code there
+      if (confirmsEmail) {
+        router.push(`/verify-email?email=${encodeURIComponent(email)}`); // enter the emailed code there
+      } else {
+        toast.success("Your account is ready", { description: "Sign in with your email and password." });
+        router.push("/login");
+      }
     } catch (err) {
       setError(errorMessage(err, "Sign-up failed."));
     } finally {
@@ -104,7 +115,7 @@ export default function SignupPage() {
   return (
     <AuthShell
       title="Create your account"
-      subtitle={sso ? "One more step: enter your signup key or invite code." : "Use your signup key, then confirm your email."}
+      subtitle={sso ? "One more step: finish your account." : `${needsCode ? "Use your signup key" : "Enter your details"}${confirmsEmail ? ", then confirm your email." : "."}`}
       back={{ href: "/login", label: "Back to sign in" }}
       footer={[{ href: "/", label: "Home" }, { href: "/#faq", label: "Help" }, { href: "/login", label: "Sign in" }]}
     >
@@ -139,13 +150,13 @@ export default function SignupPage() {
             <div className={a.field}>
               <label htmlFor="r-inst" className={a.label}>Institution</label>
               <div className={a.control}>
-                <select id="r-inst" value={form.institution} onChange={set("institution")} className={cn(a.input, a.inputPlain)}>
+                <select id="r-inst" value={institution} onChange={set("institution")} className={cn(a.input, a.inputPlain)}>
                   <option value="">{options.isLoading ? "Loading…" : institutions.length ? "Choose…" : "No institution allows student sign-up"}</option>
                   {institutions.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
                 </select>
               </div>
             </div>
-            <AuthField id="r-code" label="Student signup key" value={form.code} onChange={set("code")} autoComplete="off" className="font-mono" />
+            {needsCode && <AuthField id="r-code" label="Student signup key" value={form.code} onChange={set("code")} autoComplete="off" className="font-mono" />}
           </>
         ) : (
           <>
