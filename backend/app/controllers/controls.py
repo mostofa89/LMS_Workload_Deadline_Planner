@@ -1819,28 +1819,17 @@ def _enrolled_sections(actor: Any):
     )
 
 
-def _visible_sections(db: Session, actor: Any) -> tuple[set[uuid.UUID], bool]:
-    """Return readable section IDs and whether the caller is a student looking at self."""
-    if actor.institution_id is None:
-        raise PermissionDenied()
-    if "student" in actor.roles:
-        return set(db.scalars(_enrolled_sections(actor))), True
-    if "courses.read" not in actor.capabilities:
-        raise PermissionDenied()
-
-    grants = list(
-        db.execute(
-            select(UserRole.scope_type, UserRole.scope_id, Role.key)
-            .join(Role, Role.id == UserRole.role_id)
-            .where(UserRole.user_id == actor.id)
-        )
-    )
-    section_ids = {scope_id for scope_type, scope_id, _ in grants if scope_type == "section" and scope_id}
-    program_ids = {scope_id for scope_type, scope_id, _ in grants if scope_type == "program" and scope_id}
-    department_ids = {scope_id for scope_type, scope_id, _ in grants if scope_type == "department" and scope_id}
-    institution_wide = bool(set(actor.roles) & {"admin", "superadmin", "registrar"}) or any(
-        scope_type == "institution" for scope_type, _, _ in grants
-    )
+def _granted_sections(db: Session, actor: Any) -> set[uuid.UUID]:
+    """The institution's sections that the caller's role grants reach."""
+    scopes: dict[str, set[uuid.UUID]] = defaultdict(set)
+    for scope_type, scope_id in db.execute(
+        select(UserRole.scope_type, UserRole.scope_id)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(UserRole.user_id == actor.id)
+    ):
+        scopes[scope_type].add(scope_id)
+    institution_wide = "institution" in scopes or bool(set(actor.roles) & {"admin", "superadmin", "registrar"})
+    section_ids, program_ids, department_ids = (scopes[kind] - {None} for kind in ("section", "program", "department"))
     if department_ids:
         program_ids.update(
             db.scalars(select(Program.id).where(Program.department_id.in_(department_ids)))
@@ -1855,6 +1844,18 @@ def _visible_sections(db: Session, actor: Any) -> tuple[set[uuid.UUID], bool]:
         section_ids = set(
             db.scalars(_institution_sections(actor.institution_id).where(Section.id.in_(section_ids)))
         )
+    return section_ids
+
+
+def _visible_sections(db: Session, actor: Any) -> tuple[set[uuid.UUID], bool]:
+    """Return readable section IDs and whether the caller is a student looking at self."""
+    if actor.institution_id is None:
+        raise PermissionDenied()
+    if "student" in actor.roles:
+        return set(db.scalars(_enrolled_sections(actor))), True
+    if "courses.read" not in actor.capabilities:
+        raise PermissionDenied()
+    section_ids = _granted_sections(db, actor)
     if not section_ids:
         raise PermissionDenied()
     return section_ids, False
