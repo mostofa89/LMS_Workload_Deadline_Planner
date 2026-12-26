@@ -970,16 +970,19 @@ def _verify_code_digest(token_id: uuid.UUID, code: str) -> str:
     return token_digest(f"verifycode:{token_id}:{code}")
 
 
+def _use_up_tokens(
+    db: Session, model: type[EmailVerificationToken] | type[PasswordResetToken], user_id: uuid.UUID, now: datetime
+) -> None:
+    """The links already emailed to this user stop working."""
+    db.execute(update(model).where(model.user_id == user_id, model.used_at.is_(None)).values(used_at=now))
+
+
 def issue_email_verification(db: Session, user: User) -> None:
     """Sends a single-use link and a 6-digit code (both hashed at rest, expiring). Earlier unused ones
     stop working. The caller commits."""
     settings = get_settings()
     now = utcnow()
-    db.execute(
-        update(EmailVerificationToken)
-        .where(EmailVerificationToken.user_id == user.id, EmailVerificationToken.used_at.is_(None))
-        .values(used_at=now)
-    )
+    _use_up_tokens(db, EmailVerificationToken, user.id, now)
     raw = new_token(32)
     token = EmailVerificationToken(
         user_id=user.id,
@@ -1110,9 +1113,7 @@ def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | N
                        code="RESET_LINK_INVALID", status_code=400)
     _require_strong_password(new_password, user.email)
     # Every outstanding reset link for this user stops working.
-    db.execute(update(PasswordResetToken)
-               .where(PasswordResetToken.user_id == user.id, PasswordResetToken.used_at.is_(None))
-               .values(used_at=now))
+    _use_up_tokens(db, PasswordResetToken, user.id, now)
     user.password_hash = hash_password(new_password)
     user.password_changed_at = now
     user.email_verified_at = user.email_verified_at or now  # the link arrived in their inbox
