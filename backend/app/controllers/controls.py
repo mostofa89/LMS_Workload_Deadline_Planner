@@ -2328,11 +2328,9 @@ def _peak_ratios(task: dict, moved_to: date, load: TermLoad) -> tuple[float, flo
     for student_id in task["members"]:
         daily_limit, weekly_limit = load.limits[student_id]
         for day in proposed_days if daily_limit > 0 else ():
-            projected = load.daily.get((student_id, day), 0.0)
             # Remove this task's current contribution before placing its proposed date.
-            if day in current_days:
-                projected -= daily_hours
-            daily_peak = max(daily_peak, (projected + daily_hours) / daily_limit)
+            other_hours = load.daily.get((student_id, day), 0.0) - (daily_hours if day in current_days else 0.0)
+            daily_peak = max(daily_peak, (other_hours + daily_hours) / daily_limit)
         for monday, change in weekly_change.items() if weekly_limit > 0 else ():
             weekly_peak = max(weekly_peak, (load.weekly.get((student_id, monday), 0.0) + change) / weekly_limit)
     return daily_peak, weekly_peak
@@ -2377,14 +2375,13 @@ def _overload_alerts(load: TermLoad, tasks_by_day: dict[date, list[dict]]) -> li
 
 def _add_suggestions(alerts: list[dict], tasks: list[dict], load: TermLoad) -> None:
     """Gives clashes and overloaded tasks concrete lower-load dates within the configured window."""
-    affected_ids = {assessment_id for alert in alerts for assessment_id in alert["assessment_ids"]}
     for task in tasks:
-        if task["id"] not in affected_ids:
+        task_alerts = [alert for alert in alerts if task["id"] in alert["assessment_ids"]]
+        if not task_alerts:
             continue
         suggestion = _suggest_date(task, load)
-        for alert in alerts:
-            if task["id"] in alert["assessment_ids"]:
-                alert.setdefault("suggestions", {})[task["id"]] = suggestion
+        for alert in task_alerts:
+            alert.setdefault("suggestions", {})[task["id"]] = suggestion
 
 
 def _deadline_analysis(
