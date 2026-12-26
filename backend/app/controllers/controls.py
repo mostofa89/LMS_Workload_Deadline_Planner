@@ -103,6 +103,8 @@ from app.models import (
 )
 
 ASSESSMENT_TYPES = ("exam", "project", "presentation", "assignment", "quiz", "lab")
+DEFAULT_DAILY_HOURS, DEFAULT_WEEKLY_HOURS = 4.0, 20.0  # for students who haven't set their available hours
+MAX_INTENSITY = 1.5  # where the heatmap's colour scale ends
 RECOVERY_CODE_COUNT = 10
 KEY_MAX_USES, KEY_MAX_DAYS, INVITE_MAX_DAYS = 500, 90, 30
 TOTP_STEP_SECONDS = 30
@@ -1928,69 +1930,95 @@ def _section_members(
     return members_by_section, prefs_by_student
 
 
-def _spread_effort(
-    rows: Any, section_students: dict[uuid.UUID, set[uuid.UUID]], days: list[date], spread: int, tz: Any
-) -> tuple[dict[date, dict[uuid.UUID, float]], dict[date, dict[uuid.UUID, dict]]]:
+@dataclass(frozen=True)
+class Cohort:
+    """Whose workload a heatmap shows, and the settings it is measured with."""
+
+    members_by_section: dict[uuid.UUID, set[uuid.UUID]]
+    prefs_by_student: dict[uuid.UUID, UserPreferences | None]
+    self_only: bool
+    settings: dict
+    tz: tzinfo
+
+
+@dataclass(frozen=True)
+class DailyEffort:
     """Hours per day and student, and the tasks of each day."""
-    hours_by_day: dict[date, dict[uuid.UUID, float]] = defaultdict(lambda: defaultdict(float))
-    task_days: dict[date, dict[uuid.UUID, dict]] = defaultdict(dict)
+
+    hours: dict[date, dict[uuid.UUID, float]] = field(default_factory=lambda: defaultdict(lambda: defaultdict(float)))
+    tasks: dict[date, dict[uuid.UUID, dict]] = field(default_factory=lambda: defaultdict(dict))
+
+
+def _spread_effort(rows: Any, days: list[date], cohort: Cohort) -> DailyEffort:
+    """Spreads each assessment's estimated hours over the study days before its deadline."""
+    spread = _spread_days(cohort.settings)
+    effort = DailyEffort()
     task_students: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
     task_rows: dict[uuid.UUID, tuple[Assessment, Course]] = {}
     for assessment, course, section_id in rows:
         task_rows[assessment.id] = (assessment, course)
-        task_students[assessment.id].update(section_students.get(section_id, set()))
+        task_students[assessment.id].update(cohort.members_by_section.get(section_id, set()))
 
     for assessment_id, (assessment, course) in task_rows.items():
         members = task_students[assessment_id]
-        member_count = max(1, len(members))
         due = as_utc(assessment.due_at)
-        assert due is not None
-        due_day = due.astimezone(tz).date()
         daily_each = max(0.0, float(assessment.estimated_hours or 0.0)) / spread
         task = {
             "id": str(assessment.id),
             "title": assessment.title,
             "course_code": course.code,
             "course_title": course.title,
-            "hours": round(daily_each * member_count, 2),
+            "hours": round(daily_each * max(1, len(members)), 2),
             "hours_per_student": round(daily_each, 2),
             "due_at": due.isoformat(),
         }
-        for day in _study_days(due_day, spread, days[0], days[-1]):
+        for day in _study_days(due.astimezone(cohort.tz).date(), spread, days[0], days[-1]):
             for student_id in members:
-                hours_by_day[day][student_id] += daily_each
-            task_days[day][assessment_id] = task
-    return hours_by_day, task_days
+                effort.hours[day][student_id] += daily_each
+            effort.tasks[day][assessment_id] = task
+    return effort
 
 
-def _day_summary(
-    day: date,
-    tasks: Any,
-    total: float,
-    students: dict[uuid.UUID, UserPreferences | None],
-    settings: dict,
-    self_only: bool,
-) -> dict:
-    tasks = sorted(tasks, key=lambda task: (task["course_code"], task["title"]))
+def _add_cards(effort: DailyEffort, cards: Any, cohort: Cohort) -> None:
+    """Cards contribute once on their deadline. Other team members see the milestone
+    without inheriting the assignee's estimated hours."""
+    for card, board, course in cards:
+        due = as_utc(card.due_at)
+        day = due.astimezone(cohort.tz).date()
+        assigned = card.assignee_id in cohort.members_by_section[board.section_id]
+        hours = card.estimated_hours if assigned else 0.0
+        if assigned:
+            effort.hours[day][card.assignee_id] += hours
+        effort.tasks[day][card.id] = {
+            "id": str(card.id), "type": "project_card", "board_id": str(board.id),
+            "title": card.title, "course_code": course.code, "course_title": course.title,
+            "hours": hours, "hours_per_student": hours, "due_at": due.isoformat(),
+        }
+
+
+def _day_summary(day: date, effort: DailyEffort, cohort: Cohort) -> dict:
+    tasks = sorted(effort.tasks[day].values(), key=lambda task: (task["course_code"], task["title"]))
+    total = sum(effort.hours[day].values())
+    student_count = len(cohort.prefs_by_student)
     available = sum(
-        max(0.0, float(prefs.daily_available_hours or 0.0)) if prefs else 4.0
-        for prefs in students.values()
-    ) or (4.0 if self_only else 0.0)
+        max(0.0, float(prefs.daily_available_hours or 0.0)) if prefs else DEFAULT_DAILY_HOURS
+        for prefs in cohort.prefs_by_student.values()
+    ) or (DEFAULT_DAILY_HOURS if cohort.self_only else 0.0)
     ratio = total / available if available else 0.0
-    mean = total / max(1, len(students))
+    mean = total / max(1, student_count)
     return {
         "date": day.isoformat(),
         "day": day.strftime("%A"),
-        "hours": round(mean if not self_only else total, 2),
+        "hours": round(total if cohort.self_only else mean, 2),
         "combined_hours": round(total, 2),
         "assignments": len(tasks),
         "deadlines": [task["title"] for task in tasks],
         "courses": sorted({task["course_code"] for task in tasks}),
         "tasks": tasks,
-        "students": len(students),
+        "students": student_count,
         "ratio": round(ratio, 3),
-        "intensity": round(min(ratio / _heavy_limit(settings), 1.5), 3),
-        "level": _load_level(ratio, settings),
+        "intensity": round(min(ratio / _heavy_limit(cohort.settings), MAX_INTENSITY), 3),
+        "level": _load_level(ratio, cohort.settings),
     }
 
 
@@ -1999,44 +2027,25 @@ def _cells(db: Session, actor: Any, days: list[date], sections: set[uuid.UUID], 
         return []
     user = _caller(db, actor)
     tz = _zone(user)
-    first, last = days[0], days[-1]
     settings = institution_settings(db, actor.institution_id)
-    spread = _spread_days(settings)
+    members, prefs = _section_members(db, actor.institution_id, sections, actor.id if self_only else None)
+    if self_only and user.id not in prefs:
+        prefs[user.id] = user.preferences
+    cohort = Cohort(members, prefs, self_only, settings, tz)
 
-    section_students, students = _section_members(db, actor.institution_id, sections, actor.id if self_only else None)
-    if self_only and user.id not in students:
-        students[user.id] = user.preferences
-
-    local_start, local_end = _day_start(first, tz), _day_start(last + timedelta(days=1), tz)
+    first, end = _day_start(days[0], tz), _day_start(days[-1] + timedelta(days=1), tz)
     # Effort spreads backward, so later deadlines can contribute to the visible days.
-    effort_end = _day_start(last + timedelta(days=spread), tz)
-    rows = db.execute(
+    effort_end = _day_start(days[-1] + timedelta(days=_spread_days(settings)), tz)
+    assessments = db.execute(
         _published_assessments(actor.institution_id).where(
-            AssessmentSection.section_id.in_(sections), Assessment.due_at >= local_start, Assessment.due_at < effort_end
+            AssessmentSection.section_id.in_(sections), Assessment.due_at >= first, Assessment.due_at < effort_end
         )
     ).all()
-
-    hours_by_day, task_days = _spread_effort(rows, section_students, days, spread, tz)
-
-    # Cards contribute once on their deadline. Other team members see the milestone
-    # without inheriting the assignee's estimated hours.
-    for card, board, course, done in _scheduled_cards(db, actor, local_start, local_end):
-        if board.section_id not in sections or done:
-            continue
-        due = as_utc(card.due_at)
-        day = due.astimezone(tz).date()
-        assigned = card.assignee_id in section_students[board.section_id]
-        hours = card.estimated_hours if assigned else 0.0
-        if assigned:
-            hours_by_day[day][card.assignee_id] += hours
-        task_days[day][card.id] = {
-            "id": str(card.id), "type": "project_card", "board_id": str(board.id),
-            "title": card.title, "course_code": course.code, "course_title": course.title,
-            "hours": hours, "hours_per_student": hours, "due_at": due.isoformat(),
-        }
-
-    return [_day_summary(day, task_days[day].values(), sum(hours_by_day[day].values()), students, settings, self_only)
-            for day in days]
+    effort = _spread_effort(assessments, days, cohort)
+    cards = _scheduled_cards(db, actor, first, end)
+    _add_cards(effort, [(card, board, course) for card, board, course, done in cards
+                        if board.section_id in sections and not done], cohort)
+    return [_day_summary(day, effort, cohort) for day in days]
 
 
 def heatmap_cells(db: Session, actor: Any, weeks: int = 4, start: date | None = None) -> dict:
