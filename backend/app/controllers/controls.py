@@ -3052,17 +3052,23 @@ def _new_observations(observations: list) -> dict[tuple[str, str, str], Any]:
     return incoming
 
 
-def import_progress(db: Session, p: Any, body: Any) -> dict:
-    """Replace complete observations atomically. Older snapshots cannot roll back corrections."""
-    _warning_admin(p, "courses.write")
-    incoming = _new_observations(body.observations)
+def _match_observations(db: Session, p: Any, term_id: uuid.UUID, incoming: dict) -> dict[tuple, tuple]:
+    """Each observation's student ID, assessment ID and deadline."""
     emails, courses, external_ids = map(set, zip(*incoming))
-    stmt = _roster_assessments(_warning_roster(p.institution_id, body.term_id)).with_only_columns(
+    stmt = _roster_assessments(_warning_roster(p.institution_id, term_id)).with_only_columns(
         User.id, User.email, Course.code, Assessment.id, Assessment.external_id, Assessment.due_at
     ).where(User.email.in_(emails), Course.code.in_(courses), Assessment.external_id.in_(external_ids))
     matches = {(email, code, ext): (sid, aid, due) for sid, email, code, aid, ext, due in db.execute(stmt)}
     if incoming.keys() - matches.keys():
         raise ValidationFailed("Check term, student enrollment and published assessment identifiers.")
+    return matches
+
+
+def import_progress(db: Session, p: Any, body: Any) -> dict:
+    """Replace complete observations atomically. Older snapshots cannot roll back corrections."""
+    _warning_admin(p, "courses.write")
+    incoming = _new_observations(body.observations)
+    matches = _match_observations(db, p, body.term_id, incoming)
     existing = {(row.student_id, row.assessment_id): row for row in db.scalars(
         select(AssessmentProgress).where(
             AssessmentProgress.student_id.in_({v[0] for v in matches.values()}),
