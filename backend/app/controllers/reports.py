@@ -171,7 +171,7 @@ def build_section_submissions_xlsx(
     db: Session, section_id: uuid.UUID, p: Principal
 ) -> tuple[bytes, str]:
     section = db.get(Section, section_id)
-    if not section:
+    if not section or section.institution_id != p.institution_id:
         raise NotFound("Section not found.")
     _require_section_staff(db, section, p)
 

@@ -7,12 +7,6 @@ from app.models import GuardianLink
 from tests.coursework.conftest import COMMUNITY, COURSES, DASHBOARD, REPORTS, WORK, ahead
 
 
-def test_staff_of_another_institution_get_in(campus, call):
-    """Section reports never compare the institution."""
-    stranger = campus.stranger
-    call(stranger, "GET", f"{REPORTS}/sections/{campus.section['id']}/submissions.xlsx", 200)
-
-
 def test_an_instructor_of_another_section_grades_and_deletes(campus, call):
     from tests.coursework.test_extensions import submit
 

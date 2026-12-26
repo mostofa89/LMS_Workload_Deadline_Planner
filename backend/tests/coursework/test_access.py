@@ -73,3 +73,7 @@ def test_announcements_of_another_institution(campus, call, account, other_insti
              json={"title": kind, "body": "Hi", "scope_type": kind, "scope_id": key})
     assert [a["title"] for a in call(campus.sam, "GET", f"{COMMUNITY}/announcements", 200)] == [
         "program", "section", "course", "Exam"]
+
+
+def test_the_section_report_of_another_institution(campus, call, outsider):
+    refused(call, outsider, ("GET", f"{REPORTS}/sections/{campus.section['id']}/submissions.xlsx", None))
