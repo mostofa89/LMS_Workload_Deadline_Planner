@@ -43,6 +43,7 @@ from app.controllers.roles import (
     grant_role,
     institution_setting,
     institution_settings,
+    is_admin,
     role_prefix,
     setting_value,
     user_role_keys,
@@ -2449,7 +2450,7 @@ def scan_institution_deadlines(db: Session, institution_id: uuid.UUID) -> dict:
 
 def _require_admin(actor: Any, capability: str) -> None:
     """For work on the institution's records: an administrator who holds the capability."""
-    if not (actor.institution_id and capability in actor.capabilities and {"admin", "superadmin"} & set(actor.roles)):
+    if not (actor.institution_id and capability in actor.capabilities and is_admin(actor)):
         raise PermissionDenied()
 
 

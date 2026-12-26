@@ -157,6 +157,10 @@ def role_capabilities(role: Role) -> set[str]:
     return {c.capability for c in role.capabilities} | SYSTEM_ROLE_CAPABILITIES.get(role.key, set())
 
 
+def is_admin(actor: Any) -> bool:
+    return not {"admin", "superadmin"}.isdisjoint(actor.roles)
+
+
 def user_capabilities(db: Session, user: User) -> set[str]:
     overrides: dict[str, dict[str, bool]] = {}
     if user.institution_id is not None:

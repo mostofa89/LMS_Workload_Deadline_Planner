@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.controllers import controls, sso
 from app.controllers.exceptions import NotAuthenticated, PermissionDenied
-from app.controllers.roles import CAPABILITY_CATALOG, role_capabilities, user_role_keys
+from app.controllers.roles import CAPABILITY_CATALOG, is_admin, role_capabilities, user_role_keys
 from app.database import get_db
 from app.models import RegistrationKey, Role, User
 from app.views import schemas
@@ -79,7 +79,7 @@ def workload_clashes(
 @workload_router.post("/clashes/scan")
 def workload_scan_clashes(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> dict:
     """Run and save a whole-institution scan for active and upcoming terms."""
-    if p.institution_id is None or not (set(p.roles) & {"admin", "superadmin"}):
+    if p.institution_id is None or not is_admin(p):
         raise PermissionDenied()
     try:
         result = controls.scan_institution_deadlines(db, p.institution_id)
