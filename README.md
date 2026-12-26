@@ -1,53 +1,74 @@
-# LMS Workload & Deadline Planner
+# DeadlineX
 
-FastAPI + PostgreSQL backend for the LMS Workload & Deadline Planner.
+An academic workload and deadline planner: a FastAPI + PostgreSQL API in `backend/` and a Next.js website in `frontend/`.
 
-## Backend layout
+## Layout
 
-The application code is organized into three layers under `backend/app/`. `main.py`, `config.py` and `database.py` sit directly under it.
-
-| Path | What it holds |
+| Path in `backend/` | What it holds |
 | --- | --- |
-| `models/model.py` | Every SQLAlchemy model |
-| `controllers/controls.py` | Sign-up, authentication, workload imports, heatmaps, deadline checks and date suggestions |
-| `views/routes.py` | Authentication, administration and workload HTTP routes |
-| `worker.py` | Schedules daily deadline scans for all institutions |
-| `views/schemas.py` | Request and response bodies |
-| `views/helpers.py` | View helpers: the signed-in caller (`get_principal`), client IP, session and CSRF cookies |
-| `controllers/sso.py` | Helper: Google / Apple sign-in protocol (consent URL, code exchange, ID-token checks) |
-| `controllers/roles.py` | Helper: roles, capabilities, signup roles and key prefixes, per-institution settings |
-| `controllers/throttle.py` | Helper: failure throttling and lockout |
-| `controllers/security.py` | Helper: password hashing, token digests, JWTs, encryption (no database access) |
-| `controllers/notifications.py` | Helper: transactional email (simulated until a provider is added) |
-| `controllers/audit.py` | Helper: audit records |
-| `controllers/exceptions.py` | Helper: error classes and shared error responses |
-| `controllers/formatting.py` | Helper: text (normalising emails and codes) |
-| `backend/tests/` | Tests (run with `cd backend && pytest`) |
+| `app/main.py`, `config.py`, `database.py` | The application, its settings and the database connection |
+| `app/models/models.py` | Every SQLAlchemy model |
+| `app/controllers/controls.py` | Sign-up, sign-in, workload imports, heatmaps, deadline checks and early warnings |
+| `app/controllers/security.py` | Errors, passwords and tokens, roles and permissions, settings, emails, audit records |
+| `app/controllers/*.py` | One file per area: assessments, courses, calendar, dashboard, balancing, community, analytics, predictions, administration |
+| `app/views/routes.py`, `views.py`, `schemas.py` | The addresses, the functions behind them, and the request and response bodies |
+| `app/worker.py`, `jobs.py` | Nightly scans, reminders and other background jobs |
+| `migrations/`, `scripts/`, `tests/` | Database changes, sample data and training scripts, tests |
 
-## Quick start
+In `frontend/`, `src/app/` holds the pages, `src/components/` their parts, `src/lib/` the API client and `tests/` the browser tests.
+
+## Run it
+
+You need Python 3.12 or newer, Node.js 20 or newer, and Docker.
 
 ```bash
-# 1. Create .env in the repo root and fill in the secrets (see "Environment variables" below)
+# 1. Settings: copy the template and fill in the secrets (see "Environment variables" below)
 cp .env.example .env
 
-# 2. Start Postgres and Redis
+# 2. PostgreSQL and Redis
 docker compose up -d db redis
 
-# 3. Create a virtualenv and install dependencies
-python -m venv .venv
-source .venv/bin/activate
+# 3. Python packages
+python -m venv .venv && source .venv/bin/activate
 pip install -r backend/requirements-dev.txt
 
-# 4. Run migrations (from the repo root)
+# 4. Tables
 alembic upgrade head
 
-# 5. Start the API
+# 5. The API, on port 8080
 cd backend && uvicorn app.main:app --reload --port 8080
 ```
 
-The local Uvicorn command serves [Swagger UI on port 8080](http://localhost:8080/docs). To run the nightly worker locally, open another terminal in the repository root, activate the same virtual environment and run `python -m app.worker` from `backend/`.
+In a second terminal, start the website and open <http://localhost:3000>:
 
-**Docker alternative** — After steps 1–4, run `docker compose up -d --build` from the repository root. Compose starts the API and deadline worker alongside PostgreSQL and Redis. Open [Swagger UI on port 8080](http://localhost:8080/docs) or check [API health](http://localhost:8080/api/health).
+```bash
+cd frontend && npm install && npm run dev
+```
+
+Swagger UI is at <http://localhost:8080/docs>. `GET /api/health` says whether the API runs, and `GET /api/ready` whether it reaches its database. For the background jobs, run `python -m app.worker` from `backend/`.
+
+**With Docker:** after step 4, `docker compose up -d --build` starts the API and the worker too.
+
+### Try it with sample data
+
+This uses its own database, so your data isn't touched. Run it from the repository root with the virtual environment active:
+
+```bash
+docker compose exec db createdb -U postgres deadlinex_demo
+export DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5433/deadlinex_demo DEMO_MODE=true
+alembic upgrade head
+python backend/scripts/seed_demo.py     # prints the password of every sample account
+cd backend && uvicorn app.main:app --port 8080
+```
+
+Start the website as above. The sign-in page now has a button for each role. You can also sign in with an email such as `student1@example.com`, `instructor1@example.com` or `admin1@example.com` and the printed password; staff other than administrators, registrars and teaching assistants set up an authenticator app first. `DEMO_MODE` works only in development.
+
+### Tests
+
+```bash
+cd backend && pytest                                     # API, with a temporary PostgreSQL
+cd frontend && npm test && npm run typecheck && npm run build
+```
 
 ### Browser tests
 
@@ -92,7 +113,7 @@ Students and staff sign up with a **registration key**. Each key belongs to one 
 | `support` | `SUP` | `staff` |
 | parent / guardian | none | `parent`. Uses a `guardian_code` from a student invite, not a registration key. |
 
-These are defined in `ROLE_KEY_PREFIX` and `SIGNUP_KEY_ROLES` in [backend/app/controllers/roles.py](backend/app/controllers/roles.py).
+These are defined in `ROLE_KEY_PREFIX` and `SIGNUP_KEY_ROLES` in [backend/app/controllers/security.py](backend/app/controllers/security.py).
 
 ### How keys work
 
@@ -240,7 +261,7 @@ Administrators (`admin`, `superadmin`) can look up an account, unlock it after t
 
 ### Emails in development
 
-No email provider is connected yet. Outside production, emails (confirmation codes, sign-in codes, reset links) are printed in the API log instead of being sent. Look for `simulated email` in the uvicorn output.
+While `SMTP_HOST` is empty, emails (confirmation codes, sign-in codes, reset links) are printed in the API log instead of being sent. Look for `simulated email` in the uvicorn output.
 
 ### Settings
 
@@ -429,7 +450,7 @@ Use `GET /me` to find your assigned role keys and examples of relevant duties. E
 
 Report completions for the last seven days, open overdue and blocked tasks as of now, and planned hours and capacity for the next seven days. Missing or week-old snapshots return an unscored result. The latest snapshot replaces the previous one. Personal scores are visible only to the account holder.
 
-All roles use the same workload scale. The separate `workload_policy.ubj` model approximates a policy of up to 30 points for overdue tasks, 20 for late completion frequency, 25 for excess hours, 15 for blocked work and 10 for imminent deadlines. It was trained on 52,416 generated examples. Rebuild it with `python backend/app/controllers/risk_model.py --workload`. This index has no validation against real outcomes.
+All roles use the same workload scale. The separate `workload_policy.ubj` model approximates a policy of up to 30 points for overdue tasks, 20 for late completion frequency, 25 for excess hours, 15 for blocked work and 10 for imminent deadlines. It was trained on 52,416 generated examples. Rebuild it with `python backend/scripts/train_risk_policy.py --workload`. This index has no validation against real outcomes.
 
 ### Academic warnings
 
@@ -462,7 +483,7 @@ Each observation replaces the previous snapshot for that student and assessment.
 
 ### XGBoost scoring
 
-[risk_model.py](backend/app/controllers/risk_model.py) trains and loads the XGBoost models. The controller first restricts observations to the caller's scope. Only five numeric features enter the model. Both student endpoints report `scoring_method` on each result.
+[train_risk_policy.py](backend/scripts/train_risk_policy.py) trains the XGBoost models and [controls.py](backend/app/controllers/controls.py) loads them. The controller first restricts observations to the caller's scope. Only five numeric features enter the model. Both student endpoints report `scoring_method` on each result.
 
 | Method | Meaning |
 | --- | --- |
@@ -475,7 +496,7 @@ The policy model runs by default, including when coverage is partial. Unavailabl
 
 ### Train a model
 
-Install `backend/requirements-dev.txt` locally. On macOS, XGBoost also needs the OpenMP runtime (`brew install libomp`). From the repository root, run `python backend/app/controllers/risk_model.py` to regenerate the bundled policy model.
+Install `backend/requirements-dev.txt` locally. On macOS, XGBoost also needs the OpenMP runtime (`brew install libomp`). From the repository root, run `python backend/scripts/train_risk_policy.py` to regenerate the bundled policy model.
 
 For outcome training, prepare a CSV with the following header and one row per historical 42-day snapshot. Keep identifiers out of the file.
 
@@ -486,7 +507,7 @@ missed_deadlines,late_frequency,low_tracking,grade_decline,extension_requests,mi
 Use confirmed miss counts, the late fraction from 0 to 1, two binary indicators based on the tracking and grade rules below, and the extension request count. Include only complete snapshots using data available at the cutoff. Label a confirmed missed deadline in the following 14 days as 1. Use 0 only with complete follow-up and a deadline to observe. The current LMS import overwrites earlier observations, so use historical exports to reconstruct snapshots. Keep later snapshots separate to evaluate performance and calibration before deploying.
 
 ```bash
-python backend/app/controllers/risk_model.py --csv /path/to/training.csv --output /tmp/candidate.ubj
+python backend/scripts/train_risk_policy.py --csv /path/to/training.csv --output /tmp/candidate.ubj
 ```
 
 After review, place the candidate in `risk-models/<institution-uuid>.ubj` and restart the API. Compose mounts this directory read-only. For local Uvicorn, set `RISK_MODEL_DIR` to its absolute path. Without an eligible institution model the API uses the bundled policy model.
@@ -523,16 +544,16 @@ Responses contain summary reasons and omit raw grades, time logs and submission 
 ## TODO: what still needs to be added or fixed
 
 - [x] **Assign the role at signup.** Done in [backend/app/controllers/controls.py](backend/app/controllers/controls.py).
-- [ ] **Add an endpoint for issuing keys.** Nothing in the API calls `issue_registration_key` yet. Add an admin-only route such as `POST /api/v1/admin/registration-keys`, plus routes to list and revoke keys.
+- [x] **Add an endpoint for issuing keys.** Administrators and registrars make them on the Registration keys page.
 - [x] **Fix `KEY_ALPHABET`.** `"LMS-F26-9XK72"` has only 11 distinct characters and includes `-`, which makes keys weak and hard to read. Use something like `"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"`.
 - [x] **Remove the `register` role,** which duplicates `registrar` and shares the `REG` prefix.
 - [ ] **Decide whether `admin` and `superadmin` can self-sign up.** Right now anyone holding one of those keys can create an admin account.
 - [x] **Stop logging raw codes.** The signup audit record stores the full `registration_key` and `guardian_code` in `meta`. Store only a hint instead.
 - [x] **Staff `role_key`:** now taken from the key; sending it is optional.
-- [x] **Import `Any`** (the code moved to [backend/app/controllers/roles.py](backend/app/controllers/roles.py)).
+- [x] **Import `Any`** (the code moved to [backend/app/controllers/security.py](backend/app/controllers/security.py)).
 - [x] **Implement throttling.** `check_throttle` and `register_failure` are empty stubs, so codes can be guessed without limit.
 - [x] **Store institution settings.** `institution_setting(db, inst_id, key)` reads `Institution.settings`, with defaults.
 - [x] **Add tests** for signup, sign-in, sessions, two-step verification and passwords: [backend/tests/test_auth.py](backend/tests/test_auth.py).
-- [ ] **Connect a real email provider** in `_deliver` in [backend/app/controllers/notifications.py](backend/app/controllers/notifications.py). This belongs to the notifications feature, not Feature 1. Until then nobody outside development receives codes.
+- [x] **Connect a real email provider.** Set the `SMTP_*` variables.
 - [x] **Let an administrator reset someone's two-step verification** (plus unlock and sign-out).
 - [x] **Sign in with Google or Apple.** Built. It needs real credentials to try against Google and Apple.
