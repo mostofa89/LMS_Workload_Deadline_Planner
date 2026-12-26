@@ -12,12 +12,12 @@ This setup is for a personal, noncommercial presentation with synthetic records.
 
 ## The site is online, but every registration key is refused
 
-Each database has its own keys, and a new one has no institution, users or keys. The keys in the README exist only in the maintainer's local demo database. They are public, so never add them to an online site.
+Each database has its own keys, and a new one has no institution, users or keys. Earlier versions of the README listed keys for a local demo database. They are public, so never add them to an online site.
 
 These steps work for the Docker service and for the Blueprint:
 
 1. In Render, open the API service → Environment. Check that `ENV` is `production` and that `DEMO_MODE` is `false` or not set.
-2. Add `BOOTSTRAP_ADMIN_EMAIL` (your own address) and `BOOTSTRAP_ADMIN_PASSWORD` (at least 20 characters, 10 of them different). Save and deploy. This creates the institution "DeadlineX" and the first administrator, only if the database is empty. Anyone can then create a student account there without a key. To require a key again, see `signup.student_key_required` in the README.
+2. Add `BOOTSTRAP_ADMIN_EMAIL` (your own address) and `BOOTSTRAP_ADMIN_PASSWORD` (at least 20 characters, 10 of them different). Save and deploy. This creates the institution "DeadlineX" and the first administrator, only if the database is empty. Anyone can then create a student account there without a key. To change this, or to allow it on a site that was set up earlier, sign in as the administrator, open **Administration** → **Configuration**, find **All settings** and use the switch `signup.student_key_required`.
 3. For staff accounts, sign in on the website with that address and password. Open **Registration keys**, choose a role and press **Generate key**. Copy the key at once: it is shown one time. It works for one sign-up, for 14 days.
 4. Remove both settings from Render again.
 

@@ -132,25 +132,17 @@ PYTHONPATH=backend python backend/scripts/seed_keys.py
 
 Each run issues a new set of keys, and older keys stay valid. The script is in `.gitignore`, so each developer keeps their own copy.
 
-### Current local dev keys
+### Getting a registration key
 
-These work on the maintainer's local demo database, for Northfield University, until 2027-01-25 (50 uses each). **They won't work on any other database.** To get your own, sign in as an administrator and open Registration keys, or run the seed script. For a site on Render, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Keys aren't listed here, because this repository is public. Make your own:
 
-On the sign-up form, the account type and role must match the key; otherwise it says "That signup key is for a different role".
+1. Sign in as an administrator and open **Registration keys**.
+2. Choose the role and press **Generate key**.
+3. Copy the key at once: it is shown one time. It works for one signup, for 14 days.
 
-| Key | Account type | Role to choose |
-| --- | --- | --- |
-| `STU-2K27-M7ML-97X7-2-S2-SF9--X2M6` | Student | none; choose Northfield University |
-| `INST-X9XS-92L2-6XF2-LL9M-6FLX-2K62` | Staff | instructor |
-| `TA-7-79-9-7K-K9FM-XX7--F9-M-2X--` | Staff | teaching assistant |
-| `ADV-F62--M9---S-7S-796M-FMF6-KFSF` | Staff | advisor |
-| `ADM-X97S--LM7-22KL--KS7-9-6X--FF9` | Staff | admin |
-| `SADM-XK9X-S2-X-696--6--S-L-2L-XFL-` | Staff | superadmin |
-| `CORD-772S-76KX---97-2K-S-2MS2-M2K-` | Staff | coordinator |
-| `REG-LM-7-26-7-ML2X-2622-69M2-9S--` | Staff | registrar |
-| `DHOD--9F--67----S6--M6-S-7F2F-MF22` | Staff | department head |
-| `SUP-2-XX-MLKX--FL---9-2--FL--F26L` | Staff | support |
-| `EXAM-NH52-8UJT-KVA5-P7XB-9CUZ-6YPF` | Staff | exam controller |
+On the sign-up form, the account type and role must match the key; otherwise it says "That signup key is for a different role". For a site on Render or Vercel, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+Earlier versions of this file listed keys for a local demo database. They are still in the Git history, so revoke them there and never add them to another database.
 
 ### Signup examples
 
