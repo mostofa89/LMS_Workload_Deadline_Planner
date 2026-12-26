@@ -1847,6 +1847,17 @@ def _granted_sections(db: Session, actor: Any) -> set[uuid.UUID]:
     return section_ids
 
 
+def _published_assessments(institution_id: uuid.UUID):
+    """Each published assessment with its course, once per section it is set for, in order of deadline."""
+    return (
+        select(Assessment, Course, AssessmentSection.section_id)
+        .join(Course, Course.id == Assessment.course_id)
+        .join(AssessmentSection, AssessmentSection.assessment_id == Assessment.id)
+        .where(Course.institution_id == institution_id, Assessment.state == "published")
+        .order_by(Assessment.due_at)
+    )
+
+
 def _visible_sections(db: Session, actor: Any) -> tuple[set[uuid.UUID], bool]:
     """Return readable section IDs and whether the caller is a student looking at self."""
     if actor.institution_id is None:
@@ -1996,17 +2007,9 @@ def _cells(db: Session, actor: Any, days: list[date], sections: set[uuid.UUID], 
     effort_end = datetime.combine(last + timedelta(days=spread), time.min, tzinfo=tz).astimezone(timezone.utc)
     local_end = datetime.combine(last + timedelta(days=1), time.min, tzinfo=tz).astimezone(timezone.utc)
     rows = db.execute(
-        select(Assessment, Course, AssessmentSection.section_id)
-        .join(Course, Course.id == Assessment.course_id)
-        .join(AssessmentSection, AssessmentSection.assessment_id == Assessment.id)
-        .where(
-            AssessmentSection.section_id.in_(sections),
-            Course.institution_id == actor.institution_id,
-            Assessment.state == "published",
-            Assessment.due_at >= local_start,
-            Assessment.due_at < effort_end,
+        _published_assessments(actor.institution_id).where(
+            AssessmentSection.section_id.in_(sections), Assessment.due_at >= local_start, Assessment.due_at < effort_end
         )
-        .order_by(Assessment.due_at)
     ).all()
 
     hours_by_day, task_days = _spread_effort(rows, section_students, days, spread, tz)
@@ -2149,13 +2152,7 @@ def _load_tasks(
     self_id: uuid.UUID | None,
 ) -> tuple[list[dict], dict[uuid.UUID, UserPreferences | None]]:
     """The published assessments that have students, and those students' preferences."""
-    stmt = (
-        select(Assessment, Course, AssessmentSection.section_id)
-        .join(Course, Course.id == Assessment.course_id)
-        .join(AssessmentSection, AssessmentSection.assessment_id == Assessment.id)
-        .where(Course.institution_id == institution_id, Course.term_id == term.id, Assessment.state == "published")
-        .order_by(Assessment.due_at)
-    )
+    stmt = _published_assessments(institution_id).where(Course.term_id == term.id)
     if section_scope is not None:
         stmt = stmt.where(AssessmentSection.section_id.in_(section_scope))
     rows = db.execute(stmt).all()
