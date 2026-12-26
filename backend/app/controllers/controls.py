@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pyotp
 from sqlalchemy import ColumnElement, Select, and_, delete, or_, select, update
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, contains_eager, selectinload
 
 from app.config import get_settings
 from app.controllers import risk_model, sso, throttle
@@ -79,7 +79,6 @@ from app.models import (
     AdvisorAssignment,
     Assessment,
     AssessmentProgress,
-    AssessmentSection,
     AuthSession,
     BoardActivity,
     BoardMember,
@@ -1934,11 +1933,11 @@ def _granted_sections(db: Session, actor: Any) -> set[uuid.UUID]:
 
 
 def _published_assessments(institution_id: uuid.UUID) -> Select:
-    """Each published assessment with its course, once per section it is set for, in order of deadline."""
+    """Each published assessment with its course and section, in order of deadline."""
     return (
-        select(Assessment, Course, AssessmentSection.section_id)
-        .join(Course, Course.id == Assessment.course_id)
-        .join(AssessmentSection, AssessmentSection.assessment_id == Assessment.id)
+        select(Assessment, Course, Assessment.section_id)
+        .join(Section, Section.id == Assessment.section_id)
+        .join(Course, Course.id == Section.course_id)
         .where(Course.institution_id == institution_id, Assessment.state == "published")
         .order_by(Assessment.due_at)
     )
@@ -2041,7 +2040,7 @@ def _spread_effort(rows: Any, days: list[date], cohort: Cohort) -> DailyEffort:
     for assessment_id, (assessment, course) in task_rows.items():
         members = task_students[assessment_id]
         due = as_utc(assessment.due_at)
-        daily_each = max(0.0, float(assessment.estimated_hours or 0.0)) / spread
+        daily_each = max(0.0, float(assessment.estimated_effort_hours or 0.0)) / spread
         task = {
             "id": str(assessment.id),
             "title": assessment.title,
@@ -2117,7 +2116,7 @@ def _cells(db: Session, actor: Any, days: list[date], sections: set[uuid.UUID], 
     effort_end = _day_start(days[-1] + timedelta(days=_spread_days(settings)), tz)
     assessments = db.execute(
         _published_assessments(actor.institution_id).where(
-            AssessmentSection.section_id.in_(sections), Assessment.due_at >= first, Assessment.due_at < effort_end
+            Assessment.section_id.in_(sections), Assessment.due_at >= first, Assessment.due_at < effort_end
         )
     ).all()
     effort = _spread_effort(assessments, days, cohort)
@@ -2248,7 +2247,7 @@ def _load_tasks(
     """The published assessments that have students, and those students' preferences."""
     stmt = _published_assessments(institution_id).where(Course.term_id == term.id)
     if section_scope is not None:
-        stmt = stmt.where(AssessmentSection.section_id.in_(section_scope))
+        stmt = stmt.where(Assessment.section_id.in_(section_scope))
     rows = db.execute(stmt).all()
     if not rows:
         return [], {}
@@ -2259,10 +2258,10 @@ def _load_tasks(
     task_data: dict[uuid.UUID, dict] = {}
     for assessment, course, section_id in rows:
         entry = task_data.setdefault(assessment.id, {
-            "id": str(assessment.id), "title": assessment.title, "type": assessment.type,
+            "id": str(assessment.id), "title": assessment.title, "type": assessment.kind,
             "course_code": course.code, "due_at": as_utc(assessment.due_at).astimezone(timezone.utc),
             "release_at": as_utc(assessment.release_at),
-            "hours": max(0.0, float(assessment.estimated_hours or 0)),
+            "hours": max(0.0, float(assessment.estimated_effort_hours or 0)),
             "members": set(),
         })
         entry["members"].update(members_by_section.get(section_id, set()))
@@ -2546,11 +2545,15 @@ def _upsert_program(db: Session, actor: Any, batch: Any) -> Program:
         {"institution_id": actor.institution_id, "code": _academic_code(batch.department_code)},
         {"name": batch.department_name},
     )
-    return _upsert(
+    program = _upsert(
         db, Program,
         {"institution_id": actor.institution_id, "code": _academic_code(batch.program_code)},
         {"department_id": department.id, "name": batch.program_name},
     )
+    # A program that moves to another department takes its courses along.
+    db.execute(update(Course).where(Course.program_id == program.id, Course.department_id != department.id)
+               .values(department_id=department.id))
+    return program
 
 
 def _students_by_email(db: Session, actor: Any, courses: list) -> dict[str, User]:
@@ -2618,7 +2621,7 @@ def _requested_sections(assessment_data: Any, section_by_code: dict[str, Section
             code="UNKNOWN_SECTIONS",
             details={"section_codes": sorted(unknown)},
         )
-    return [section_by_code[code] for code in requested_codes]
+    return [section_by_code[code] for code in sorted(requested_codes)]
 
 
 def _upsert_assessments(
@@ -2628,22 +2631,25 @@ def _upsert_assessments(
         due_at = assessment_data.due_at.astimezone(timezone.utc)
         release_at = assessment_data.release_at.astimezone(timezone.utc) if assessment_data.release_at else None
         sections = _requested_sections(assessment_data, section_by_code)
-        assessment = _upsert(
-            db, Assessment,
-            {"course_id": course.id, "external_id": assessment_data.external_id},
-            {
-                "title": assessment_data.title,
-                "type": assessment_data.type,
-                "due_at": due_at,
-                "release_at": release_at,
-                "estimated_hours": assessment_data.estimated_hours,
-                "state": "published",
-            },
-        )
-        db.execute(delete(AssessmentSection).where(AssessmentSection.assessment_id == assessment.id))
-        db.add_all(
-            AssessmentSection(assessment_id=assessment.id, section_id=section.id) for section in sections
-        )
+        for section in sections:
+            _upsert(
+                db, Assessment,
+                {"section_id": section.id, "external_id": assessment_data.external_id},
+                {
+                    "title": assessment_data.title,
+                    "kind": assessment_data.type,
+                    "due_at": due_at,
+                    "release_at": release_at,
+                    "estimated_effort_hours": assessment_data.estimated_hours,
+                    "state": "published",
+                },
+            )
+        # A section it was taken off keeps its copy, no longer published, with any work handed in.
+        db.execute(update(Assessment).where(
+            Assessment.external_id == assessment_data.external_id,
+            Assessment.section_id.in_(select(Section.id).where(Section.course_id == course.id)),
+            Assessment.section_id.not_in([section.id for section in sections]),
+        ).values(state="draft"))
 
 
 def _import_course(
@@ -2656,12 +2662,14 @@ def _import_course(
     course_code = _academic_code(course_data.code)
     course = db.scalar(select(Course).where(Course.term_id == term.id, Course.code == course_code))
     if course is None:
-        course = Course(institution_id=term.institution_id, term_id=term.id, program_id=program.id,
-                        code=course_code, title=course_data.title, color=course_data.color)
+        course = Course(institution_id=term.institution_id, term_id=term.id, department_id=program.department_id,
+                        program_id=program.id, code=course_code, title=course_data.title,
+                        color=course_data.color)
         db.add(course)
         db.flush()
     else:
-        course.program_id, course.title, course.color = program.id, course_data.title, course_data.color
+        course.department_id, course.program_id = program.department_id, program.id
+        course.title, course.color = course_data.title, course_data.color
     section_by_code, enrolled = _upsert_sections(db, course, course_data.sections, users)
     _upsert_assessments(db, course, course_data.assessments, section_by_code)
     return {"courses": 1, "sections": len(section_by_code), "enrollments": enrolled,
@@ -3092,9 +3100,7 @@ def _warning_roster(institution_id: uuid.UUID, term_id: uuid.UUID | None) -> Sel
 
 
 def _roster_assessments(stmt: Select) -> Select:
-    return (stmt.join(AssessmentSection, AssessmentSection.section_id == Section.id)
-            .join(Assessment, Assessment.id == AssessmentSection.assessment_id)
-            .where(Assessment.course_id == Course.id, Assessment.state == "published"))
+    return stmt.join(Assessment, Assessment.section_id == Section.id).where(Assessment.state == "published")
 
 
 def _new_observations(observations: list) -> dict[tuple[str, str, str], Any]:
@@ -3289,12 +3295,12 @@ def _count_observation(
     elif progress.submission_status == "not_submitted" and observed > due:
         signals.available.add("missed_deadlines")
         signals.missed += 1
-    if progress.tracked_hours is not None and assessment.estimated_hours > 0 and observed >= due:
+    if progress.tracked_hours is not None and assessment.estimated_effort_hours > 0 and observed >= due:
         signals.tracking_samples += 1
         signals.tracked += progress.tracked_hours
-        signals.estimated += assessment.estimated_hours
+        signals.estimated += assessment.estimated_effort_hours
     if progress.grade_percent is not None:
-        signals.grades[assessment.course_id].append((due, progress.grade_percent))
+        signals.grades[assessment.section.course_id].append((due, progress.grade_percent))
     if progress.extension_requests is not None:
         signals.available.add("extension_requests")
         signals.requests += progress.extension_requests
@@ -3423,7 +3429,7 @@ def _roster_observations(db: Session, roster: Select, period: WarningPeriod) -> 
     )).with_only_columns(Assessment, AssessmentProgress).where(
         Assessment.due_at <= period.now,
         or_(Assessment.due_at >= period.since, AssessmentProgress.extended_due_at >= period.since),
-    )
+    ).options(contains_eager(Assessment.section))
     observations = defaultdict(list)
     for assessment, progress in db.execute(rows).unique():
         observations[progress.student_id].append((assessment, progress))

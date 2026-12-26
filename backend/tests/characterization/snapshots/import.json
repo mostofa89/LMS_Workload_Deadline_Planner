@@ -65,26 +65,41 @@
  ],
  "assessments": [
   {
+   "section_id": "<id 2>",
+   "title": "Quiz",
+   "kind": "quiz",
+   "due_at": "2026-03-20 04:00:00+00:00",
+   "release_at": null,
+   "estimated_effort_hours": 3.0,
+   "state": "draft"
+  },
+  {
+   "section_id": "<id 5>",
    "title": "Quiz 1",
-   "type": "quiz",
+   "kind": "quiz",
    "due_at": "2026-03-20 04:00:00+00:00",
    "release_at": "2026-03-01 00:00:00+00:00",
-   "estimated_hours": 3.0,
+   "estimated_effort_hours": 3.0,
    "state": "published"
-  }
- ],
- "assessment_sections": [
-  {
-   "assessment_id": "<id 5>",
-   "section_id": "<id 6>"
   }
  ],
  "records": [
   {
    "action": "auth.login_succeeded",
    "category": "security",
-   "actor_id": "<id 7>",
-   "institution_id": "<id 8>",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
+   "target_type": "session",
+   "target_id": "<id 8>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 3>",
+   "institution_id": "<id 7>",
    "target_type": "session",
    "target_id": "<id 9>",
    "summary": "Signed in (password, 2FA)",
@@ -94,8 +109,8 @@
   {
    "action": "auth.login_succeeded",
    "category": "security",
-   "actor_id": "<id 3>",
-   "institution_id": "<id 8>",
+   "actor_id": "<id 4>",
+   "institution_id": "<id 7>",
    "target_type": "session",
    "target_id": "<id 10>",
    "summary": "Signed in (password, 2FA)",
@@ -103,21 +118,10 @@
    "meta": {}
   },
   {
-   "action": "auth.login_succeeded",
-   "category": "security",
-   "actor_id": "<id 4>",
-   "institution_id": "<id 8>",
-   "target_type": "session",
-   "target_id": "<id 11>",
-   "summary": "Signed in (password, 2FA)",
-   "ip": null,
-   "meta": {}
-  },
-  {
    "action": "academic.workload_imported",
    "category": "academic",
-   "actor_id": "<id 7>",
-   "institution_id": "<id 8>",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
    "target_type": "term",
    "target_id": "<id 1>",
    "summary": "Imported workload records for S26",
@@ -132,8 +136,8 @@
   {
    "action": "academic.workload_imported",
    "category": "academic",
-   "actor_id": "<id 7>",
-   "institution_id": "<id 8>",
+   "actor_id": "<id 6>",
+   "institution_id": "<id 7>",
    "target_type": "term",
    "target_id": "<id 1>",
    "summary": "Imported workload records for S26",

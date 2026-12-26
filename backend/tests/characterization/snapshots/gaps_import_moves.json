@@ -99,6 +99,12 @@
    "external_id": "x1",
    "created_at": "2026-03-11 09:00:01+00:00",
    "updated_at": "2026-03-11 09:00:01+00:00"
+  },
+  {
+   "id": "<id 11>",
+   "external_id": "x1",
+   "created_at": "2026-03-11 09:00:01+00:00",
+   "updated_at": "2026-03-11 09:00:01+00:00"
   }
  ],
  "terms": [
@@ -113,10 +119,10 @@
   {
    "action": "auth.login_succeeded",
    "category": "security",
-   "actor_id": "<id 11>",
+   "actor_id": "<id 12>",
    "institution_id": "<id 3>",
    "target_type": "session",
-   "target_id": "<id 12>",
+   "target_id": "<id 13>",
    "summary": "Signed in (password, 2FA)",
    "ip": null,
    "meta": {}
@@ -124,10 +130,10 @@
   {
    "action": "auth.login_succeeded",
    "category": "security",
-   "actor_id": "<id 13>",
+   "actor_id": "<id 14>",
    "institution_id": "<id 3>",
    "target_type": "session",
-   "target_id": "<id 14>",
+   "target_id": "<id 15>",
    "summary": "Signed in (password, 2FA)",
    "ip": null,
    "meta": {}
@@ -135,10 +141,10 @@
   {
    "action": "auth.login_succeeded",
    "category": "security",
-   "actor_id": "<id 15>",
+   "actor_id": "<id 16>",
    "institution_id": "<id 3>",
    "target_type": "session",
-   "target_id": "<id 16>",
+   "target_id": "<id 17>",
    "summary": "Signed in (password, 2FA)",
    "ip": null,
    "meta": {}
@@ -146,7 +152,7 @@
   {
    "action": "academic.workload_imported",
    "category": "academic",
-   "actor_id": "<id 11>",
+   "actor_id": "<id 12>",
    "institution_id": "<id 3>",
    "target_type": "term",
    "target_id": "<id 1>",
@@ -162,7 +168,7 @@
   {
    "action": "academic.workload_imported",
    "category": "academic",
-   "actor_id": "<id 11>",
+   "actor_id": "<id 12>",
    "institution_id": "<id 3>",
    "target_type": "term",
    "target_id": "<id 1>",
@@ -178,7 +184,7 @@
   {
    "action": "academic.workload_imported",
    "category": "academic",
-   "actor_id": "<id 11>",
+   "actor_id": "<id 12>",
    "institution_id": "<id 3>",
    "target_type": "term",
    "target_id": "<id 1>",

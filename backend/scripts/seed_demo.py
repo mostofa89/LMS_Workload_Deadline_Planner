@@ -89,7 +89,8 @@ def seed(db, password: str) -> None:
     programs = add([m.Program(institution_id=home.id, department_id=departments[i % 10].id, code=f"P{i + 1:03}",
                               name=f"BSc in {name}") for i, name in enumerate(SUBJECTS)])
     courses = add([m.Course(institution_id=home.id, term_id=terms[0].id, program_id=programs[i % 10].id,
-                            code=f"C{i + 101}", title=f"Introduction to {name}") for i, name in enumerate(SUBJECTS)])
+                            department_id=programs[i % 10].department_id, code=f"C{i + 101}",
+                            title=f"Introduction to {name}") for i, name in enumerate(SUBJECTS)])
     sections = add([m.Section(course_id=course.id, code="A", cohort_code=f"BATCH-{i % 10 + 1}")
                     for i, course in enumerate(courses)])
 
@@ -98,11 +99,10 @@ def seed(db, password: str) -> None:
     add([m.Enrollment(section_id=sections[c].id, student_id=student.id)
          for c in range(ACTIVE) for student in members[c]])
     assessments = add([m.Assessment(
-        course_id=courses[c].id, external_id=f"SEED-{c + 1}-{t + 1}", title=f"{courses[c].code} {title}", type=kind,
+        section_id=sections[c].id, external_id=f"SEED-{c + 1}-{t + 1}", title=f"{courses[c].code} {title}", kind=kind,
         due_at=now + timedelta(days=days + c % 10 % 3, hours=c // 10 * 4), release_at=now - timedelta(days=30),
-        estimated_hours=hours,
+        estimated_effort_hours=hours, state="published",
     ) for c in range(ACTIVE) for t, (kind, title, days, hours) in enumerate(TASKS)])
-    add([m.AssessmentSection(assessment_id=a.id, section_id=sections[i // 5].id) for i, a in enumerate(assessments)])
 
     # One observation per student and course, for one of the two assessments already due.
     progress = []

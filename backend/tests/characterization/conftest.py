@@ -12,9 +12,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
-import socket
-import subprocess
 import uuid
 from datetime import datetime, timedelta, timezone
 from itertools import count
@@ -33,6 +30,7 @@ from app.controllers import notifications
 from app.controllers.security import hash_password
 from app.main import app
 from app.models import Record, User
+from tests.postgres import temporary_server
 
 SNAPSHOTS = Path(__file__).parent / "snapshots"
 PASSWORD = "Correct-Horse-42"
@@ -44,25 +42,11 @@ PASSWORD_HASH = hash_password(PASSWORD)
 
 @pytest.fixture(scope="session")
 def postgres(tmp_path_factory):
-    if not (shutil.which("initdb") and shutil.which("pg_ctl")):
-        pytest.skip("needs PostgreSQL's initdb and pg_ctl on PATH")
-    data = str(tmp_path_factory.mktemp("postgres") / "data")
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    subprocess.run(["initdb", "-D", data, "-U", "test", "-A", "trust", "-E", "UTF8", "--locale=C"],
-                   check=True, capture_output=True)
-    options = f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off -c timezone=UTC"
-    subprocess.run(["pg_ctl", "-D", data, "-o", options, "-l", data + ".log", "-w", "start"],
-                   check=True, stdout=subprocess.DEVNULL)
-    engine = create_engine(f"postgresql+psycopg://test@127.0.0.1:{port}/postgres")
-    try:
+    with temporary_server(tmp_path_factory.mktemp("postgres")) as url:
+        engine = create_engine(url)
         database.Base.metadata.create_all(engine)
         yield engine
-    finally:
         engine.dispose()
-        subprocess.run(["pg_ctl", "-D", data, "-m", "immediate", "stop"], check=True, stdout=subprocess.DEVNULL)
-        shutil.rmtree(data)
 
 
 @pytest.fixture

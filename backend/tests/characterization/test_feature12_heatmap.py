@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app.controllers.roles import SYSTEM_ROLES
-from app.models import Assessment, AssessmentSection, Course, Enrollment, Section, Term, User, UserPreferences
+from app.models import Assessment, Course, Enrollment, Section, Term, User, UserPreferences
 from tests.characterization.conftest import answer
 
 HEATMAP = "/workload/heatmap"
@@ -136,8 +136,7 @@ def test_import_twice(api, account):
     api.rows(Course, "code", "title", "color")
     api.rows(Section, "code", "cohort_code")
     api.rows(Enrollment, "section_id", "student_id", "status")
-    api.rows(Assessment, "title", "type", "due_at", "release_at", "estimated_hours", "state")
-    api.rows(AssessmentSection, "assessment_id", "section_id")
+    api.rows(Assessment, "section_id", "title", "kind", "due_at", "release_at", "estimated_effort_hours", "state")
     api.check("import")
 
 

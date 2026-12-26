@@ -49,7 +49,7 @@ CAPABILITY_CATALOG: dict[str, str] = {
     "regkeys.manage": "Issue, view and revoke self-signup registration keys",
     "institution.manage": "Update institution signup and policy settings",
     "courses.read": "View courses and workloads",
-    "courses.write": "Manage courses, deadlines and assignments",
+    "courses.write": "Manage courses, sections, deadlines and assessments",
     "advising.read": "View assigned students' aggregate workload",
     "guardian.read": "View linked student progress",
     "workload.self": "Manage own workload and study plan",

@@ -12,7 +12,15 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.controllers.exceptions import AppError
-from app.views import identity_router, workload_router
+from app.views import (
+    academic_router,
+    dashboard_router,
+    discussions_router,
+    extension_router,
+    identity_router,
+    reports_router,
+    workload_router,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s [%(name)s] %(message)s")
 log = logging.getLogger("app.startup")
@@ -54,6 +62,11 @@ app.add_middleware(
 
 app.include_router(identity_router, prefix="/api/v1")
 app.include_router(workload_router, prefix="/api/v1")
+app.include_router(academic_router, prefix="/api/v1")
+app.include_router(extension_router)
+app.include_router(dashboard_router)
+app.include_router(discussions_router)
+app.include_router(reports_router)
 
 
 @app.exception_handler(AppError)

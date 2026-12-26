@@ -28,6 +28,10 @@ RUN python -m pip install -r requirements-ml.txt
 # Copy the application package.
 COPY backend/app/ ./app/
 
+# Copy Alembic configuration and database migrations.
+COPY backend/alembic.ini ./alembic.ini
+COPY backend/migrations/ ./migrations/
+
 # Run the API as an unprivileged user.
 RUN groupadd --system app \
     && useradd --system --gid app --home-dir /app app \
