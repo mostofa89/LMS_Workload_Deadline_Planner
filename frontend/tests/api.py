@@ -24,6 +24,7 @@ ENV = os.environ | {
     "JWT_SECRET": secrets.token_hex(32),
     "ENCRYPTION_KEY": secrets.token_hex(32),
     "ENV": "development",
+    "DEMO_MODE": "true",
     "SMTP_HOST": "",
     "LOGIN_FREE_ATTEMPTS": "50",  # everyone in the tests shares one address
     "PUBLIC_APP_URL": SITE,

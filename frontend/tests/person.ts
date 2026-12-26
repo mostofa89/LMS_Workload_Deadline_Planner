@@ -9,6 +9,13 @@ const DATA = join(__dirname, ".data"); // written by api.py
 /** The password of every sample account. */
 export const password = () => readFileSync(join(DATA, "password"), "utf8");
 
+/** The institution of every sample account: the first one that seed_demo.py makes. */
+const institution = () => {
+  const seed = readFileSync(join(__dirname, "../../backend/scripts/seed_demo.py"), "utf8");
+  const first = (list: string) => seed.match(new RegExp(`^${list} = \\(?\\[?"([^"]+)"`, "m"))![1];
+  return `${first("PLACES")} ${first("KINDS")}`;
+};
+
 export const unique = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 const currentStep = () => Math.floor(Date.now() / 30_000);
@@ -69,28 +76,36 @@ async function confirmWithApp(page: Page, who: string) {
   await code.fill(appCode(key, step));
   await confirm.click();
   await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
-  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "I've saved them, continue" }).click();
 }
 
 export async function signIn(page: Page, who: string, secret = password()) {
   await typeLogin(page, who, secret);
-  await page.waitForURL(/dashboard|two-factor/);
+  await page.waitForURL((url) => url.pathname !== "/login");
   if (page.url().includes("two-factor")) await confirmWithApp(page, who);
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.locator("aside nav a").first()).toBeAttached({ timeout: 15_000 });
 }
 
 export const menuLink = (page: Page, name: string) =>
-  page.locator("nav").getByRole("link", { name: new RegExp(`^${name}`) });
+  page.locator("aside nav").getByRole("link", { name, exact: true });
 
 export const openMenu = (page: Page, name: string) => menuLink(page, name).click();
 
-export async function signUp(page: Page, type: string, key: string, mail: string, secret = "Good-Password-2026") {
+/** The page with the password and the sessions. */
+export async function openSecurity(page: Page) {
+  await page.goto("/settings?tab=security");
+  await expect(page.getByLabel("Current password")).toBeVisible();
+}
+
+/** Signs up as a student of the first institution of the sample data. */
+export async function signUp(page: Page, key: string, mail: string, secret = "Good-Password-2026") {
   await page.goto("/signup");
-  await page.getByLabel("Account type").selectOption({ label: type });
+  await page.getByRole("radio", { name: /^Student/ }).check();
   await page.getByLabel("Full name").fill("New Person");
   await page.getByLabel("Email", { exact: true }).fill(mail);
-  await page.getByPlaceholder("Registration key").fill(key);
-  await page.getByLabel("Password (12+ characters)").fill(secret);
+  await page.getByLabel("Institution", { exact: true }).selectOption({ label: institution() });
+  await page.getByLabel("Student signup key").fill(key);
+  await page.getByLabel("Password (at least 12 characters)").fill(secret);
   await page.getByLabel("Confirm password").fill(secret);
   await page.getByRole("button", { name: "Create account" }).click();
 }
