@@ -2441,8 +2441,13 @@ def scan_institution_deadlines(db: Session, institution_id: uuid.UUID) -> dict:
     return {"institution_id": str(institution_id), "scanned_at": scanned_at.isoformat(), "terms": results}
 
 
+def _academic_code(raw: str) -> str:
+    """Term, department, program, course and section codes are stored in capitals."""
+    return raw.strip().upper()
+
+
 def _upsert_term(db: Session, actor: Any, data: Any) -> Term:
-    term_code = data.code.strip().upper()
+    term_code = _academic_code(data.code)
     term = db.scalar(select(Term).where(Term.institution_id == actor.institution_id, Term.code == term_code))
     if term is None:
         term = Term(institution_id=actor.institution_id, code=term_code, name=data.name,
@@ -2455,8 +2460,8 @@ def _upsert_term(db: Session, actor: Any, data: Any) -> Term:
 
 
 def _upsert_program(db: Session, actor: Any, batch: Any) -> Program:
-    department_code = batch.department_code.strip().upper()
-    program_code = batch.program_code.strip().upper()
+    department_code = _academic_code(batch.department_code)
+    program_code = _academic_code(batch.program_code)
     department = db.scalar(
         select(Department).where(Department.institution_id == actor.institution_id, Department.code == department_code)
     )
@@ -2511,7 +2516,7 @@ def _upsert_sections(
     section_by_code: dict[str, Section] = {}
     enrolled = 0
     for section_data in sections:
-        code = section_data.code.strip().upper()
+        code = _academic_code(section_data.code)
         section = db.scalar(select(Section).where(Section.course_id == course.id, Section.code == code))
         if section is None:
             section = Section(course_id=course.id, code=code, cohort_code=section_data.cohort_code)
@@ -2540,7 +2545,7 @@ def _upsert_assessments(
     for assessment_data in assessments:
         due_at = assessment_data.due_at.astimezone(timezone.utc)
         release_at = assessment_data.release_at.astimezone(timezone.utc) if assessment_data.release_at else None
-        requested_codes = {code.strip().upper() for code in assessment_data.section_codes}
+        requested_codes = {_academic_code(code) for code in assessment_data.section_codes}
         unknown = requested_codes - set(section_by_code)
         if unknown:
             raise ValidationFailed(
@@ -2582,7 +2587,7 @@ def import_workload(db: Session, actor: Any, batch: Any) -> dict:
         or not (set(actor.roles) & {"admin", "superadmin"})
     ):
         raise PermissionDenied()
-    course_codes = [course.code.strip().upper() for course in batch.courses]
+    course_codes = [_academic_code(course.code) for course in batch.courses]
     if len(course_codes) != len(set(course_codes)):
         raise ValidationFailed("Course codes must be unique within an import batch.", code="DUPLICATE_COURSE")
 
@@ -2592,10 +2597,10 @@ def import_workload(db: Session, actor: Any, batch: Any) -> dict:
 
     course_count = section_count = enrollment_count = assessment_count = 0
     for course_data in batch.courses:
-        section_codes = [section.code.strip().upper() for section in course_data.sections]
+        section_codes = [_academic_code(section.code) for section in course_data.sections]
         if len(section_codes) != len(set(section_codes)):
             raise ValidationFailed(f"Section codes in {course_data.code} must be unique.", code="DUPLICATE_SECTION")
-        course_code = course_data.code.strip().upper()
+        course_code = _academic_code(course_data.code)
         course = db.scalar(select(Course).where(Course.term_id == term.id, Course.code == course_code))
         if course is None:
             course = Course(institution_id=actor.institution_id, term_id=term.id, program_id=program.id,
