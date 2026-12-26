@@ -264,13 +264,7 @@ def signup(
         # The provider proved this person owns the address, so saying so reveals nothing.
         raise Conflict("An account with this email already exists. Sign in instead.", code="ACCOUNT_EXISTS")
     if existing is not None:
-        send_transactional_email(
-            db,
-            existing,
-            "signup_existing_account",
-            {"link": get_settings().public_app_url + "/login"},
-            key=f"signup-existing:{existing.id}:{now:%Y%m%d%H}",
-        )
+        _email_existing_account(db, existing, now)
         db.commit()
         return None
 
@@ -395,6 +389,16 @@ def _redeem_guardian_invite(
     if not institution_setting(db, inst_id, "signup.parent_open"):
         raise PermissionDenied("Parent sign-up is closed for this institution.", code="PARENT_SIGNUP_CLOSED")
     return invite, inst_id
+
+
+def _email_existing_account(db: Session, user: User, now: datetime) -> None:
+    send_transactional_email(
+        db,
+        user,
+        "signup_existing_account",
+        {"link": get_settings().public_app_url + "/login"},
+        key=f"signup-existing:{user.id}:{now:%Y%m%d%H}",
+    )
 
 
 def _create_account(
