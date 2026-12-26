@@ -1,0 +1,113 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/login",
+   "status": 200,
+   "body": {
+    "status": "authenticated",
+    "access_token": "<secret>",
+    "expires_in": 900,
+    "mfa_token": null,
+    "methods": null,
+    "signup_token": null,
+    "email": null,
+    "full_name": null
+   },
+   "set-cookie": [
+    "lms_refresh=<value>; HttpOnly; Max-Age=604800; Path=/api/v1/auth; SameSite=strict",
+    "lms_csrf=<value>; Max-Age=604800; Path=/; SameSite=strict"
+   ]
+  },
+  {
+   "call": "POST /auth/refresh",
+   "status": 200,
+   "body": {
+    "access_token": "<secret>",
+    "expires_in": 900,
+    "token_type": "bearer",
+    "refresh_token": "<secret>"
+   }
+  },
+  {
+   "call": "POST /auth/refresh",
+   "status": 401,
+   "body": {
+    "error": "Your session has ended. Sign in again.",
+    "code": "SESSION_EXPIRED"
+   }
+  },
+  {
+   "call": "POST /auth/refresh",
+   "status": 401,
+   "body": {
+    "error": "Your session has ended. Sign in again.",
+    "code": "SESSION_EXPIRED"
+   }
+  }
+ ],
+ "auth_sessions": [
+  {
+   "revoked_at": null,
+   "revoked_reason": null,
+   "last_seen_at": "2026-03-11 09:00:00+00:00"
+  },
+  {
+   "revoked_at": "2026-03-11 09:00:03+00:00",
+   "revoked_reason": "refresh_reuse",
+   "last_seen_at": "2026-03-11 09:00:02+00:00"
+  }
+ ],
+ "refresh_tokens": [
+  {
+   "used_at": null,
+   "revoked_at": null,
+   "expires_at": "2026-03-18 09:00:00+00:00"
+  },
+  {
+   "used_at": null,
+   "revoked_at": null,
+   "expires_at": "2026-03-18 09:00:01+00:00"
+  },
+  {
+   "used_at": "2026-03-11 09:00:02+00:00",
+   "revoked_at": null,
+   "expires_at": "2026-03-18 09:00:01+00:00"
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 3>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 4>",
+   "summary": "Signed in (password)",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "auth.refresh_reuse_detected",
+   "category": "security",
+   "actor_id": "<id 1>",
+   "institution_id": "<id 2>",
+   "target_type": "session",
+   "target_id": "<id 4>",
+   "summary": "Refresh token reused; session revoked",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": []
+}

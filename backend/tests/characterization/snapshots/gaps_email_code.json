@@ -1,0 +1,216 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/registration-keys",
+   "status": 201,
+   "body": {
+    "id": "<id 1>",
+    "role_key": "student",
+    "scope_type": "institution",
+    "scope_id": null,
+    "label": "",
+    "key_hint": "<secret>",
+    "max_uses": 5,
+    "uses": 0,
+    "expires_at": "2026-04-10T09:00:01Z",
+    "revoked_at": null,
+    "raw_key": "<secret>"
+   }
+  },
+  {
+   "call": "POST /auth/signup",
+   "status": 202,
+   "body": {
+    "message": "Check your inbox for a code to confirm your email address."
+   }
+  },
+  {
+   "call": "POST /auth/email-verification/confirm-code",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/email-verification/confirm-code",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/email-verification/confirm-code",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/email-verification/confirm-code",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/email-verification/confirm-code",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/email-verification/confirm-code",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/email-verification/confirm-code",
+   "status": 400,
+   "body": {
+    "error": "That code isn't valid. Check you typed it correctly and that it hasn't expired or been used.",
+    "code": "INVALID_CODE"
+   }
+  },
+  {
+   "call": "POST /auth/email-verification/resend",
+   "status": 202,
+   "body": {
+    "message": "If that account needs confirming, we've sent a new code. Check your inbox."
+   }
+  },
+  {
+   "call": "POST /auth/email-verification/confirm-code",
+   "status": 200,
+   "body": {
+    "message": "Your email address is confirmed. You can sign in now."
+   }
+  },
+  {
+   "call": "POST /auth/email-verification/resend",
+   "status": 202,
+   "body": {
+    "message": "If that account needs confirming, we've sent a new code. Check your inbox."
+   }
+  }
+ ],
+ "email_verification_tokens": [
+  {
+   "code_attempts": 6,
+   "used_at": "2026-03-11 09:00:10+00:00",
+   "expires_at": "2026-03-13 09:00:02+00:00"
+  },
+  {
+   "code_attempts": 0,
+   "used_at": "2026-03-11 09:00:11+00:00",
+   "expires_at": "2026-03-13 09:00:10+00:00"
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 3>",
+   "target_type": "session",
+   "target_id": "<id 4>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "access.registration_key_issued",
+   "category": "access",
+   "actor_id": "<id 2>",
+   "institution_id": "<id 3>",
+   "target_type": "registration_key",
+   "target_id": "<id 1>",
+   "summary": "Registration key ••••<hint> issued for student (institution)",
+   "ip": "testclient",
+   "meta": {
+    "role": "student",
+    "scope_type": "institution",
+    "max_uses": 5,
+    "days": 30
+   }
+  },
+  {
+   "action": "access.self_signup",
+   "category": "access",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 3>",
+   "target_type": "user",
+   "target_id": "<id 5>",
+   "summary": "Self sign-up (student)",
+   "ip": "testclient",
+   "meta": {
+    "account_type": "student",
+    "role": "student",
+    "registration_key_id": "<id 1>",
+    "guardian_invite_id": null,
+    "sso_provider": null
+   }
+  },
+  {
+   "action": "email.sent",
+   "category": "notification",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 3>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "email_verification email to nora@example.com",
+   "ip": null,
+   "meta": {
+    "template": "email_verification",
+    "key": "verify:<id 6>",
+    "delivered": true
+   }
+  },
+  {
+   "action": "email.sent",
+   "category": "notification",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 3>",
+   "target_type": "email",
+   "target_id": null,
+   "summary": "email_verification email to nora@example.com",
+   "ip": null,
+   "meta": {
+    "template": "email_verification",
+    "key": "verify:<id 7>",
+    "delivered": true
+   }
+  },
+  {
+   "action": "auth.email_verified",
+   "category": "security",
+   "actor_id": "<id 5>",
+   "institution_id": "<id 3>",
+   "target_type": null,
+   "target_id": null,
+   "summary": "Email address confirmed",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": [
+  {
+   "to": "nora@example.com",
+   "subject": "Confirm your email address",
+   "body": "Your confirmation code for Deadline X is <6 digits>. Enter it on the confirmation page, or open this link: http://localhost:3000/verify-email#token=<token> (valid for 48 hours). If you didn't expect this, ignore it."
+  },
+  {
+   "to": "nora@example.com",
+   "subject": "Confirm your email address",
+   "body": "Your confirmation code for Deadline X is <6 digits>. Enter it on the confirmation page, or open this link: http://localhost:3000/verify-email#token=<token> (valid for 48 hours). If you didn't expect this, ignore it."
+  }
+ ]
+}

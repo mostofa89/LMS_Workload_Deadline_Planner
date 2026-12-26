@@ -1,0 +1,98 @@
+{
+ "calls": [
+  {
+   "call": "POST /auth/guardian-invites",
+   "status": 201,
+   "body": {
+    "id": "<id 1>",
+    "code": "<code>",
+    "code_hint": "<secret>",
+    "expires_at": "2026-03-18T09:00:01Z"
+   }
+  },
+  {
+   "call": "POST /auth/guardian-invites",
+   "status": 201,
+   "body": {
+    "id": "<id 2>",
+    "code": "<code>",
+    "code_hint": "<secret>",
+    "expires_at": "2026-04-10T09:00:02Z"
+   }
+  },
+  {
+   "call": "POST /auth/guardian-invites",
+   "status": 422,
+   "body": {
+    "detail": [
+     {
+      "type": "less_than_equal",
+      "loc": [
+       "body",
+       "expires_in_days"
+      ],
+      "msg": "Input should be less than or equal to 30",
+      "input": 31,
+      "ctx": {
+       "le": 30
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "guardian_invites": [
+  {
+   "guardian_email": "",
+   "relation": "",
+   "permitted_fields": [],
+   "notify": false,
+   "expires_at": "2026-03-18 09:00:01+00:00"
+  },
+  {
+   "guardian_email": "pat@example.com",
+   "relation": "aunt",
+   "permitted_fields": [
+    "early_warning"
+   ],
+   "notify": true,
+   "expires_at": "2026-04-10 09:00:02+00:00"
+  }
+ ],
+ "records": [
+  {
+   "action": "auth.login_succeeded",
+   "category": "security",
+   "actor_id": "<id 3>",
+   "institution_id": "<id 4>",
+   "target_type": "session",
+   "target_id": "<id 5>",
+   "summary": "Signed in (password, 2FA)",
+   "ip": null,
+   "meta": {}
+  },
+  {
+   "action": "access.guardian_invite_issued",
+   "category": "access",
+   "actor_id": "<id 3>",
+   "institution_id": "<id 4>",
+   "target_type": "guardian_invite",
+   "target_id": "<id 1>",
+   "summary": "Guardian invite ••••<hint> created",
+   "ip": "testclient",
+   "meta": {}
+  },
+  {
+   "action": "access.guardian_invite_issued",
+   "category": "access",
+   "actor_id": "<id 3>",
+   "institution_id": "<id 4>",
+   "target_type": "guardian_invite",
+   "target_id": "<id 2>",
+   "summary": "Guardian invite ••••<hint> created",
+   "ip": "testclient",
+   "meta": {}
+  }
+ ],
+ "emails": []
+}

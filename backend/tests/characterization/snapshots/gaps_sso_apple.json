@@ -1,0 +1,18 @@
+{
+ "calls": [],
+ "sent": [
+  {
+   "consent": "https://appleid.apple.com/auth/authorize?client_id=apple-id&redirect_uri=http%3A%2F%2Flocalhost%3A8080%2Fapi%2Fv1%2Fauth%2Fsso%2Fapple%2Freturn&response_type=code&response_mode=form_post&scope=name+email&state=<value>&nonce=<value>",
+   "token": "https://appleid.apple.com/auth/token",
+   "data": {
+    "code": "abc",
+    "client_id": "apple-id",
+    "redirect_uri": "http://localhost:8080/api/v1/auth/sso/apple/return",
+    "grant_type": "authorization_code"
+   },
+   "keys": "https://appleid.apple.com/auth/keys"
+  }
+ ],
+ "records": [],
+ "emails": []
+}

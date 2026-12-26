@@ -1,0 +1,19 @@
+{
+ "calls": [],
+ "sent": [
+  {
+   "consent": "https://accounts.google.com/o/oauth2/v2/auth?client_id=google-id&redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fsso%2Fcallback%2Fgoogle&response_type=code&scope=openid+email+profile&state=<value>&nonce=<value>&prompt=select_account",
+   "token": "https://oauth2.googleapis.com/token",
+   "data": {
+    "code": "abc",
+    "client_id": "google-id",
+    "client_secret": "google-secret",
+    "redirect_uri": "http://localhost:3000/sso/callback/google",
+    "grant_type": "authorization_code"
+   },
+   "keys": "https://www.googleapis.com/oauth2/v3/certs"
+  }
+ ],
+ "records": [],
+ "emails": []
+}
