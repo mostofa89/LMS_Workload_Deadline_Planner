@@ -100,6 +100,7 @@ from app.models import (
 
 ASSESSMENT_TYPES = ("exam", "project", "presentation", "assignment", "quiz", "lab")
 RECOVERY_CODE_COUNT = 10
+KEY_MAX_USES, KEY_MAX_DAYS, INVITE_MAX_DAYS = 500, 90, 30
 TOTP_STEP_SECONDS = 30
 OTP_RESEND_SECONDS = 30
 GUESSES_PER_IP = 50  # wrong sign-up or confirmation codes before a lockout
@@ -249,8 +250,9 @@ def issue_registration_key(
     if actor is not None:
         ensure_no_escalation(actor, {c.capability for c in role.capabilities})
     scope_id = _key_scope_id(scope_type, scope_id)
-    if not (1 <= max_uses <= 500 and 1 <= expires_in_days <= 90):
-        raise ValidationFailed("Uses must be 1-500 and validity 1-90 days.", code="INVALID_MAX_USES_OR_EXPIRES")
+    if not (1 <= max_uses <= KEY_MAX_USES and 1 <= expires_in_days <= KEY_MAX_DAYS):
+        raise ValidationFailed(f"Uses must be 1-{KEY_MAX_USES} and validity 1-{KEY_MAX_DAYS} days.",
+                               code="INVALID_MAX_USES_OR_EXPIRES")
     raw = role_prefix(role_key) + "-" + human_code(6)  # 24 random characters, ~118 bits
     key_row = RegistrationKey(
         institution_id=institution_id,
@@ -1649,8 +1651,8 @@ def revoke_registration_key(db: Session, actor: Any, key_id: uuid.UUID, reason: 
 
 
 def issue_guardian_invite(db: Session, student: User, body: Any, ip: str | None) -> tuple[GuardianInvite, str]:
-    if not (1 <= body.expires_in_days <= 30):
-        raise ValidationFailed("Guardian invite validity must be 1-30 days.", code="INVALID_EXPIRES")
+    if not (1 <= body.expires_in_days <= INVITE_MAX_DAYS):
+        raise ValidationFailed(f"Guardian invite validity must be 1-{INVITE_MAX_DAYS} days.", code="INVALID_EXPIRES")
     raw = "GRD-" + human_code(3)
     invite = GuardianInvite(
         student_id=student.id,
