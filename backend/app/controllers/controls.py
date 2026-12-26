@@ -748,13 +748,13 @@ def login(db: Session, email: str, password: str, client: ClientInfo) -> LoginOu
 def _finish_sign_in(db: Session, user: User, method: str, client: ClientInfo) -> LoginOutcome:
     """After the first factor (password or Google/Apple): ask for the second factor, require 2FA
     setup, or start the session. The caller commits."""
-    settings = get_settings()
+    token_life = timedelta(minutes=get_settings().mfa_token_minutes)
     methods = mfa_methods(db, user)
     if methods:
-        token = create_jwt_token(user.id, "mfa", timedelta(minutes=settings.mfa_token_minutes), {"amr": method})
+        token = create_jwt_token(user.id, "mfa", token_life, {"amr": method})
         return LoginOutcome(mfa_token=token, mfa_methods=methods)
     if mfa_required_for(user):
-        token = create_jwt_token(user.id, "mfa_enroll", timedelta(minutes=settings.mfa_token_minutes * 2), {"amr": method})
+        token = create_jwt_token(user.id, "mfa_enroll", token_life * 2, {"amr": method})
         return LoginOutcome(mfa_token=token, enrollment_required=True)
     return LoginOutcome(
         tokens=create_session(db, user, method=method, mfa_verified=False, ip=client.ip, ua=client.user_agent)
