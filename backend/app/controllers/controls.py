@@ -2501,6 +2501,20 @@ def _students_by_email(db: Session, actor: Any, courses: list) -> dict[str, User
     return users
 
 
+def _enroll(db: Session, section: Section, student: User) -> bool:
+    """True if the enrollment is new or active again."""
+    enrollment = db.scalar(
+        select(Enrollment).where(Enrollment.section_id == section.id, Enrollment.student_id == student.id)
+    )
+    if enrollment is None:
+        db.add(Enrollment(section_id=section.id, student_id=student.id, status="active"))
+        return True
+    if enrollment.status != "active":
+        enrollment.status = "active"
+        return True
+    return False
+
+
 def _upsert_sections(
     db: Session, course: Course, sections: list, users: dict[str, User]
 ) -> tuple[dict[str, Section], int]:
@@ -2514,15 +2528,7 @@ def _upsert_sections(
         section_by_code[code] = section
         for raw_email in section_data.student_emails:
             student = users[normalize_email(str(raw_email))]
-            enrollment = db.scalar(
-                select(Enrollment).where(Enrollment.section_id == section.id, Enrollment.student_id == student.id)
-            )
-            if enrollment is None:
-                db.add(Enrollment(section_id=section.id, student_id=student.id, status="active"))
-                enrolled += 1
-            elif enrollment.status != "active":
-                enrollment.status = "active"
-                enrolled += 1
+            enrolled += _enroll(db, section, student)
     return section_by_code, enrolled
 
 
