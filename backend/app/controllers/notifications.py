@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.controllers.audit import record
 from app.database import as_utc, utcnow
-from app.models import Assessment, Course, Enrollment, User, UserPreferences
+from app.models import Assessment, AssessmentSection, Course, Enrollment, User, UserPreferences
 
 log = logging.getLogger("app.email")
 
@@ -259,13 +259,20 @@ def _course_students(db: Session, course_id) -> list:
     return list(db.scalars(select(Enrollment.student_id).where(Enrollment.section_id.in_(section_ids))))
 
 
+def _assessment_students(db: Session, assessment: Assessment) -> set:
+    """The students in the assessment's sections, or in the whole course if it names none."""
+    target_sections = list(db.scalars(
+        select(AssessmentSection.section_id).where(AssessmentSection.assessment_id == assessment.id)))
+    if not target_sections:
+        return set(_course_students(db, assessment.course_id))
+    return set(db.scalars(select(Enrollment.student_id).where(Enrollment.section_id.in_(target_sections))))
+
+
 def run_deadline_reminders(db: Session, *, within_hours: int = 48, actor_id=None, now=None) -> dict[str, Any]:
     """Email every student about deadlines closing within `within_hours` (default two days).
 
     One message per assessment; the student's `email` channel is respected. Intended for the
     nightly script, also exposed as POST /api/v1/workload/reminders/run."""
-    from app.models import AssessmentSection
-
     now = as_utc(now or utcnow())
     horizon = now + timedelta(hours=within_hours)
     stmt = (
@@ -279,14 +286,7 @@ def run_deadline_reminders(db: Session, *, within_hours: int = 48, actor_id=None
     rows = db.execute(stmt).all()  # materialize before writes below touch the session
     for assessment, course in rows:
         assessments_hit += 1
-        target_sections = list(db.scalars(
-            select(AssessmentSection.section_id).where(AssessmentSection.assessment_id == assessment.id)))
-        if target_sections:
-            student_ids = list(db.scalars(
-                select(Enrollment.student_id).where(Enrollment.section_id.in_(target_sections))))
-        else:
-            student_ids = _course_students(db, course.id)
-        for sid in sorted(set(student_ids), key=str):
+        for sid in sorted(_assessment_students(db, assessment), key=str):
             student = db.get(User, sid)
             if student is None or not _email_enabled(db, sid):
                 skipped += 1
