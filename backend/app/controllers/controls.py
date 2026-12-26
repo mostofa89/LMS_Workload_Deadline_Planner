@@ -193,6 +193,14 @@ def _user_by_email(db: Session, email: str) -> User | None:
     return db.scalar(select(User).where(User.email == email))
 
 
+def _own_row(db: Session, user: User, model: Any, row_id: uuid.UUID, missing: NotFound) -> Any:
+    """The row, if it belongs to the user. Otherwise raises `missing`."""
+    row = db.get(model, row_id)
+    if row is None or row.user_id != user.id:
+        raise missing
+    return row
+
+
 def _record_security(db: Session, user: User, ip: str | None, action: str, summary: str, **details: Any) -> None:
     """Audit something a user did to their own account. `details` are further fields of `record`."""
     record(db, action, category="security", actor_id=user.id, institution_id=user.institution_id, ip=ip,
@@ -682,9 +690,7 @@ def list_sessions(db: Session, user_id: uuid.UUID) -> list[AuthSession]:
 
 
 def revoke_own_session(db: Session, user: User, session_id: uuid.UUID, ip: str | None) -> None:
-    session = db.get(AuthSession, session_id)
-    if session is None or session.user_id != user.id:
-        raise NotFound("We couldn't find that session.")
+    session = _own_row(db, user, AuthSession, session_id, NotFound("We couldn't find that session."))
     revoke_session(session, "revoked_by_user")
     _record_security(db, user, ip, "auth.session_revoked", "Session signed out", target_type="session",
                      target_id=session.id)
@@ -1325,9 +1331,7 @@ def linked_identities(db: Session, user_id: uuid.UUID) -> list[SsoIdentity]:
 
 def unlink_identity(db: Session, user: User, identity_id: uuid.UUID, ip: str | None) -> None:
     """Refused when it's the only way left to sign in (no password and no other linked account)."""
-    identity = db.get(SsoIdentity, identity_id)
-    if identity is None or identity.user_id != user.id:
-        raise NotFound("We couldn't find that linked account.")
+    identity = _own_row(db, user, SsoIdentity, identity_id, NotFound("We couldn't find that linked account."))
     if user.password_hash is None and len(linked_identities(db, user.id)) <= 1:
         raise Conflict("Set a password first (use 'Forgot password'), or you won't be able to sign in.",
                        code="LAST_SIGN_IN_METHOD")
