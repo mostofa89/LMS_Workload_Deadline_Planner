@@ -278,7 +278,7 @@ def signup(
         timezone=profile.timezone or "UTC",
     )
     _create_account(db, user, password, sso_identity, sso_provider, now)
-    _grant_signup_role(db, user, profile.account_type, key_row, now)
+    _grant_signup_role(db, user, profile.account_type, key_row)
     if invite is not None:
         _link_from_invite(db, user, invite, now)
     record(
@@ -432,9 +432,7 @@ def _create_account(
     db.add(UserPreferences(user_id=user.id))
 
 
-def _grant_signup_role(
-    db: Session, user: User, account_type: str, key_row: RegistrationKey | None, now: datetime
-) -> None:
+def _grant_signup_role(db: Session, user: User, account_type: str, key_row: RegistrationKey | None) -> None:
     if key_row is not None:
         key_row.uses += 1
         role_key = key_row.role_key
