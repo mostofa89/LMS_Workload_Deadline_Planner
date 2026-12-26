@@ -178,6 +178,16 @@ def guardian_code_digest(raw: str) -> str:
     return token_digest("guardian:" + normalize_code(raw))
 
 
+def _key_scope_id(scope_type: str, scope_id: uuid.UUID | None) -> uuid.UUID | None:
+    """The checked scope ID; None for a key that covers the whole institution."""
+    if scope_type not in ("institution", "department", "program", "section"):
+        raise ValidationFailed("Choose a valid scope.", code="INVALID_SCOPE")
+    if scope_type != "institution" and scope_id is None:
+        raise ValidationFailed("Choose the department, program or section this key applies to.",
+                               code="SCOPE_ID_REQUIRED")
+    return None if scope_type == "institution" else scope_id
+
+
 def issue_registration_key(
     db: Session,
     *,
@@ -199,13 +209,7 @@ def issue_registration_key(
     role = get_role(db, institution_id, role_key)
     if actor is not None:
         ensure_no_escalation(actor, {c.capability for c in role.capabilities})
-    if scope_type not in ("institution", "department", "program", "section"):
-        raise ValidationFailed("Choose a valid scope.", code="INVALID_SCOPE")
-    if scope_type != "institution" and scope_id is None:
-        raise ValidationFailed("Choose the department, program or section this key applies to.",
-                               code="SCOPE_ID_REQUIRED")
-    if scope_type == "institution":
-        scope_id = None
+    scope_id = _key_scope_id(scope_type, scope_id)
     if not (1 <= max_uses <= 500 and 1 <= expires_in_days <= 90):
         raise ValidationFailed("Uses must be 1-500 and validity 1-90 days.", code="INVALID_MAX_USES_OR_EXPIRES")
     raw = role_prefix(role_key) + "-" + human_code(6)  # 24 random characters, ~118 bits
