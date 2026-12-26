@@ -212,7 +212,7 @@ def issue_registration_key(
     if not (1 <= max_uses <= 500 and 1 <= expires_in_days <= 90):
         raise ValidationFailed("Uses must be 1-500 and validity 1-90 days.", code="INVALID_MAX_USES_OR_EXPIRES")
     raw = role_prefix(role_key) + "-" + human_code(6)  # 24 random characters, ~118 bits
-    k = RegistrationKey(
+    key_row = RegistrationKey(
         institution_id=institution_id,
         role_key=role_key,
         scope_type=scope_type,
@@ -224,7 +224,7 @@ def issue_registration_key(
         expires_at=utcnow() + timedelta(days=expires_in_days),
         created_by=actor_id,
     )
-    db.add(k)
+    db.add(key_row)
     db.flush()
     record(
         db,
@@ -233,12 +233,12 @@ def issue_registration_key(
         actor_id=actor_id,
         institution_id=institution_id,
         target_type="registration_key",
-        target_id=k.id,
+        target_id=key_row.id,
         ip=ip,
-        summary=f"Registration key ••••{k.key_hint} issued for {role_key} ({scope_type})",
+        summary=f"Registration key ••••{key_row.key_hint} issued for {role_key} ({scope_type})",
         meta={"role": role_key, "scope_type": scope_type, "max_uses": max_uses, "days": expires_in_days},
     )
-    return k, raw
+    return key_row, raw
 
 
 def signup(
