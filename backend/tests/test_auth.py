@@ -9,6 +9,7 @@ import pyotp
 import pytest
 from sqlalchemy import select
 
+from app.config import get_settings
 from app.controllers import security
 from app.controllers.controls import issue_registration_key
 from app.models import AuthSession, User
@@ -255,6 +256,39 @@ def test_superadmins_must_enroll_before_signing_in(client, db, institution):
                        json={"mfa_token": r["mfa_token"], "code": pyotp.TOTP(secret).now()})
     assert done.status_code == 200 and len(done.json()["recovery_codes"]) == 10
     assert db.scalar(select(AuthSession)).mfa_verified is True
+
+
+def test_an_emailed_code_instead_of_the_required_app(client, db, institution, monkeypatch):
+    _signup(client, db, institution, email="ada@uni.edu", role="superadmin")
+    r = _login(client, email="ada@uni.edu").json()
+    assert (r["status"], r["methods"]) == ("mfa_enrollment_required", ["email"])
+    step = {"mfa_token": r["mfa_token"]}
+    assert client.post(f"{API}/mfa/send-code", json=step).status_code == 202
+    code = re.search(r"sign-in code is (\d{6})", _last_email("ada@uni.edu")).group(1)
+
+    wrong = "000000" if code != "000000" else "111111"
+    for method, value in [("email", wrong), ("totp", code), ("recovery_code", code)]:
+        refused = client.post(f"{API}/mfa/verify", json={**step, "method": method, "code": value})
+        assert (refused.status_code, refused.json()["code"]) == (400, "INVALID_CODE")
+    assert client.post(f"{API}/mfa/verify", json={**step, "method": "email", "code": code}).status_code == 200
+    assert db.scalar(select(AuthSession)).mfa_verified is True
+    again = client.post(f"{API}/mfa/verify", json={**step, "method": "email", "code": code})
+    assert again.status_code == 400  # a code works once
+    assert _login(client, email="ada@uni.edu").json()["status"] == "mfa_enrollment_required"  # asked every time
+
+    monkeypatch.setattr(get_settings(), "mfa_email_otp_enabled", False)
+    r = _login(client, email="ada@uni.edu").json()
+    assert (r["status"], r["methods"]) == ("mfa_enrollment_required", [])
+    refused = client.post(f"{API}/mfa/send-code", json={"mfa_token": r["mfa_token"]})
+    assert (refused.status_code, refused.json()["code"]) == (400, "OTP_UNAVAILABLE")
+
+
+def test_the_design_of_an_email_with_a_code():
+    html = security.html_wrapper("Confirm <b>", "Hi & welcome", code="123456", button="Confirm my email",
+                                 link='https://x.example/verify-email#token=a"b', note="Works once.")
+    assert "123456" in html and "Works once." in html and "Hi &amp; welcome" in html
+    assert 'href="https://x.example/verify-email#token=a&quot;b"' in html
+    assert "<b>" not in html and "class=" not in html  # escaped, and styled without a style sheet
 
 
 # ---------------------------------------------------------------- passwords

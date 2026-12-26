@@ -303,7 +303,7 @@ class TokenPair:
 @dataclass
 class LoginOutcome:
     """Exactly one of: `tokens` (signed in), `mfa_token` + `mfa_methods` (enter a second factor),
-    `mfa_token` + `enrollment_required` (set up an authenticator app first), or `signup_token`
+    `mfa_token` + `enrollment_required` (set up an authenticator app, or use one of `mfa_methods`), or `signup_token`
     (a Google/Apple identity with no account yet: finish with `sso_signup`)."""
 
     tokens: TokenPair | None = None
@@ -897,8 +897,8 @@ def _totp_factor(db: Session, user_id: uuid.UUID) -> MfaFactor | None:
 
 
 def mfa_methods(db: Session, user: User) -> list[str]:
-    """Second-factor methods available to the user. Email codes and recovery codes are backups for
-    an enrolled authenticator, never a factor on their own."""
+    """Second-factor methods of a user with an authenticator; empty without one. Email codes and recovery codes
+    are its backups. People who must use two steps but have no authenticator: see `_methods_without_app`."""
     kinds = {f.kind for f in confirmed_factors(db, user.id)}
     if not kinds:
         return []
@@ -907,6 +907,11 @@ def mfa_methods(db: Session, user: User) -> list[str]:
         methods.append("email")
     methods.append("recovery_code")
     return methods
+
+
+def _methods_without_app() -> list[str]:
+    """What someone may use instead of setting up the authenticator app that their role requires."""
+    return ["email"] if get_settings().mfa_email_otp_enabled else []
 
 
 def mfa_exempt(user: User) -> bool:
@@ -971,7 +976,7 @@ def _finish_sign_in(db: Session, user: User, method: str, client: ClientInfo) ->
         return LoginOutcome(mfa_token=token, mfa_methods=methods)
     if mfa_required_for(user):
         token = create_jwt_token(user.id, "mfa_enroll", token_life * 2, {"amr": method})
-        return LoginOutcome(mfa_token=token, enrollment_required=True)
+        return LoginOutcome(mfa_token=token, mfa_methods=_methods_without_app(), enrollment_required=True)
     return LoginOutcome(
         tokens=create_session(db, user, method=method, mfa_verified=False, ip=client.ip, ua=client.user_agent)
     )
@@ -995,6 +1000,14 @@ def _user_from_mfa_token(db: Session, token: str, purpose: str) -> User:
     if user is None or user.status != "active":
         raise NotAuthenticated()
     return user
+
+
+def _second_step(db: Session, token: str) -> tuple[User, list[str], str]:
+    """The user behind a sign-in that waits for the second factor, the methods they may use, and the token's purpose."""
+    if decode_jwt_token(token, "mfa_enroll") is not None:
+        return enrollment_user(db, token), _methods_without_app(), "mfa_enroll"
+    user = _user_from_mfa_token(db, token, "mfa")
+    return user, mfa_methods(db, user), "mfa"
 
 
 def _verify_totp(factor: MfaFactor, code: str, now: datetime) -> bool:
@@ -1050,8 +1063,10 @@ def _verify_otp(db: Session, user_id: uuid.UUID, code: str, now: datetime) -> bo
     return False
 
 
-def _check_second_factor(db: Session, user: User, method: str, code: str, now: datetime) -> bool:
-    if method not in mfa_methods(db, user):
+def _check_second_factor(
+    db: Session, user: User, methods: list[str], method: str, code: str, now: datetime
+) -> bool:
+    if method not in methods:
         return False
     code = normalize_code(code)
     if method == "totp":
@@ -1064,10 +1079,10 @@ def _check_second_factor(db: Session, user: User, method: str, code: str, now: d
 
 def verify_mfa(db: Session, mfa_token: str, method: str, code: str, client: ClientInfo) -> TokenPair:
     now = utcnow()
-    user = _user_from_mfa_token(db, mfa_token, "mfa")
+    user, methods, purpose = _second_step(db, mfa_token)
     keys = [(security.mfa_key(user.id), get_settings().login_lockout_threshold)]
     security.check_throttle(db, keys, now)
-    if not _check_second_factor(db, user, method, code, now):
+    if not _check_second_factor(db, user, methods, method, code, now):
         security.register_failure(db, keys, now)
         _record_security(db, user, client.ip, "auth.mfa_failed", f"2FA failed ({method})")
         db.commit()
@@ -1075,7 +1090,7 @@ def verify_mfa(db: Session, mfa_token: str, method: str, code: str, client: Clie
     if method == "recovery_code":
         _record_security(db, user, client.ip, "auth.recovery_code_used", "Recovery code used")
     security.clear_throttle(db, keys)
-    pair = create_session(db, user, method=_first_factor(mfa_token, "mfa"), mfa_verified=True,
+    pair = create_session(db, user, method=_first_factor(mfa_token, purpose), mfa_verified=True,
                           ip=client.ip, ua=client.user_agent)
     db.commit()
     return pair
@@ -1083,8 +1098,8 @@ def verify_mfa(db: Session, mfa_token: str, method: str, code: str, client: Clie
 
 def send_otp(db: Session, mfa_token: str, channel: str) -> None:
     """Emails a 6-digit sign-in code (valid 10 minutes) during the second sign-in step."""
-    user = _user_from_mfa_token(db, mfa_token, "mfa")
-    if channel != "email" or "email" not in mfa_methods(db, user):
+    user, methods, _ = _second_step(db, mfa_token)
+    if channel != "email" or "email" not in methods:
         raise ValidationFailed("Email codes aren't available. Use your authenticator app.", code="OTP_UNAVAILABLE")
     now = utcnow()
     recent = db.scalar(

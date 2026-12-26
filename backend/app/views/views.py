@@ -353,7 +353,7 @@ def _login_out(response: Response, out: controls.LoginOutcome) -> schemas.LoginO
         return schemas.LoginOut(status="signup_required", signup_token=out.signup_token, email=out.signup_email,
                                 full_name=out.signup_name)
     if out.enrollment_required:
-        return schemas.LoginOut(status="mfa_enrollment_required", mfa_token=out.mfa_token)
+        return schemas.LoginOut(status="mfa_enrollment_required", mfa_token=out.mfa_token, methods=out.mfa_methods)
     return schemas.LoginOut(status="mfa_required", mfa_token=out.mfa_token, methods=out.mfa_methods)
 
 

@@ -272,7 +272,7 @@ While `SMTP_HOST` is empty, emails (confirmation codes, sign-in codes, reset lin
 | --- | --- | --- |
 | `REQUIRE_EMAIL_VERIFICATION` | `true` | Users must confirm their email before signing in |
 | `MFA_REQUIRED_ROLES` | `["admin","superadmin"]` | Roles that must set up an authenticator app |
-| `MFA_EMAIL_OTP_ENABLED` | `true` | Offer emailed codes as a backup second factor |
+| `MFA_EMAIL_OTP_ENABLED` | `true` | Offer emailed codes as a backup second factor, and instead of an authenticator app. Set to `false` to insist on the app |
 | `LOGIN_FREE_ATTEMPTS`, `LOGIN_LOCKOUT_THRESHOLD`, `LOGIN_LOCKOUT_MINUTES`, `LOGIN_MAX_DELAY_SECONDS` | `3`, `10`, `15`, `30` | Throttling |
 | `EMAIL_VERIFICATION_HOURS`, `PASSWORD_RESET_MINUTES`, `MFA_TOKEN_MINUTES` | `48`, `30`, `5` | Link and code lifetimes |
 | `ENV` | `development` | Set to `production` in production (stops printing emails, turns demo mode off) |

@@ -21,7 +21,7 @@ export default function TwoFactorPage() {
   const router = useRouter();
   const { pendingMfa, verify2FA, completeEnrollment } = useAuth();
   const [method, setMethod] = useState<Method>(() =>
-    pendingMfa && !pendingMfa.methods.includes("totp") && pendingMfa.methods.includes("email") ? "email" : "totp");
+    pendingMfa && !pendingMfa.enrollment && !pendingMfa.methods.includes("totp") && pendingMfa.methods.includes("email") ? "email" : "totp");
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,11 +56,14 @@ export default function TwoFactorPage() {
 
   if (!pendingMfa) return null;
 
+  const settingUpApp = pendingMfa.enrollment && method !== "email";
+
   const sendEmail = async () => {
     setError(null);
     try {
       await authApi.sendCode(pendingMfa.token);
       setMethod("email");
+      setCode("");
       toast.success("Code sent", { description: "Check your email. The code expires in 10 minutes." });
     } catch (e) {
       setError(errorMessage(e, "Couldn't send a code."));
@@ -71,7 +74,7 @@ export default function TwoFactorPage() {
     setLoading(true);
     setError(null);
     try {
-      if (pendingMfa.enrollment) {
+      if (settingUpApp) {
         enrolling.current = true;
         setRecovery(await completeEnrollment(code));
         return;
@@ -88,7 +91,7 @@ export default function TwoFactorPage() {
   };
 
   const otp = method !== "recovery_code";
-  const subtitle = pendingMfa.enrollment
+  const subtitle = settingUpApp
     ? "Your role requires an authenticator app. Add this key to the app, then enter the 6-digit code it shows."
     : method === "totp"
       ? "Enter the 6-digit code from your authenticator app."
@@ -96,8 +99,8 @@ export default function TwoFactorPage() {
         ? `Enter the code we emailed to ${pendingMfa.email.replace(/^(.{2}).*(@.*)$/, "$1•••$2")}.`
         : "Enter one of your recovery codes.";
   return (
-    <AuthShell title={pendingMfa.enrollment ? "Set up two-step verification" : "Two-step verification"} subtitle={subtitle} back={back}>
-      {pendingMfa.enrollment && (
+    <AuthShell title={settingUpApp ? "Set up two-step verification" : "Two-step verification"} subtitle={subtitle} back={back}>
+      {settingUpApp && (
         enroll ? (
           <p className={cn(a.notice, "break-all font-mono")} aria-label="Authenticator key">{enroll.secret}</p>
         ) : (
@@ -114,16 +117,16 @@ export default function TwoFactorPage() {
         <AuthCta busy={loading} disabled={otp ? code.length !== 6 : code.length < 6}>Confirm and continue</AuthCta>
       </form>
 
-      {!pendingMfa.enrollment && (
+      {(!pendingMfa.enrollment || pendingMfa.methods.length > 0) && (
         <div className="flex flex-wrap items-center justify-center gap-4">
-          {pendingMfa.methods.includes("totp") && method !== "totp" && (
+          {(pendingMfa.enrollment || pendingMfa.methods.includes("totp")) && method !== "totp" && (
             <button type="button" className={a.linkStrong} onClick={() => { setMethod("totp"); setCode(""); }}>
               <Smartphone className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" /> Use authenticator
             </button>
           )}
           {pendingMfa.methods.includes("email") && (
             <button type="button" className={a.linkStrong} onClick={() => void sendEmail()}>
-              <Mail className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" /> {method === "email" ? "Send a new code" : "Email me a code"}
+              <Mail className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" /> {method === "email" ? "Send a new code" : settingUpApp ? "No app? Email me a code instead" : "Email me a code"}
             </button>
           )}
           {pendingMfa.methods.includes("recovery_code") && method !== "recovery_code" && (

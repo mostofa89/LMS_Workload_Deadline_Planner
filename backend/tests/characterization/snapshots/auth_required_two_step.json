@@ -16,7 +16,9 @@
     "access_token": null,
     "expires_in": null,
     "mfa_token": "<secret>",
-    "methods": null,
+    "methods": [
+     "email"
+    ],
     "signup_token": null,
     "email": null,
     "full_name": null

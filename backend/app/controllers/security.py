@@ -831,11 +831,17 @@ EMAIL_TEMPLATES: dict[str, dict[str, str]] = {
         "subject": "Your sign-in code",
         "body": "Your sign-in code is {code}. It expires in {minutes} minutes. "
         "If you didn't try to sign in, change your password.",
+        "intro": "Enter this code to finish signing in to {app}.",
+        "note": "The code works once, for {minutes} minutes. Never share it. If you didn't try to sign in, change your "
+        "password.",
     },
     "email_verification": {
         "subject": "Confirm your email address",
         "body": "Your confirmation code for {app} is {code}. Enter it on the confirmation page, or open "
         "this link: {link} (valid for {hours} hours). If you didn't expect this, ignore it.",
+        "intro": "Welcome! Enter this code on the confirmation page to finish creating your {app} account.",
+        "button": "Confirm my email",
+        "note": "The code and the button work for {hours} hours. If you didn't create an account, ignore this email.",
     },
     "password_reset": {
         "subject": "Reset your password",
@@ -851,27 +857,45 @@ EMAIL_TEMPLATES: dict[str, dict[str, str]] = {
 
 DEV_OUTBOX: deque[dict[str, str]] = deque(maxlen=50)
 
-_HTML_STYLE = (
-    "body{font-family:Segoe UI,Arial,sans-serif;color:#1a2233;line-height:1.55}"
-    ".card{max-width:560px;margin:24px auto;border:1px solid #e3e8f0;border-radius:10px;"
-    "padding:24px;background:#ffffff}"
-    ".brand{color:#4450ff;font-weight:700;letter-spacing:.4px;text-transform:uppercase;"
-    "font-size:12px;margin-bottom:12px}"
-    "pre{white-space:pre-wrap;font-family:inherit;margin:0}"
-    ".footer{margin-top:20px;font-size:12px;color:#7a869e}"
-)
 
-
-def html_wrapper(subject: str, text: str) -> str:
-    safe_subject = escape(subject)
-    body = escape(text, quote=False)
+def html_wrapper(subject: str, text: str, code: str = "", button: str = "", link: str = "", note: str = "") -> str:
+    """The designed version of an email. Styles are inline and the layout is a table, because mail apps ignore
+    style sheets. `code` is shown in large digits, `button` opens `link`, and `note` is the small print."""
+    app = escape(get_settings().app_name)
+    font = "font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+    rows = [f'<p style="margin:0;font-size:16px;line-height:25px;color:#4a4d54;white-space:pre-wrap">{escape(text, quote=False)}</p>']
+    if code:
+        rows.append(
+            '<div style="margin:28px 0 0;padding:22px 12px;border:1px solid #d9deff;border-radius:14px;background:#eef0ff;'
+            'text-align:center"><div style="font-size:12px;line-height:16px;letter-spacing:1.5px;color:#3b4fd8;'
+            'font-weight:600">YOUR CODE</div><div style="margin-top:8px;font-family:Menlo,Consolas,monospace;font-size:38px;'
+            f'line-height:46px;letter-spacing:10px;padding-left:10px;font-weight:700;color:#030712">{escape(code)}</div></div>'
+        )
+    if button:
+        rows.append(
+            f'<div style="margin:24px 0 0;text-align:center"><a href="{escape(link)}" style="display:inline-block;'
+            'padding:14px 32px;border-radius:10px;background:#030712;color:#ffffff;font-size:15px;line-height:20px;'
+            f'font-weight:600;text-decoration:none">{escape(button)}</a></div>'
+        )
+    if note:
+        rows.append(f'<p style="margin:28px 0 0;padding-top:20px;border-top:1px solid #e5e7eb;font-size:13px;'
+                    f'line-height:20px;color:#6b7280">{escape(note, quote=False)}</p>')
+    footer = "This is an automatic security message." if code else \
+        "You can manage notification channels in your profile preferences."
     return (
-        f"<!doctype html><html><body style=\"background:#f4f6fb;margin:0\">"
-        f"<div class=\"card\"><div class=\"brand\">{get_settings().app_name}</div>"
-        f"<h2 style=\"margin:0 0 12px;font-size:18px\">{safe_subject}</h2>"
-        f"<pre>{body}</pre>"
-        f"<div class=\"footer\">Sent by {get_settings().app_name}. "
-        f"You can manage notification channels in your profile preferences.</div></div></body></html>"
+        f'<!doctype html><html><body style="margin:0;padding:0;background:#f3f4f8;{font}">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f8">'
+        '<tr><td align="center" style="padding:32px 16px">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;'
+        'border-radius:18px;overflow:hidden;border:1px solid #e5e7eb">'
+        '<tr><td style="padding:24px 32px;background:#0b0a1f;border-bottom:3px solid #ffab48">'
+        '<span style="display:inline-block;width:36px;height:36px;line-height:36px;border-radius:10px;background:#ffffff;'
+        'text-align:center;font-size:19px;vertical-align:middle">&#127891;</span>'
+        f'<span style="padding-left:12px;font-size:19px;font-weight:700;color:#ffffff;vertical-align:middle">{app}</span></td></tr>'
+        f'<tr><td style="padding:32px"><h1 style="margin:0 0 12px;font-size:24px;line-height:31px;font-weight:700;'
+        f'color:#030712">{escape(subject)}</h1>{"".join(rows)}</td></tr></table>'
+        f'<p style="margin:20px 0 0;font-size:12px;line-height:18px;color:#6b7280">Sent by {app}. {footer}</p>'
+        "</td></tr></table></body></html>"
     )
 
 
@@ -956,7 +980,12 @@ def send_app_email(
     values = {"app": get_settings().app_name, **context}
     subject = texts["subject"].format(**values)
     body = texts["body"].format(**values)
-    delivered = deliver_email(to, subject, body, html=html_wrapper(subject, body))
+    if "intro" in texts:  # a code to enter: show it large instead of inside the text
+        html = html_wrapper(subject, texts["intro"].format(**values), code=values["code"], button=texts.get("button", ""),
+                            link=values.get("link", ""), note=texts["note"].format(**values))
+    else:
+        html = html_wrapper(subject, body)
+    delivered = deliver_email(to, subject, body, html=html)
     record_audit(
         db,
         "email.sent" if delivered else "email.failed",
