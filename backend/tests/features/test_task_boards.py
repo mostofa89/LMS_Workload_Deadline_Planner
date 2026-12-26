@@ -8,7 +8,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 
 from app.database import utcnow
-from app.models import Enrollment, ProjectBoard
+from app.models import BoardActivity, Enrollment, ProjectBoard
 from tests.features.conftest import API, make_assessment
 
 
@@ -106,6 +106,11 @@ def test_both_addresses_show_the_same_board(client, world, db):
     assert client.get(old, headers=h).json()["cards"] == []
     activity = client.get(f"{API}/app/kanban/activity", headers=h).json()
     assert [(a["action"], a["target"]) for a in activity][:2] == [("deleted", "Slides"), ("commented", "Slides")]
+
+    untitled = db.scalars(select(BoardActivity).where(BoardActivity.action == "card_deleted")).one()
+    untitled.details = {}  # rows saved before titles were stored
+    db.commit()
+    assert "a task" in [a["target"] for a in client.get(f"{API}/app/kanban/activity", headers=h).json()]
 
 
 def test_who_reaches_a_board(client, world, db):

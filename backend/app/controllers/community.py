@@ -1078,7 +1078,7 @@ def kanban_activity(db: Session, p: Principal) -> list[dict[str, Any]]:
             "id": str(event.id),
             "member": name or "Former member",
             "action": ACTIONS.get(event.action, event.action.replace("_", " ")),
-            "target": event.details["card_title"],
+            "target": event.details.get("card_title", "a task"),
             "at": iso(event.created_at),
         }
         for event, name in rows
