@@ -122,3 +122,34 @@ def test_each_assessment_gets_one_section_and_back(database, old_rows):
         assert read("""SELECT u.full_name, p.grade_percent FROM assessment_progress p
                        JOIN users u ON u.id = p.student_id JOIN assessments a ON a.id = p.assessment_id
                        WHERE a.title = 'Quiz' ORDER BY 1""") == [("alice", 80), ("bob", 60)]
+
+
+COURSE_TABLES = {"cohorts", "holidays", "course_modules", "course_lessons", "lesson_progress", "attendance_records",
+                 "milestones", "milestone_dependencies", "exam_sessions", "study_blocks", "student_estimates",
+                 "effort_logs", "time_entries"}
+
+
+def test_the_course_tables_leave_stored_rows_as_they_are(database, old_rows):
+    c = database.connection
+    read = lambda sql: [tuple(row) for row in c.execute(text(sql))]  # noqa: E731
+    schema = """SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns
+                WHERE table_schema = 'public' ORDER BY 1, 2"""
+    rules = """SELECT conrelid::regclass::text, conname, pg_get_constraintdef(oid) FROM pg_constraint
+               WHERE connamespace = 'public'::regnamespace ORDER BY 1, 2"""
+    rows = {table: f"SELECT {columns} FROM {table} ORDER BY id" for table, columns in {
+        "terms": "id, code, name, start_date, end_date, status", "courses": "id, code, title, color, department_id",
+        "sections": "id, course_id, code", "enrollments": "id, section_id, student_id, status",
+        "assessments": "id, section_id, title, kind, due_at, max_marks, state, estimated_effort_hours"}.items()}
+    database.migrate("b9c0d1e2f3a4")
+    before = [read(sql) for sql in (schema, rules, *rows.values())]
+    tables = {row[0] for row in before[0]}
+    for _ in range(2):
+        database.migrate("c0d1e2f3a4b5")
+        assert {row[0] for row in read(schema)} - tables == COURSE_TABLES
+        assert [read(sql) for sql in rows.values()] == before[2:]
+        assert read("""SELECT DISTINCT s.institution_id = c.institution_id, s.schedule::text, c.credits, c.icon
+                       FROM sections s JOIN courses c ON c.id = s.course_id""") == [(True, "[]", 3, "BookOpen")]
+        assert read("SELECT DISTINCT source FROM enrollments") == [("staff",)]
+
+        database.migrate("b9c0d1e2f3a4", command.downgrade)
+        assert [read(sql) for sql in (schema, rules, *rows.values())] == before

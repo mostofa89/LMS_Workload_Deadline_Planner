@@ -259,6 +259,26 @@ def _key_scope_id(scope_type: str, scope_id: uuid.UUID | None) -> uuid.UUID | No
     return None if scope_type == "institution" else scope_id
 
 
+def signup_options(db: Session) -> dict[str, Any]:
+    """What the sign-up form offers: active institutions, who may join them, and the staff roles."""
+    institutions = db.scalars(
+        select(Institution).where(Institution.status == "active").order_by(Institution.name).limit(100)
+    )
+    return {
+        "institutions": [
+            {
+                "id": str(inst.id),
+                "name": inst.name,
+                "students_open": bool(institution_setting(db, inst.id, "signup.student_open")),
+                "guardians_open": bool(institution_setting(db, inst.id, "signup.parent_open")),
+                "email_domains": list(institution_setting(db, inst.id, "signup.student_email_domains") or []),
+            }
+            for inst in institutions
+        ],
+        "staff_roles": sorted(role for role in SIGNUP_KEY_ROLES if role != "student"),
+    }
+
+
 def issue_registration_key(
     db: Session,
     *,
@@ -2586,7 +2606,7 @@ def _enroll(db: Session, section: Section, student: User) -> bool:
         select(Enrollment).where(Enrollment.section_id == section.id, Enrollment.student_id == student.id)
     )
     if enrollment is None:
-        db.add(Enrollment(section_id=section.id, student_id=student.id, status="active"))
+        db.add(Enrollment(section_id=section.id, student_id=student.id, source="sis"))
         return True
     if enrollment.status != "active":
         enrollment.status = "active"
@@ -2603,7 +2623,7 @@ def _upsert_sections(
     for section_data in sections:
         code = _academic_code(section_data.code)
         section = _upsert(db, Section, {"course_id": course.id, "code": code},
-                          {"cohort_code": section_data.cohort_code})
+                          {"cohort_code": section_data.cohort_code, "institution_id": course.institution_id})
         section_by_code[code] = section
         for raw_email in section_data.student_emails:
             student = users[normalize_email(str(raw_email))]

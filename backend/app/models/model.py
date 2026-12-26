@@ -17,7 +17,6 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
-    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -364,114 +363,6 @@ class SsoIdentity(UUIDPk, Timestamps, Base):
 # ==============================================================================================
 
 
-class Term(UUIDPk, Timestamps, Base):
-    __tablename__ = "terms"
-    __table_args__ = (UniqueConstraint("institution_id", "code"),)
-
-    institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"), index=True)
-    code: Mapped[str] = mapped_column(String(30))
-    name: Mapped[str] = mapped_column(String(120))
-    start_date: Mapped[date] = mapped_column(Date)
-    end_date: Mapped[date] = mapped_column(Date)
-    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
-
-
-class Department(UUIDPk, Timestamps, Base):
-    __tablename__ = "departments"
-    __table_args__ = (UniqueConstraint("institution_id", "code"),)
-
-    institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"), index=True)
-    code: Mapped[str] = mapped_column(String(30))
-    name: Mapped[str] = mapped_column(String(200))
-
-
-class Program(UUIDPk, Timestamps, Base):
-    __tablename__ = "programs"
-    __table_args__ = (UniqueConstraint("institution_id", "code"),)
-
-    institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"), index=True)
-    department_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
-    code: Mapped[str] = mapped_column(String(30))
-    name: Mapped[str] = mapped_column(String(200))
-
-
-class Course(UUIDPk, Timestamps, Base):
-    __tablename__ = "courses"
-    __table_args__ = (UniqueConstraint("term_id", "code"),)
-
-    institution_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("institutions.id", ondelete="CASCADE"), index=True)
-    term_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("terms.id", ondelete="CASCADE"), index=True)
-    department_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("departments.id", ondelete="CASCADE"), index=True)
-    program_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("programs.id", ondelete="SET NULL"), index=True, nullable=True
-    )
-    code: Mapped[str] = mapped_column(String(30))
-    title: Mapped[str] = mapped_column(String(200))
-    description: Mapped[str] = mapped_column(Text, default="", server_default="")
-    color: Mapped[str] = mapped_column(String(9), default="#3b4fd8", server_default="#3b4fd8")
-    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
-    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
-
-    term: Mapped[Term] = relationship()
-    department: Mapped[Department] = relationship()
-
-    @property
-    def is_active(self) -> bool:
-        return self.status == "active"
-
-
-class Section(UUIDPk, Timestamps, Base):
-    __tablename__ = "sections"
-    __table_args__ = (UniqueConstraint("course_id", "code"),)
-
-    course_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
-    code: Mapped[str] = mapped_column(String(30))
-    cohort_code: Mapped[str] = mapped_column(String(60), default="", server_default="")
-    instructor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    schedule_info: Mapped[str] = mapped_column(String(500), default="", server_default="")
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
-
-
-class Enrollment(UUIDPk, Timestamps, Base):
-    __tablename__ = "enrollments"
-    __table_args__ = (
-        UniqueConstraint("section_id", "student_id"),
-        Index("ix_enrollments_student_status", "student_id", "status"),
-    )
-
-    section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), index=True)
-    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
-    enrolled_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-
-
-class Assessment(UUIDPk, Timestamps, Base):
-    """Work set for one section. `external_id` is the LMS's own ID: work for several sections is imported as one
-    assessment for each of them, with the same `external_id`."""
-
-    __tablename__ = "assessments"
-    __table_args__ = (
-        UniqueConstraint("section_id", "external_id"),
-        Index("ix_assessments_section_due", "section_id", "due_at"),
-    )
-
-    section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), index=True)
-    external_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    title: Mapped[str] = mapped_column(String(200))
-    description: Mapped[str] = mapped_column(Text, default="", server_default="")
-    kind: Mapped[str] = mapped_column(String(30), default="assignment", server_default="assignment")
-    release_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    available_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-    submission_instructions: Mapped[str] = mapped_column(Text, default="", server_default="")
-    max_marks: Mapped[float] = mapped_column(Float, default=100.0, server_default="100")
-    estimated_effort_hours: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
-    state: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
-    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
-
-    section: Mapped[Section] = relationship()
-
-
 class DeadlineScan(UUIDPk, Timestamps, Base):
     __tablename__ = "deadline_scans"
     __table_args__ = (UniqueConstraint("term_id", "scan_date"), Index("ix_deadline_scans_scan_date", "scan_date"))
@@ -601,28 +492,6 @@ class ExtensionRequest(UUIDPk, Timestamps, Base):
     review_note: Mapped[str] = mapped_column(String(2000), default="")
 
 
-class DueDateOverride(UUIDPk, Timestamps, Base):
-    """An approved individual deadline; does not alter the class deadline."""
-
-    __tablename__ = "due_date_overrides"
-    __table_args__ = (UniqueConstraint("assessment_id", "student_id"),)
-
-    assessment_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("assessments.id", ondelete="CASCADE"), index=True
-    )
-    student_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), index=True
-    )
-    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    source: Mapped[str] = mapped_column(String(20), default="extension", server_default="extension")
-    approved_by: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT"), nullable=True
-    )
-    extension_request_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("extension_requests.id", ondelete="RESTRICT"), unique=True, nullable=True
-    )
-
-
 class LatePolicy(UUIDPk, Timestamps, Base):
     """Late-submission rules configured for an assessment."""
 
@@ -654,68 +523,6 @@ class LatePolicy(UUIDPk, Timestamps, Base):
     updated_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT")
     )
-
-
-class Submission(UUIDPk, Timestamps, Base):
-    """A student's text submission and its late penalty. The mark is in `grades`."""
-
-    __tablename__ = "submissions"
-    __table_args__ = (
-        UniqueConstraint("assessment_id", "student_id"),
-        Index("ix_submissions_assessment_submitted", "assessment_id", "submitted_at"),
-    )
-
-    assessment_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("assessments.id", ondelete="CASCADE"), index=True
-    )
-    student_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE"), index=True
-    )
-    body: Mapped[str] = mapped_column(Text, default="", server_default="")
-    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    penalty_percent: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
-    waived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
-    waiver_reason: Mapped[str] = mapped_column(String(1000), default="", server_default="")
-
-    grade: Mapped[Grade | None] = relationship(
-        back_populates="submission", uselist=False, lazy="joined", cascade="all, delete-orphan"
-    )
-
-    @property
-    def raw_score(self) -> float | None:
-        return self.grade.raw_score if self.grade else None
-
-    @property
-    def adjusted_score(self) -> float | None:
-        return self.grade.adjusted_score if self.grade else None
-
-    @property
-    def feedback(self) -> str:
-        return self.grade.feedback if self.grade else ""
-
-    @property
-    def graded_by(self) -> uuid.UUID | None:
-        return self.grade.graded_by if self.grade else None
-
-    @property
-    def graded_at(self) -> datetime | None:
-        return self.grade.graded_at if self.grade else None
-
-
-class Grade(UUIDPk, Timestamps, Base):
-    """The mark for one submission. `adjusted_score` is the raw score less the late penalty."""
-
-    __tablename__ = "grades"
-    __table_args__ = (CheckConstraint("raw_score >= 0", name="grade_nonnegative_raw"),)
-
-    submission_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("submissions.id", ondelete="CASCADE"), unique=True)
-    raw_score: Mapped[float] = mapped_column(Float)
-    adjusted_score: Mapped[float] = mapped_column(Float)
-    feedback: Mapped[str] = mapped_column(Text, default="", server_default="")
-    graded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    graded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-
-    submission: Mapped[Submission] = relationship(back_populates="grade")
 
 
 # ==============================================================================================

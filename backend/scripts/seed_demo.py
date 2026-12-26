@@ -15,13 +15,13 @@ from datetime import timedelta
 import pyotp
 from sqlalchemy import func, select
 
+from app import models as m
 from app.config import get_settings
 from app.controllers.controls import guardian_code_digest, registration_key_digest, scan_institution_deadlines
 from app.controllers.formatting import human_code
 from app.controllers.roles import CAPABILITY_CATALOG, SIGNUP_KEY_ROLES, get_role, role_prefix
 from app.controllers.security import encrypt, hash_password, new_token, token_digest
 from app.database import Base, SessionLocal, utcnow
-from app.models import model as m
 
 N = 100
 ACTIVE = 20  # courses that have a teacher, students, assessments and team boards

@@ -26,9 +26,9 @@ export default defineConfig({
       gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
     },
     {
-      command: "npx next build && npx next start -p 3100",
+      command: "npm run build && npm start",
       url: `${SITE}/login`,
-      env: { BACKEND_ORIGIN: API },
+      env: { BACKEND_ORIGIN: API, PORT: "3100" },
       timeout: 180_000,
     },
   ],

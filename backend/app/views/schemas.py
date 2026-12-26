@@ -427,7 +427,7 @@ class WorkloadAssessmentImportIn(BaseModel):
 class WorkloadCourseImportIn(BaseModel):
     code: str = Field(min_length=1, max_length=30)
     title: str = Field(min_length=1, max_length=200)
-    color: str = Field(default="#3b4fd8", pattern=r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
+    color: str = Field(default="#6366f1", pattern=r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
     sections: list[WorkloadSectionImportIn] = Field(min_length=1, max_length=100)
     assessments: list[WorkloadAssessmentImportIn] = Field(default_factory=list, max_length=1000)
 

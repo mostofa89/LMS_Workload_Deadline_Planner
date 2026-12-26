@@ -51,7 +51,7 @@ The local Uvicorn command serves [Swagger UI on port 8080](http://localhost:8080
 
 ### Browser tests
 
-`cd frontend && npm install && npm test` signs in as each role in Google Chrome and uses the site like a person would. In VS Code, the Playwright Test extension runs the same tests. Every run starts its own API, site and temporary PostgreSQL with sample data, so your data is never touched. It needs the virtualenv above and PostgreSQL's `initdb` and `postgres` on the path. The tests build the site for their own API, so run `npm run build` again before `npm start`.
+`cd frontend && npm install && npm run test:e2e` signs in as each role in Google Chrome and uses the site like a person would. In VS Code, the Playwright Test extension runs the same tests. Every run starts its own API, site and temporary PostgreSQL with sample data, so your data is never touched. It needs the virtualenv above and PostgreSQL's `initdb` and `postgres` on the path. The tests build the site for their own API, so run `npm run build` again before `npm start`.
 
 ### Environment variables
 

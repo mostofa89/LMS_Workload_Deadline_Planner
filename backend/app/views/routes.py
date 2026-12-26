@@ -146,6 +146,11 @@ def _signup_profile(body: schemas.SignupIn | schemas.SsoSignupIn) -> controls.Si
     )
 
 
+@identity_router.get("/signup/options")
+def signup_options_view(db: Session = Depends(get_db)) -> dict[str, object]:
+    return controls.signup_options(db)
+
+
 @identity_router.post("/signup", response_model=schemas.MessageOut, status_code=202)
 def signup_view(body: schemas.SignupIn, request: Request, db: Session = Depends(get_db)) -> schemas.MessageOut:
     controls.signup(
