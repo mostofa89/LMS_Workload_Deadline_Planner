@@ -1950,11 +1950,11 @@ def _active_students(
     )
     students: dict[uuid.UUID, tuple[User, UserPreferences | None]] = {}
     section_students: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
-    for sid, section_id, student, prefs in enrol_rows:
-        if self_only and sid != actor.id:
+    for student_id, section_id, student, prefs in enrol_rows:
+        if self_only and student_id != actor.id:
             continue
-        students[sid] = (student, prefs)
-        section_students[section_id].add(sid)
+        students[student_id] = (student, prefs)
+        section_students[section_id].add(student_id)
     if self_only and user.id not in students:
         students[user.id] = (user, user.preferences)
     return students, section_students
@@ -1993,8 +1993,8 @@ def _spread_effort(
         for offset in range(spread):
             day = due_day - timedelta(days=offset)
             if first <= day <= last:
-                for sid in members:
-                    hours_by_day[day][sid] += daily_each
+                for student_id in members:
+                    hours_by_day[day][student_id] += daily_each
                 task_days[day][assessment_id] = task
     return hours_by_day, task_days
 
@@ -2293,7 +2293,7 @@ def _overload_alert(
     kind: str, day_field: str, day: date, students: list[tuple[uuid.UUID, float, float]], candidates: list[dict]
 ) -> dict:
     """`students` holds each overloaded student's ID, hours and limit."""
-    affected = {sid for sid, _, _ in students}
+    affected = {student_id for student_id, _, _ in students}
     contributing = [t for t in candidates if t["hours"] and t["members"] & affected]
     return {
         "type": kind, "severity": "high", day_field: day.isoformat(),
@@ -2996,8 +2996,8 @@ def set_advisor_link(db: Session, actor: Any, body: Any) -> dict:
     link = db.scalar(select(AdvisorAssignment).where(
         AdvisorAssignment.advisor_id == body.advisor_id, AdvisorAssignment.student_id == body.student_id
     ))
-    for uid, key in ((body.student_id, "student"), (body.advisor_id, "advisor")):
-        stmt = select(User.id).where(User.id == uid, User.institution_id == actor.institution_id)
+    for user_id, key in ((body.student_id, "student"), (body.advisor_id, "advisor")):
+        stmt = select(User.id).where(User.id == user_id, User.institution_id == actor.institution_id)
         if body.active:
             stmt = stmt.where(User.status == "active", User.id.in_(_role_users(actor.institution_id, key)))
         if not db.scalar(stmt) or body.student_id == body.advisor_id:
@@ -3054,7 +3054,7 @@ def _match_observations(db: Session, actor: Any, term_id: uuid.UUID, incoming: d
     stmt = _roster_assessments(_warning_roster(actor.institution_id, term_id)).with_only_columns(
         User.id, User.email, Course.code, Assessment.id, Assessment.external_id, Assessment.due_at
     ).where(User.email.in_(emails), Course.code.in_(courses), Assessment.external_id.in_(external_ids))
-    matches = {(email, code, ext): (sid, aid, due) for sid, email, code, aid, ext, due in db.execute(stmt)}
+    matches = {(email, code, external_id): (student_id, assessment_id, due) for student_id, email, code, assessment_id, external_id, due in db.execute(stmt)}
     if incoming.keys() - matches.keys():
         raise ValidationFailed("Check term, student enrollment and published assessment identifiers.")
     return matches
@@ -3082,12 +3082,12 @@ def import_progress(db: Session, actor: Any, body: Any) -> dict:
         ).with_for_update()
     )}
     for key, item in incoming.items():
-        sid, aid, due = matches[key]
+        student_id, assessment_id, due = matches[key]
         if item.extended_due_at and item.extended_due_at < as_utc(due):
             raise ValidationFailed("An extended deadline cannot precede the original deadline.")
-        row = existing.get((sid, aid))
+        row = existing.get((student_id, assessment_id))
         if row is None:
-            row = AssessmentProgress(student_id=sid, assessment_id=aid)
+            row = AssessmentProgress(student_id=student_id, assessment_id=assessment_id)
             db.add(row)
         elif as_utc(row.observed_at) > item.observed_at:
             raise Conflict("A newer observation already exists.", code="STALE_PROGRESS")
