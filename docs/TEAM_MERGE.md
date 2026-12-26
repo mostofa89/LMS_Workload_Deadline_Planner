@@ -4,13 +4,13 @@ One row for every member, branch and feature. "Works" is filled in after it is m
 
 | Member | Branch | Work | Lives now | Goes to | Works |
 |---|---|---|---|---|---|
-| Mostofa Kamal | `joy`, `origin/joy` | F01 sign-in, F02 access control, F31 sign-up, F12 heatmap, F13 clashes, F19 boards, F22 early warning | `backend/app/` | stays | yes, with one test that already failed |
+| Mostofa Kamal | `joy`, `origin/joy` | F01 sign-in, F02 access control, F31 sign-up, F12 heatmap, F13 clashes, F19 boards, F22 early warning | `backend/app/` | stays | yes |
 | Mostofa Kamal | `joy` | Frontend for those features, 33 browser tests | `frontend/app/` | `frontend/src/`, restyled | waiting for Stage 4 |
 | Mostofa Kamal | `refactor/workloadhub`, `backup/before-rewrite` | Earlier version of the above | inside `joy` | nothing to do | yes |
-| Fahim Abrar | `origin/feature/fahim` | F05 assessments | `backend/app/` | stays, combined with WorkloadHub in Stage 3 | yes, see "Gaps" below |
-| Fahim Abrar | `origin/feature/fahim` | F07 extensions, F08 late submissions | `backend/app/` | stays, combined with WorkloadHub in Stage 3 | yes, see "Gaps" below |
-| Fahim Abrar | `origin/feature/fahim` | F11 dashboard, F23 reports | `backend/app/` | stays, combined with WorkloadHub in Stage 3 | yes, see "Gaps" below |
-| Fahim Abrar | `origin/feature/fahim` | F20 announcements and discussions | `backend/app/` | stays, combined with WorkloadHub in Stage 3 | yes, see "Gaps" below |
+| Fahim Abrar | `origin/feature/fahim` | F05 assessments | `backend/app/` | stays, combined with WorkloadHub in Stage 3 | yes |
+| Fahim Abrar | `origin/feature/fahim` | F07 extensions, F08 late submissions | `backend/app/` | stays, combined with WorkloadHub in Stage 3 | yes |
+| Fahim Abrar | `origin/feature/fahim` | F11 dashboard, F23 reports | `backend/app/` | stays, combined with WorkloadHub in Stage 3 | yes |
+| Fahim Abrar | `origin/feature/fahim` | F20 announcements and discussions | `backend/app/` | stays, combined with WorkloadHub in Stage 3 | yes |
 | Golam Sarwar Asif | `origin/asif/fullstack-feature-migration` | F03 profile, F04 courses, F06 calendar, F09 milestones, F10 estimates | `backend/app/` | stays | yes, 88 tests |
 | Golam Sarwar Asif | `origin/asif/fullstack-feature-migration` | Frontend: design, 42 app pages | `frontend/src/`, not shown yet | becomes the website in Stage 4 | builds, 92 tests |
 | Golam Sarwar Asif (with commits by Mostofa Kamal) | `origin/asif/backend-features` | WorkloadHub, F01 to F32, 4 commits newer than `main` | `workloadhub/` | `backend/app/`, feature by feature | yes, 147 and 79 tests |
@@ -45,10 +45,33 @@ Kept from Joy: status codes and error format (Asif's features answered a broken 
 - `exam_controller` (Joy) has no home page or menu in Asif's version.
 - Asif's browser test (`frontend/e2e/`) needs WorkloadHub's demo sign-in.
 
-## Gaps in Fahim's features, found by testing and not changed
-Each one is recorded by a test in `backend/tests/coursework/test_known_gaps.py`:
-- Staff of another institution can read and approve extensions, grade, waive penalties, change late policies, download section reports, read discussions, and change announcements.
-- An instructor of another section can grade, and can delete an assessment.
-- The super admin is refused, because the code looks for `super_admin` and the role is `superadmin`.
-- A guardian sees the dashboard before the student agrees.
-- Students can hand in, discuss and ask for an extension on work that is still a draft.
+## Gaps in Fahim's features, fixed
+
+Each fix has its own commit. The tests are in `backend/tests/coursework/test_access.py`: 39 tests, all of which fail on the code from before the fixes.
+
+| Commit | Who is refused now | Answer |
+|---|---|---|
+| `819ee1d` | Another institution: extensions, late policies, grades, waivers | 404 |
+| `9fd86ac` | Another institution: discussions | 404 |
+| `c2aa7c2` | Another institution: announcements, also posting into its courses, sections and programs | 404 |
+| `c01026c` | Another institution: section reports | 404 |
+| `97e435c` | Another institution: a student's dashboard and workload report (was 403) | 404 |
+| `26118cc` | An instructor of another section: grading, waivers, late policies, extensions | 403 |
+| `1585bc3` | An instructor or teaching assistant of another section: creating, changing and deleting assessments | 403 |
+| `81ae1dc` | An instructor of another section: section reports | 403 |
+| `8f3cda6` | A guardian, until the student agrees | 403 |
+| `d815565` | Students, for work that is still a draft | 404 |
+
+`eb5c859` does the opposite: the super admin was refused everywhere and is let in now.
+
+A section that nobody teaches stays open to every instructor of the institution. Otherwise nobody could manage it.
+
+### Noticed, not changed
+
+These are all inside one institution. Stage 3 combines these features with WorkloadHub, which has a rule for each of them.
+
+- Any instructor, coordinator or department head sees the dashboard of every student.
+- Instructors and teaching assistants of other sections can read and moderate every discussion.
+- Advisors can grade and approve extensions in every section.
+- Students see the announcements of sections they aren't in.
+- Enrolling a student who dropped the section answers "already enrolled".
