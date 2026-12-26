@@ -843,7 +843,7 @@ def send_otp(db: Session, mfa_token: str, channel: str) -> None:
     if recent:
         raise TooManyRequests("A code was just sent. Wait 30 seconds before asking for another.",
                               headers={"Retry-After": "30"})
-    code = new_numeric_code(6)
+    code = new_numeric_code()
     ch = OtpChallenge(user_id=user.id, channel=channel, code_hash="", created_at=now,
                       expires_at=now + timedelta(minutes=OtpChallenge.EXPIRY_MINUTES))
     db.add(ch)
@@ -985,7 +985,7 @@ def issue_email_verification(db: Session, user: User) -> None:
     )
     db.add(t)
     db.flush()
-    code = new_numeric_code(6)
+    code = new_numeric_code()
     t.code_hash = _verify_code_digest(t.id, code)
     link = f"{s.public_app_url}/verify-email#token={raw}"  # fragment: never sent to servers or logs
     send_transactional_email(db, user, "email_verification",

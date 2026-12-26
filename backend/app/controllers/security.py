@@ -91,8 +91,9 @@ def new_token(nbytes: int = 32) -> str:
     return secrets.token_urlsafe(nbytes)
 
 
-def new_numeric_code(length: int = 6) -> str:
-    return f"{secrets.randbelow(10**length):0{length}d}"
+def new_numeric_code() -> str:
+    """Six random digits."""
+    return f"{secrets.randbelow(10**6):06d}"
 
 
 def token_digest(token: str) -> str:
