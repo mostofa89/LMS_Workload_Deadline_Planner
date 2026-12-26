@@ -183,6 +183,14 @@ def _grant_scope_id(scope_type: str, scope_id: uuid.UUID | None) -> uuid.UUID | 
     return None if scope_type in ("institution", "self") else scope_id
 
 
+def _effective_caps(role: Role, granted_capabilities: list[str] | None) -> set[str]:
+    """The chosen capabilities, or everything the role has when none were chosen."""
+    if granted_capabilities is not None:
+        check_caps_known(granted_capabilities)
+        return set(granted_capabilities)
+    return {c.capability for c in role.capabilities} | set(SYSTEM_ROLES.get(role.key, {}).get("caps", ()))
+
+
 def grant_role(
     db: Session,
     actor: Any,
@@ -197,14 +205,7 @@ def grant_role(
     scope_id = _grant_scope_id(scope_type, scope_id)
 
     role = get_role(db, actor.institution_id, role_key)
-    role_caps = {c.capability for c in role.capabilities} | set(SYSTEM_ROLES.get(role.key, {}).get("caps", ()))
-    if granted_capabilities is not None:
-        check_caps_known(granted_capabilities)
-        effective_caps = set(granted_capabilities)
-    else:
-        effective_caps = set(role_caps)
-
-    ensure_no_escalation(actor, effective_caps)
+    ensure_no_escalation(actor, _effective_caps(role, granted_capabilities))
 
     existing = db.scalar(
         select(UserRole).where(
