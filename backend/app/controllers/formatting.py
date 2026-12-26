@@ -17,6 +17,6 @@ def normalize_code(code: str) -> str:
     return "".join(ch for ch in code.upper() if ch.isalnum())
 
 
-def human_code(groups: int, size: int = 4) -> str:
+def human_code(groups: int) -> str:
     """Random code like `K7QM-2XRT-PW9H` (each character carries ~5 bits)."""
-    return "-".join("".join(secrets.choice(KEY_ALPHABET) for _ in range(size)) for _ in range(groups))
+    return "-".join("".join(secrets.choice(KEY_ALPHABET) for _ in range(4)) for _ in range(groups))
