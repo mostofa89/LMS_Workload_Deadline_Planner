@@ -507,6 +507,10 @@ def _issue_access(user: User, session: AuthSession) -> str:
     )
 
 
+def _token_pair(user: User, session: AuthSession, refresh_token: str) -> TokenPair:
+    return TokenPair(_issue_access(user, session), refresh_token, get_settings().access_token_minutes * 60)
+
+
 def _new_refresh(db: Session, session: AuthSession, now: datetime) -> tuple[str, RefreshToken]:
     raw = new_token(48)
     token = RefreshToken(
@@ -523,7 +527,6 @@ def _new_refresh(db: Session, session: AuthSession, now: datetime) -> tuple[str,
 def create_session(
     db: Session, user: User, *, method: str, mfa_verified: bool, ip: str | None, ua: str | None
 ) -> TokenPair:
-    settings = get_settings()
     now = utcnow()
     session = AuthSession(
         user_id=user.id,
@@ -532,7 +535,7 @@ def create_session(
         ip=ip,
         user_agent=(ua or "")[:200],
         last_seen_at=now,
-        expires_at=now + timedelta(days=settings.refresh_token_days),
+        expires_at=now + timedelta(days=get_settings().refresh_token_days),
     )
     db.add(session)
     db.flush()
@@ -540,7 +543,7 @@ def create_session(
     user.last_login_at = user.last_active_at = now
     _record_security(db, user, ip, "auth.login_succeeded", f"Signed in ({method}{', 2FA' if mfa_verified else ''})",
                      target_type="session", target_id=session.id)
-    return TokenPair(_issue_access(user, session), raw, settings.access_token_minutes * 60)
+    return _token_pair(user, session, raw)
 
 
 def session_is_active(session: AuthSession | None, now: datetime) -> bool:
@@ -597,7 +600,7 @@ def refresh(db: Session, raw: str, ip: str | None) -> TokenPair:
     token.replaced_by_id = successor.id
     session.last_seen_at = user.last_active_at = now
     db.commit()
-    return TokenPair(_issue_access(user, session), new_raw, get_settings().access_token_minutes * 60)
+    return _token_pair(user, session, new_raw)
 
 
 def logout(db: Session, raw: str, ip: str | None) -> None:
