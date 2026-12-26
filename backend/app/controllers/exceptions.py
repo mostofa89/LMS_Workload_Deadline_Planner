@@ -6,20 +6,26 @@ from typing import Any
 
 
 class AppError(Exception):
+    """Subclasses only set the defaults. Every value can be given for one error."""
+
+    default_message = "An unexpected error occurred."
+    default_code = "INTERNAL_ERROR"
+    default_status = 500
+
     def __init__(
         self,
-        message: str = "An unexpected error occurred.",
-        code: str = "INTERNAL_ERROR",
-        status_code: int = 500,
+        message: str | None = None,
+        code: str | None = None,
+        status_code: int | None = None,
         details: Any = None,
         headers: dict[str, str] | None = None,
     ) -> None:
-        super().__init__(message)
-        self.message = message
-        self.code = code
-        self.status_code = status_code
+        self.message = self.default_message if message is None else message
+        self.code = self.default_code if code is None else code
+        self.status_code = self.default_status if status_code is None else status_code
         self.details = details
         self.headers = headers
+        super().__init__(self.message)
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"error": self.message, "code": self.code}
@@ -29,38 +35,39 @@ class AppError(Exception):
 
 
 class ValidationFailed(AppError):
-    def __init__(self, message: str = "Validation failed.", code: str = "VALIDATION_FAILED", **kw: Any) -> None:
-        super().__init__(message, code, kw.pop("status_code", 400), **kw)
+    default_message = "Validation failed."
+    default_code = "VALIDATION_FAILED"
+    default_status = 400
 
 
 class NotAuthenticated(AppError):
-    def __init__(self, message: str = "Sign in to continue.", code: str = "NOT_AUTHENTICATED", **kw: Any) -> None:
-        super().__init__(message, code, kw.pop("status_code", 401), **kw)
+    default_message = "Sign in to continue."
+    default_code = "NOT_AUTHENTICATED"
+    default_status = 401
 
 
 class PermissionDenied(AppError):
-    def __init__(
-        self,
-        message: str = "You do not have permission to perform this action.",
-        code: str = "PERMISSION_DENIED",
-        **kw: Any,
-    ) -> None:
-        super().__init__(message, code, kw.pop("status_code", 403), **kw)
+    default_message = "You do not have permission to perform this action."
+    default_code = "PERMISSION_DENIED"
+    default_status = 403
 
 
 class NotFound(AppError):
-    def __init__(self, message: str = "Not found.", code: str = "NOT_FOUND", **kw: Any) -> None:
-        super().__init__(message, code, kw.pop("status_code", 404), **kw)
+    default_message = "Not found."
+    default_code = "NOT_FOUND"
+    default_status = 404
 
 
 class Conflict(AppError):
-    def __init__(self, message: str = "Conflict.", code: str = "CONFLICT", **kw: Any) -> None:
-        super().__init__(message, code, kw.pop("status_code", 409), **kw)
+    default_message = "Conflict."
+    default_code = "CONFLICT"
+    default_status = 409
 
 
 class TooManyRequests(AppError):
-    def __init__(self, message: str = "Too many requests.", code: str = "TOO_MANY_REQUESTS", **kw: Any) -> None:
-        super().__init__(message, code, kw.pop("status_code", 429), **kw)
+    default_message = "Too many requests."
+    default_code = "TOO_MANY_REQUESTS"
+    default_status = 429
 
 
 # ===================================================================================================
