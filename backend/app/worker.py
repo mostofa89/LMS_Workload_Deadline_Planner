@@ -13,6 +13,7 @@ from app.database import SessionLocal
 from app.models import Institution
 
 logger = logging.getLogger("workload.deadline_worker")
+CHECK_INTERVAL_SECONDS = 3600
 
 
 def run_nightly_scans() -> int:
@@ -46,7 +47,7 @@ def main() -> None:
             except Exception:
                 # Retry on the next hour if the database or scan is temporarily unavailable.
                 pass
-        time.sleep(3600)
+        time.sleep(CHECK_INTERVAL_SECONDS)
 
 
 if __name__ == "__main__":

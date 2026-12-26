@@ -29,6 +29,7 @@ _hasher = PasswordHasher(time_cost=2, memory_cost=102400, parallelism=1, type=Ty
 # Verified against when the account doesn't exist, so a wrong email takes as long as a wrong password.
 _DUMMY_HASH = _hasher.hash(secrets.token_hex(16))
 
+PASSWORD_MAX_LENGTH = 128
 COMMON_PASSWORDS = {
     "password",
     "password1",
@@ -70,8 +71,8 @@ def password_problems(password: str, email: str | None = None) -> list[str]:
     problems: list[str] = []
     if len(password) < settings.password_min_length:
         problems.append(f"Password must be at least {settings.password_min_length} characters.")
-    if len(password) > 128:
-        problems.append("Password must be at most 128 characters.")
+    if len(password) > PASSWORD_MAX_LENGTH:
+        problems.append(f"Password must be at most {PASSWORD_MAX_LENGTH} characters.")
     if password.lower() in COMMON_PASSWORDS:
         problems.append("Password is too common. Choose a more unique password.")
     if email:

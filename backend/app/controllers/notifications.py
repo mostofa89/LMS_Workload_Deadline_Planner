@@ -29,6 +29,9 @@ from app.models import User
 
 log = logging.getLogger("app.email")
 
+IMPLICIT_TLS_PORT = 465
+SMTP_TIMEOUT_SECONDS = 10
+
 TEMPLATES: dict[str, dict[str, str]] = {
     "otp_email": {
         "subject": "Your sign-in code",
@@ -86,11 +89,11 @@ def _html_wrapper(subject: str, text: str) -> str:
 def _smtp_connect(settings: Any) -> smtplib.SMTP:
     """Connect, secure and authenticate. Port 465 speaks TLS from the first byte; any other
     port uses STARTTLS when `smtp_starttls` is set (the default)."""
-    if settings.smtp_port == 465:
-        smtp = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=10,
+    if settings.smtp_port == IMPLICIT_TLS_PORT:
+        smtp = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=SMTP_TIMEOUT_SECONDS,
                                 context=ssl.create_default_context())
     else:
-        smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10)
+        smtp = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=SMTP_TIMEOUT_SECONDS)
         if settings.smtp_starttls:
             smtp.ehlo()
             smtp.starttls(context=ssl.create_default_context())
