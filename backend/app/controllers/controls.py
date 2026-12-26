@@ -706,6 +706,18 @@ def mfa_required_for(user: User) -> bool:
     return bool(user_role_keys(user) & set(get_settings().mfa_required_roles))
 
 
+def _record_failed_login(db: Session, user: User | None, ip: str | None) -> None:
+    record(
+        db,
+        "auth.login_failed",
+        category="security",
+        actor_id=user.id if user else None,
+        institution_id=user.institution_id if user else None,
+        ip=ip,
+        summary="Failed sign-in attempt",
+    )
+
+
 def login(db: Session, email: str, password: str, client: ClientInfo) -> LoginOutcome:
     settings = get_settings()
     now = utcnow()
@@ -715,15 +727,7 @@ def login(db: Session, email: str, password: str, client: ClientInfo) -> LoginOu
     password_ok = verify_password(password, user.password_hash if user else None)
     if not password_ok or user is None or user.status != "active":
         throttle.register_failure(db, keys, now)
-        record(
-            db,
-            "auth.login_failed",
-            category="security",
-            actor_id=user.id if user else None,
-            institution_id=user.institution_id if user else None,
-            ip=client.ip,
-            summary="Failed sign-in attempt",
-        )
+        _record_failed_login(db, user, client.ip)
         db.commit()
         raise invalid_credentials()
     throttle.clear(db, keys)
