@@ -762,16 +762,16 @@ def _recovery_digest(code: str) -> str:
 
 
 def _verify_recovery(db: Session, user_id: uuid.UUID, code: str, now: datetime) -> bool:
-    rc = db.scalar(
+    recovery_code = db.scalar(
         select(RecoveryCode).where(
             RecoveryCode.user_id == user_id,
             RecoveryCode.code_hash == _recovery_digest(code),
             RecoveryCode.used_at.is_(None),
         )
     )
-    if rc is None:
+    if recovery_code is None:
         return False
-    rc.used_at = now
+    recovery_code.used_at = now
     return True
 
 
@@ -780,17 +780,17 @@ def _otp_digest(challenge_id: uuid.UUID, code: str) -> str:
 
 
 def _verify_otp(db: Session, user_id: uuid.UUID, code: str, now: datetime) -> bool:
-    ch = db.scalar(
+    challenge = db.scalar(
         select(OtpChallenge)
         .where(OtpChallenge.user_id == user_id, OtpChallenge.consumed_at.is_(None))
         .order_by(OtpChallenge.created_at.desc())
         .limit(1)
     )
-    if ch is None or _expired(ch.expires_at, now) or ch.attempts >= OtpChallenge.MAX_ATTEMPTS:
+    if challenge is None or _expired(challenge.expires_at, now) or challenge.attempts >= OtpChallenge.MAX_ATTEMPTS:
         return False
-    ch.attempts += 1
-    if constant_time_equals(ch.code_hash, _otp_digest(ch.id, code)):
-        ch.consumed_at = now
+    challenge.attempts += 1
+    if constant_time_equals(challenge.code_hash, _otp_digest(challenge.id, code)):
+        challenge.consumed_at = now
         return True
     return False
 
@@ -798,13 +798,13 @@ def _verify_otp(db: Session, user_id: uuid.UUID, code: str, now: datetime) -> bo
 def _check_second_factor(db: Session, user: User, method: str, code: str, now: datetime, ip: str | None) -> bool:
     if method not in mfa_methods(db, user):
         return False
-    c = normalize_code(code)
+    code = normalize_code(code)
     if method == "totp":
         factor = _totp_factor(db, user.id)
-        return factor is not None and _verify_totp(factor, c, now)
+        return factor is not None and _verify_totp(factor, code, now)
     if method == "email":
-        return _verify_otp(db, user.id, c, now)
-    ok = _verify_recovery(db, user.id, c, now)  # "recovery_code", the only other method
+        return _verify_otp(db, user.id, code, now)
+    ok = _verify_recovery(db, user.id, code, now)  # "recovery_code", the only other method
     if ok:
         record(db, "auth.recovery_code_used", category="security", actor_id=user.id,
                institution_id=user.institution_id, ip=ip, summary="Recovery code used")
@@ -844,13 +844,13 @@ def send_otp(db: Session, mfa_token: str, channel: str) -> None:
         raise TooManyRequests("A code was just sent. Wait 30 seconds before asking for another.",
                               headers={"Retry-After": "30"})
     code = new_numeric_code()
-    ch = OtpChallenge(user_id=user.id, channel=channel, code_hash="", created_at=now,
+    challenge = OtpChallenge(user_id=user.id, channel=channel, code_hash="", created_at=now,
                       expires_at=now + timedelta(minutes=OtpChallenge.EXPIRY_MINUTES))
-    db.add(ch)
+    db.add(challenge)
     db.flush()
-    ch.code_hash = _otp_digest(ch.id, code)
+    challenge.code_hash = _otp_digest(challenge.id, code)
     send_transactional_email(db, user, "otp_email", {"code": code, "minutes": OtpChallenge.EXPIRY_MINUTES},
-                             key=f"otp:{ch.id}")
+                             key=f"otp:{challenge.id}")
     db.commit()
 
 
@@ -872,16 +872,16 @@ def complete_enrollment(db: Session, mfa_token: str, code: str, client: ClientIn
 
 def totp_begin(db: Session, user: User) -> dict[str, str]:
     """Starts authenticator setup: returns the secret and an otpauth:// URI for a QR code."""
-    f = db.scalar(select(MfaFactor).where(MfaFactor.user_id == user.id, MfaFactor.kind == "totp"))
-    if f is not None and f.confirmed_at is not None:
+    factor = db.scalar(select(MfaFactor).where(MfaFactor.user_id == user.id, MfaFactor.kind == "totp"))
+    if factor is not None and factor.confirmed_at is not None:
         raise Conflict("An authenticator app is already set up. Remove it before adding a new one.",
                        code="MFA_ALREADY_ENROLLED")
-    if f is None:
-        f = MfaFactor(user_id=user.id, kind="totp")
-        db.add(f)
+    if factor is None:
+        factor = MfaFactor(user_id=user.id, kind="totp")
+        db.add(factor)
     secret = pyotp.random_base32()
-    f.secret_encrypted = encrypt(secret)
-    f.last_used_step = None
+    factor.secret_encrypted = encrypt(secret)
+    factor.last_used_step = None
     db.commit()
     uri = pyotp.TOTP(secret).provisioning_uri(name=user.email, issuer_name=get_settings().app_name)
     return {"secret": secret, "otpauth_uri": uri}
@@ -900,12 +900,12 @@ def _new_recovery_codes(db: Session, user_id: uuid.UUID) -> list[str]:
 
 def totp_confirm(db: Session, user: User, code: str, ip: str | None) -> list[str]:
     """Finishes setup with a code from the app. Returns fresh recovery codes."""
-    f = db.scalar(select(MfaFactor).where(MfaFactor.user_id == user.id, MfaFactor.kind == "totp"))
-    if f is None or f.confirmed_at is not None:
+    factor = db.scalar(select(MfaFactor).where(MfaFactor.user_id == user.id, MfaFactor.kind == "totp"))
+    if factor is None or factor.confirmed_at is not None:
         raise ValidationFailed("Start authenticator setup first.", code="MFA_SETUP_NOT_STARTED")
-    if not _verify_totp(f, normalize_code(code), utcnow()):
+    if not _verify_totp(factor, normalize_code(code), utcnow()):
         raise invalid_code()
-    f.confirmed_at = utcnow()
+    factor.confirmed_at = utcnow()
     codes = _new_recovery_codes(db, user.id)
     record(db, "auth.mfa_enrolled", category="security", actor_id=user.id, institution_id=user.institution_id,
            ip=ip, summary="Authenticator app added")
@@ -914,8 +914,8 @@ def totp_confirm(db: Session, user: User, code: str, ip: str | None) -> list[str
 
 
 def regenerate_recovery_codes(db: Session, user: User, totp_code: str, ip: str | None) -> list[str]:
-    f = _totp_factor(db, user.id)
-    if f is None or not _verify_totp(f, normalize_code(totp_code), utcnow()):
+    factor = _totp_factor(db, user.id)
+    if factor is None or not _verify_totp(factor, normalize_code(totp_code), utcnow()):
         db.commit()  # keep the replay-protection step
         raise invalid_code()
     codes = _new_recovery_codes(db, user.id)
@@ -932,15 +932,15 @@ def remove_own_factor(db: Session, user: User, password: str, code: str, ip: str
                                "it if you lost your device.", code="MFA_REQUIRED_FOR_ROLE")
     if user.password_hash is not None and not verify_password(password, user.password_hash):
         raise invalid_credentials()  # accounts that only use Google/Apple have no password to check
-    f = _totp_factor(db, user.id)
-    if f is None:
+    factor = _totp_factor(db, user.id)
+    if factor is None:
         raise ValidationFailed("There's no authenticator app to remove.", code="MFA_NOT_ENROLLED")
     now = utcnow()
-    c = normalize_code(code)
-    if not (_verify_totp(f, c, now) or _verify_recovery(db, user.id, c, now)):
+    code = normalize_code(code)
+    if not (_verify_totp(factor, code, now) or _verify_recovery(db, user.id, code, now)):
         db.commit()
         raise invalid_code()
-    db.delete(f)
+    db.delete(factor)
     db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
     record(db, "auth.mfa_removed", category="security", actor_id=user.id, institution_id=user.institution_id,
            ip=ip, summary="Authenticator app removed")
@@ -948,12 +948,12 @@ def remove_own_factor(db: Session, user: User, password: str, code: str, ip: str
 
 
 def mfa_status(db: Session, user: User) -> dict[str, Any]:
-    left = db.scalars(select(RecoveryCode.id).where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None)))
+    unused_codes = db.scalars(select(RecoveryCode.id).where(RecoveryCode.user_id == user.id, RecoveryCode.used_at.is_(None)))
     return {
         "enrolled": bool(confirmed_factors(db, user.id)),
         "methods": mfa_methods(db, user),
         "required_for_role": mfa_required_for(user),
-        "recovery_codes_left": len(left.all()),
+        "recovery_codes_left": len(unused_codes.all()),
     }
 
 
