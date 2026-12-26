@@ -2825,13 +2825,12 @@ def _card(db, board, card_id):
     return card
 
 
-def _card_values(db, board, body, partial):
-    """The checked values to store. A partial update leaves out the fields that weren't sent."""
+def _checked_card_values(db, board, body, values):
+    """`values` (the fields of `body` to store), checked and in the form the table keeps them."""
     if body.assignee_id and body.assignee_id not in {uid for uid, _ in _members(db, board)}:
         raise ValidationFailed("Choose an active team member.")
     if body.column_id and str(body.column_id) not in {c["id"] for c in board.columns}:
         raise ValidationFailed("Unknown column.")
-    values = body.model_dump(exclude_unset=partial)
     if "checklist" in values:
         values["checklist"] = [item.model_dump() for item in body.checklist]
     if "column_id" in values:
@@ -2841,34 +2840,41 @@ def _card_values(db, board, body, partial):
     return values
 
 
-def _apply_card_changes(db, actor, board, card, body, values):
+def _apply_card_changes(card, body, values):
+    """Stores the values that differ. Returns them with the old ones, for the activity log."""
     changes = {}
     encoded = body.model_dump(mode="json")
     for key, value in values.items():
         previous = getattr(card, key)
         if key == "due_at":
             previous = as_utc(previous)
-        if previous != value:
-            if isinstance(previous, (uuid.UUID, datetime)):
-                previous = str(previous)
-            changes[key] = {"from": previous, "to": encoded[key]}
-            setattr(card, key, value)
+        if previous == value:
+            continue
+        if isinstance(previous, (uuid.UUID, datetime)):
+            previous = str(previous)
+        changes[key] = {"from": previous, "to": encoded[key]}
+        setattr(card, key, value)
+    return changes
+
+
+def create_card(db, actor, board_id, body):
+    board = _editable_board(db, actor, board_id)
+    card = ProjectCard(board_id=board.id, **_checked_card_values(db, board, body, body.model_dump()))
+    db.add(card)
+    db.flush()
+    _activity(db, actor, board, "card_created", card, column_id=card.column_id)
+    return _card_data(card)
+
+
+def update_card(db, actor, board_id, card_id, body):
+    """Fields that weren't sent keep their value."""
+    board = _editable_board(db, actor, board_id)
+    values = _checked_card_values(db, board, body, body.model_dump(exclude_unset=True))
+    card = _card(db, board, card_id)
+    changes = _apply_card_changes(card, body, values)
     if changes:
         action = "card_moved" if "column_id" in changes else "card_updated"
         _activity(db, actor, board, action, card, changes=changes)
-
-
-def save_card(db, actor, board_id, body, card_id=None):
-    board = _editable_board(db, actor, board_id)
-    values = _card_values(db, board, body, partial=card_id is not None)
-    if card_id is None:
-        card = ProjectCard(board_id=board.id, **values)
-        db.add(card)
-        db.flush()
-        _activity(db, actor, board, "card_created", card, column_id=card.column_id)
-    else:
-        card = _card(db, board, card_id)
-        _apply_card_changes(db, actor, board, card, body, values)
     return _card_data(card)
 
 

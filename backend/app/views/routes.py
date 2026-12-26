@@ -774,7 +774,7 @@ def board_activity(board_id: uuid.UUID, offset: int = Query(0, ge=0), limit: int
 @boards.post("/{board_id}/cards", status_code=201)
 def create_card(board_id: uuid.UUID, body: schemas.CardCreate,
                 p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
-    result = controls.save_card(db, p, board_id, body)
+    result = controls.create_card(db, p, board_id, body)
     db.commit()
     return result
 
@@ -782,7 +782,7 @@ def create_card(board_id: uuid.UUID, body: schemas.CardCreate,
 @boards.patch(CARD_PATH)
 def edit_card(board_id: uuid.UUID, card_id: uuid.UUID, body: schemas.CardUpdate,
               p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
-    result = controls.save_card(db, p, board_id, body, card_id)
+    result = controls.update_card(db, p, board_id, card_id, body)
     db.commit()
     return result
 
