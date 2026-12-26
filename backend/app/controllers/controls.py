@@ -2447,6 +2447,12 @@ def scan_institution_deadlines(db: Session, institution_id: uuid.UUID) -> dict:
     return {"institution_id": str(institution_id), "scanned_at": scanned_at.isoformat(), "terms": results}
 
 
+def _require_admin(actor: Any, capability: str) -> None:
+    """For work on the institution's records: an administrator who holds the capability."""
+    if not (actor.institution_id and capability in actor.capabilities and {"admin", "superadmin"} & set(actor.roles)):
+        raise PermissionDenied()
+
+
 def _academic_code(raw: str) -> str:
     """Term, department, program, course and section codes are stored in capitals."""
     return raw.strip().upper()
@@ -2595,12 +2601,7 @@ def _import_course(
 
 def import_workload(db: Session, actor: Any, batch: Any) -> dict:
     """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
-    if (
-        actor.institution_id is None
-        or "courses.write" not in actor.capabilities
-        or not (set(actor.roles) & {"admin", "superadmin"})
-    ):
-        raise PermissionDenied()
+    _require_admin(actor, "courses.write")
     course_codes = [_academic_code(course.code) for course in batch.courses]
     if len(course_codes) != len(set(course_codes)):
         raise ValidationFailed("Course codes must be unique within an import batch.", code="DUPLICATE_COURSE")
@@ -2932,18 +2933,13 @@ def project_calendar(db, actor, start, end):
 
 # FEATURE 22: AT-RISK STUDENT EARLY WARNING
 
-def _warning_admin(actor, capability):
-    if not (actor.institution_id and capability in actor.capabilities and {"admin", "superadmin"} & set(actor.roles)):
-        raise PermissionDenied()
-
-
 def _role_users(institution_id, key):
     return (select(UserRole.user_id).join(Role, Role.id == UserRole.role_id)
             .where(Role.key == key, or_(Role.institution_id.is_(None), Role.institution_id == institution_id)))
 
 
 def set_advisor_link(db: Session, actor: Any, body: Any) -> dict:
-    _warning_admin(actor, "roles.write")
+    _require_admin(actor, "roles.write")
     link = db.scalar(select(AdvisorAssignment).where(
         AdvisorAssignment.advisor_id == body.advisor_id, AdvisorAssignment.student_id == body.student_id
     ))
@@ -3023,7 +3019,7 @@ def _store_observation(row: AssessmentProgress, item: Any) -> None:
 
 def import_progress(db: Session, actor: Any, body: Any) -> dict:
     """Replace complete observations atomically. Older snapshots cannot roll back corrections."""
-    _warning_admin(actor, "courses.write")
+    _require_admin(actor, "courses.write")
     incoming = _new_observations(body.observations)
     matches = _match_observations(db, actor, body.term_id, incoming)
     existing = {(row.student_id, row.assessment_id): row for row in db.scalars(
