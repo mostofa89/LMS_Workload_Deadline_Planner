@@ -152,6 +152,11 @@ def user_role_keys(user: User) -> set[str]:
     return {ur.role.key for ur in user.roles}
 
 
+def role_capabilities(role: Role) -> set[str]:
+    """The stored capabilities, and those a built-in role always has."""
+    return {c.capability for c in role.capabilities} | SYSTEM_ROLE_CAPABILITIES.get(role.key, set())
+
+
 def user_capabilities(db: Session, user: User) -> set[str]:
     overrides: dict[str, dict[str, bool]] = {}
     if user.institution_id is not None:
@@ -162,7 +167,7 @@ def user_capabilities(db: Session, user: User) -> set[str]:
 
     caps: set[str] = set()
     for grant in user.roles:
-        role_caps = {c.capability for c in grant.role.capabilities} | SYSTEM_ROLE_CAPABILITIES.get(grant.role.key, set())
+        role_caps = role_capabilities(grant.role)
         if grant.granted_capabilities is not None:
             role_caps &= set(grant.granted_capabilities)
         override = overrides.get(grant.role.key)
@@ -196,7 +201,7 @@ def _effective_caps(role: Role, granted_capabilities: list[str] | None) -> set[s
     if granted_capabilities is not None:
         check_caps_known(granted_capabilities)
         return set(granted_capabilities)
-    return {c.capability for c in role.capabilities} | set(SYSTEM_ROLES.get(role.key, {}).get("caps", ()))
+    return role_capabilities(role)
 
 
 def grant_role(

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterable
 from datetime import date
 from typing import Literal
 from urllib.parse import quote, urlencode
@@ -27,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.controllers import controls, sso
 from app.controllers.exceptions import NotAuthenticated, PermissionDenied
-from app.controllers.roles import CAPABILITY_CATALOG, SYSTEM_ROLE_CAPABILITIES, user_role_keys
+from app.controllers.roles import CAPABILITY_CATALOG, role_capabilities, user_role_keys
 from app.database import get_db
 from app.models import RegistrationKey, Role, User
 from app.views import schemas
@@ -651,26 +652,7 @@ def admin_revoke_role_view(
     return Response(status_code=204)
 
 
-@identity_router.get("/admin/roles", response_model=list[schemas.RoleOut])
-def admin_list_roles_view(
-    p: Principal = Depends(_roles_read), db: Session = Depends(get_db)
-) -> list[schemas.RoleOut]:
-    roles = controls.list_roles(db, p.institution_id)
-    return [
-        schemas.RoleOut(
-            id=r.id,
-            key=r.key,
-            name=r.name,
-            description=r.description,
-            is_system=r.is_system,
-            default_scope=r.default_scope,
-            capabilities=sorted({c.capability for c in r.capabilities} | SYSTEM_ROLE_CAPABILITIES.get(r.key, set())),
-        )
-        for r in roles
-    ]
-
-
-def _role_out(role: Role) -> schemas.RoleOut:
+def _role_out(role: Role, capabilities: Iterable[str]) -> schemas.RoleOut:
     return schemas.RoleOut(
         id=role.id,
         key=role.key,
@@ -678,15 +660,23 @@ def _role_out(role: Role) -> schemas.RoleOut:
         description=role.description,
         is_system=role.is_system,
         default_scope=role.default_scope,
-        capabilities=sorted(c.capability for c in role.capabilities),
+        capabilities=sorted(capabilities),
     )
+
+
+@identity_router.get("/admin/roles", response_model=list[schemas.RoleOut])
+def admin_list_roles_view(
+    p: Principal = Depends(_roles_read), db: Session = Depends(get_db)
+) -> list[schemas.RoleOut]:
+    return [_role_out(role, role_capabilities(role)) for role in controls.list_roles(db, p.institution_id)]
 
 
 @identity_router.post("/admin/roles", response_model=schemas.RoleOut, status_code=201)
 def admin_create_role_view(
     body: schemas.RoleIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
 ) -> schemas.RoleOut:
-    return _role_out(controls.create_custom_role(db, p, body))
+    role = controls.create_custom_role(db, p, body)
+    return _role_out(role, [c.capability for c in role.capabilities])
 
 
 @identity_router.put("/admin/roles/{role_id}/capabilities", response_model=schemas.RoleOut)
@@ -694,7 +684,7 @@ def admin_update_role_caps_view(
     role_id: uuid.UUID, body: schemas.RoleCapsIn, p: Principal = Depends(_roles_write), db: Session = Depends(get_db)
 ) -> schemas.RoleOut:
     role = controls.update_role_capabilities(db, p, role_id, body.capabilities)
-    return _role_out(role)
+    return _role_out(role, [c.capability for c in role.capabilities])
 
 
 @identity_router.get("/admin/capabilities", response_model=list[schemas.CapabilityOut])
