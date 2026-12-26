@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     # authenticator app. Superadmins are never exempt. Set to [] to ask administrators again.
     mfa_exempt_roles: list[str] = ["admin"]
 
+    # Sign in as a sample person of scripts/seed_demo.py without a password. Works only in development and test.
+    demo_mode: bool = False
+
     # ---- email verification and password reset
     require_email_verification: bool = True
     email_verification_hours: int = 48

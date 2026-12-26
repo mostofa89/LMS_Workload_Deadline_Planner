@@ -70,6 +70,7 @@ from app.models.model import (
     WarningShare,
 )
 from app.models.notifications import Notification, NotificationDelivery
+from app.models.passkeys import PasskeyCredential, WebauthnChallenge
 from app.models.support import JobRun, SupportTicket, TicketEvent
 
 __all__ = [
@@ -156,4 +157,6 @@ __all__ = [
     "SupportTicket",
     "TicketEvent",
     "ModelVersion",
+    "PasskeyCredential",
+    "WebauthnChallenge",
 ]

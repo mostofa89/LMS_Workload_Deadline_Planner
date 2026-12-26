@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, StringConstraints, model_validator
 
@@ -154,6 +154,51 @@ class MfaStatusOut(BaseModel):
     required_for_role: bool
     recovery_codes_left: int
     exempt: bool = False  # sent only when true: this user is never asked for a second factor
+
+
+#=============================================================================================
+# Passkeys and demo mode                                                                    ||
+#=============================================================================================
+
+
+class PasskeyOptionsOut(BaseModel):
+    """What the browser needs to create or use a passkey, and the single-use challenge to send back."""
+
+    challenge_id: uuid.UUID
+    options: dict[str, Any]
+
+
+class PasskeyStartIn(BaseModel):
+    password: str | None = Field(default=None, max_length=128)
+
+
+class PasskeyAnswerIn(BaseModel):
+    challenge_id: uuid.UUID
+    credential: dict[str, Any]
+
+
+class PasskeyIn(PasskeyAnswerIn):
+    name: str = Field(default="", max_length=80)
+
+
+class PasskeyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None
+    backed_up: bool
+    transports: list[str]
+
+
+class DemoModeOut(BaseModel):
+    enabled: bool
+    roles: list[str]
+
+
+class DemoTokenIn(BaseModel):
+    role: str = Field(min_length=2, max_length=40)
 
 
 #=============================================================================================

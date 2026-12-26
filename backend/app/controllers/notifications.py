@@ -34,6 +34,11 @@ IMPLICIT_TLS_PORT = 465
 SMTP_TIMEOUT_SECONDS = 10
 
 TEMPLATES: dict[str, dict[str, str]] = {
+    "passkey_added": {
+        "subject": "A passkey was added to your account",
+        "body": "A passkey named \"{name}\" was added to your {app} account. If this wasn't you, remove it in "
+        "Settings > Security and change your password.",
+    },
     "otp_email": {
         "subject": "Your sign-in code",
         "body": "Your sign-in code is {code}. It expires in {minutes} minutes. "

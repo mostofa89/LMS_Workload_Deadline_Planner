@@ -17,7 +17,7 @@ import json
 import uuid
 from collections.abc import Iterable
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, Query, Request, Response, UploadFile
@@ -26,11 +26,12 @@ from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.controllers import controls, sso
+from app.controllers import controls, passkeys, sso
+from app.controllers.demo_sign_in import demo_roles, demo_sign_in
 from app.controllers.exceptions import NotAuthenticated, PermissionDenied
 from app.controllers.roles import CAPABILITY_CATALOG, is_admin, role_capabilities, user_role_keys
 from app.database import get_db
-from app.models import RegistrationKey, Role, User, UserRole
+from app.models import PasskeyCredential, RegistrationKey, Role, User, UserRole
 from app.views import schemas
 from app.views.helpers import (
     OAUTH_COOKIE,
@@ -317,6 +318,63 @@ def new_recovery_codes(
 ) -> schemas.RecoveryCodesOut:
     codes = controls.regenerate_recovery_codes(db, _user(db, p), body.code, p.ip)
     return schemas.RecoveryCodesOut(recovery_codes=codes)
+
+
+#=============================================================================================
+# Passkeys and demo mode                                                                    ||
+#=============================================================================================
+
+
+@identity_router.get("/passkeys", response_model=list[schemas.PasskeyOut])
+def list_passkeys(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> list[PasskeyCredential]:
+    return passkeys.passkeys(db, p.id)
+
+
+@identity_router.post("/passkeys/register/options", response_model=schemas.PasskeyOptionsOut)
+def start_passkey(
+    body: schemas.PasskeyStartIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return passkeys.start_registration(db, _user(db, p), p.session_id, body.password)
+
+
+@identity_router.post("/passkeys", response_model=schemas.PasskeyOut, status_code=201)
+def add_passkey(
+    body: schemas.PasskeyIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
+) -> PasskeyCredential:
+    return passkeys.finish_registration(db, _user(db, p), body.challenge_id, body.credential, body.name, p.ip)
+
+
+@identity_router.delete("/passkeys/{passkey_id}", status_code=204)
+def remove_passkey(
+    passkey_id: uuid.UUID, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
+) -> Response:
+    passkeys.remove(db, _user(db, p), passkey_id, p.ip)
+    return Response(status_code=204)
+
+
+@identity_router.post("/passkeys/login/options", response_model=schemas.PasskeyOptionsOut)
+def start_passkey_sign_in(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return passkeys.start_sign_in(db)
+
+
+@identity_router.post("/passkeys/login", response_model=schemas.LoginOut)
+def passkey_sign_in(
+    body: schemas.PasskeyAnswerIn, request: Request, response: Response, db: Session = Depends(get_db)
+) -> schemas.LoginOut:
+    return _login_out(response, passkeys.sign_in(db, body.challenge_id, body.credential, _client(request)))
+
+
+@identity_router.get("/demo-mode", response_model=schemas.DemoModeOut)
+def demo_mode() -> schemas.DemoModeOut:
+    roles = demo_roles()
+    return schemas.DemoModeOut(enabled=bool(roles), roles=roles)
+
+
+@identity_router.post("/demo-token", response_model=schemas.TokenOut)
+def demo_token(
+    body: schemas.DemoTokenIn, request: Request, response: Response, db: Session = Depends(get_db)
+) -> schemas.TokenOut:
+    return _signed_in(response, demo_sign_in(db, body.role, _client(request)))
 
 
 #=============================================================================================
