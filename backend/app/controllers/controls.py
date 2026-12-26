@@ -160,6 +160,12 @@ def _user_by_email(db: Session, email: str) -> User | None:
     return db.scalar(select(User).where(User.email == email))
 
 
+def _record_security(db: Session, user: User, ip: str | None, action: str, summary: str, **details: Any) -> None:
+    """Audit something a user did to their own account. `details` are further fields of `record`."""
+    record(db, action, category="security", actor_id=user.id, institution_id=user.institution_id, ip=ip,
+           summary=summary, **details)
+
+
 # ==================================================================================================
 # SIGN-UP                                                                                         ||
 # ==================================================================================================
@@ -532,17 +538,8 @@ def create_session(
     db.flush()
     raw, _ = _new_refresh(db, session, now)
     user.last_login_at = user.last_active_at = now
-    record(
-        db,
-        "auth.login_succeeded",
-        category="security",
-        actor_id=user.id,
-        institution_id=user.institution_id,
-        target_type="session",
-        target_id=session.id,
-        ip=ip,
-        summary=f"Signed in ({method}{', 2FA' if mfa_verified else ''})",
-    )
+    _record_security(db, user, ip, "auth.login_succeeded", f"Signed in ({method}{', 2FA' if mfa_verified else ''})",
+                     target_type="session", target_id=session.id)
     return TokenPair(_issue_access(user, session), raw, settings.access_token_minutes * 60)
 
 
@@ -618,8 +615,7 @@ def logout(db: Session, raw: str, ip: str | None) -> None:
 
 def logout_everywhere(db: Session, user: User, ip: str | None) -> int:
     count = revoke_all_sessions(db, user.id, "logout_all")
-    record(db, "auth.logout_all", category="security", actor_id=user.id, institution_id=user.institution_id,
-           ip=ip, summary=f"Signed out of {count} sessions")
+    _record_security(db, user, ip, "auth.logout_all", f"Signed out of {count} sessions")
     db.commit()
     return count
 
@@ -639,8 +635,8 @@ def revoke_own_session(db: Session, user: User, session_id: uuid.UUID, ip: str |
     if session is None or session.user_id != user.id:
         raise NotFound("We couldn't find that session.")
     revoke_session(session, "revoked_by_user")
-    record(db, "auth.session_revoked", category="security", actor_id=user.id, institution_id=user.institution_id,
-           target_type="session", target_id=session.id, ip=ip, summary="Session signed out")
+    _record_security(db, user, ip, "auth.session_revoked", "Session signed out", target_type="session",
+                     target_id=session.id)
     db.commit()
 
 
@@ -811,8 +807,7 @@ def _check_second_factor(db: Session, user: User, method: str, code: str, now: d
         return _verify_otp(db, user.id, code, now)
     ok = _verify_recovery(db, user.id, code, now)  # "recovery_code", the only other method
     if ok:
-        record(db, "auth.recovery_code_used", category="security", actor_id=user.id,
-               institution_id=user.institution_id, ip=ip, summary="Recovery code used")
+        _record_security(db, user, ip, "auth.recovery_code_used", "Recovery code used")
     return ok
 
 
@@ -823,8 +818,7 @@ def verify_mfa(db: Session, mfa_token: str, method: str, code: str, client: Clie
     throttle.check(db, keys, now)
     if not _check_second_factor(db, user, method, code, now, client.ip):
         throttle.register_failure(db, keys, now)
-        record(db, "auth.mfa_failed", category="security", actor_id=user.id, institution_id=user.institution_id,
-               ip=client.ip, summary=f"2FA failed ({method})")
+        _record_security(db, user, client.ip, "auth.mfa_failed", f"2FA failed ({method})")
         db.commit()
         raise invalid_code()
     throttle.clear(db, keys)
@@ -912,8 +906,7 @@ def totp_confirm(db: Session, user: User, code: str, ip: str | None) -> list[str
         raise invalid_code()
     factor.confirmed_at = utcnow()
     codes = _new_recovery_codes(db, user.id)
-    record(db, "auth.mfa_enrolled", category="security", actor_id=user.id, institution_id=user.institution_id,
-           ip=ip, summary="Authenticator app added")
+    _record_security(db, user, ip, "auth.mfa_enrolled", "Authenticator app added")
     db.commit()
     return codes
 
@@ -924,8 +917,7 @@ def regenerate_recovery_codes(db: Session, user: User, totp_code: str, ip: str |
         db.commit()  # keep the replay-protection step
         raise invalid_code()
     codes = _new_recovery_codes(db, user.id)
-    record(db, "auth.recovery_codes_regenerated", category="security", actor_id=user.id,
-           institution_id=user.institution_id, ip=ip, summary="Recovery codes replaced")
+    _record_security(db, user, ip, "auth.recovery_codes_regenerated", "Recovery codes replaced")
     db.commit()
     return codes
 
@@ -947,8 +939,7 @@ def remove_own_factor(db: Session, user: User, password: str, code: str, ip: str
         raise invalid_code()
     db.delete(factor)
     db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
-    record(db, "auth.mfa_removed", category="security", actor_id=user.id, institution_id=user.institution_id,
-           ip=ip, summary="Authenticator app removed")
+    _record_security(db, user, ip, "auth.mfa_removed", "Authenticator app removed")
     db.commit()
 
 
@@ -1014,8 +1005,7 @@ def _complete_email_verification(db: Session, token: EmailVerificationToken, use
     now = utcnow()
     token.used_at = now
     user.email_verified_at = now
-    record(db, "auth.email_verified", category="security", actor_id=user.id, institution_id=user.institution_id,
-           ip=ip, summary="Email address confirmed")
+    _record_security(db, user, ip, "auth.email_verified", "Email address confirmed")
     db.commit()
     return user
 
@@ -1094,8 +1084,7 @@ def request_password_reset(db: Session, email: str, ip: str | None) -> None:
     link = f"{settings.public_app_url}/reset-password#token={raw}"
     send_transactional_email(db, user, "password_reset", {"link": link, "minutes": settings.password_reset_minutes},
                              key=f"reset:{token.id}")
-    record(db, "auth.password_reset_requested", category="security", actor_id=user.id,
-           institution_id=user.institution_id, ip=ip, summary="Password reset requested")
+    _record_security(db, user, ip, "auth.password_reset_requested", "Password reset requested")
     db.commit()
 
 
@@ -1116,8 +1105,7 @@ def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | N
     user.password_changed_at = now
     user.email_verified_at = user.email_verified_at or now  # the link arrived in their inbox
     revoke_all_sessions(db, user.id, "password_reset")
-    record(db, "auth.password_reset_completed", category="security", actor_id=user.id,
-           institution_id=user.institution_id, ip=ip, summary="Password reset; all sessions signed out")
+    _record_security(db, user, ip, "auth.password_reset_completed", "Password reset; all sessions signed out")
     db.commit()
 
 
@@ -1130,8 +1118,7 @@ def change_password(
     user.password_hash = hash_password(new)
     user.password_changed_at = utcnow()
     revoke_all_sessions(db, user.id, "password_changed", except_id=session_id)
-    record(db, "auth.password_changed", category="security", actor_id=user.id, institution_id=user.institution_id,
-           ip=ip, summary="Password changed; other sessions signed out")
+    _record_security(db, user, ip, "auth.password_changed", "Password changed; other sessions signed out")
     db.commit()
 
 
@@ -1192,8 +1179,7 @@ def _user_for_identity(db: Session, provider: str, identity: sso.Identity, email
                 user.password_hash = None
                 revoke_all_sessions(db, user.id, "unverified_account_claimed")
             db.add(SsoIdentity(user_id=user.id, provider=provider, subject=identity.subject, email=email))
-            record(db, "auth.sso_linked", category="security", actor_id=user.id, institution_id=user.institution_id,
-                   ip=ip, summary=f"{provider} account linked by verified email")
+            _record_security(db, user, ip, "auth.sso_linked", f"{provider} account linked by verified email")
     return user
 
 
@@ -1269,8 +1255,7 @@ def unlink_identity(db: Session, user: User, identity_id: uuid.UUID, ip: str | N
         raise Conflict("Set a password first (use 'Forgot password'), or you won't be able to sign in.",
                        code="LAST_SIGN_IN_METHOD")
     db.delete(identity)
-    record(db, "auth.sso_unlinked", category="security", actor_id=user.id, institution_id=user.institution_id,
-           ip=ip, summary=f"{identity.provider} account unlinked")
+    _record_security(db, user, ip, "auth.sso_unlinked", f"{identity.provider} account unlinked")
     db.commit()
 
 #=============================================================================================
