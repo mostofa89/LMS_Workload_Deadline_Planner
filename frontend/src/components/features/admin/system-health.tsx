@@ -8,7 +8,7 @@ import { StatusBadge } from "@/components/common/badges";
 import { api } from "@/lib/api";
 
 // ============================================================
-// Admin — live service checks: API readiness (database + Redis), background jobs, open tickets.
+// Admin — live service checks: API liveness, background jobs, open tickets.
 // ============================================================
 
 export function SystemHealthCards() {
@@ -17,16 +17,10 @@ export function SystemHealthCards() {
   const lastJob = (ov.data?.jobs ?? []).map((j) => j.lastFinishedAt).filter(Boolean).sort().at(-1) ?? null;
   const cards = [
     {
-      label: "Database",
-      value: ready.data ? ready.data.checks.database ?? "unknown" : ready.isError ? "unreachable" : "…",
-      detail: "PostgreSQL",
-      ok: ready.data?.checks.database === "ok",
-    },
-    {
-      label: "Queue / cache",
-      value: ready.data ? ready.data.checks.redis ?? "unknown" : ready.isError ? "unreachable" : "…",
-      detail: "Redis (jobs, notifications)",
-      ok: ready.data?.checks.redis === "ok",
+      label: "API",
+      value: ready.data?.status ?? (ready.isError ? "unreachable" : "…"),
+      detail: "Backend health",
+      ok: ready.data?.status === "ok",
     },
     {
       label: "Background jobs",
@@ -36,7 +30,7 @@ export function SystemHealthCards() {
     },
   ];
   return (
-    <div className="grid gap-3 sm:grid-cols-3">
+    <div className="grid gap-3 sm:grid-cols-2">
       {cards.map((h) => (
         <div key={h.label} className="rounded-lg border border-border/70 bg-card p-3.5 shadow-card">
           <div className="flex items-center justify-between">

@@ -631,9 +631,10 @@ export const remoteApi = {
   getSystemThresholds: () => get<SystemThreshold[]>(`${A}/system-thresholds`),
   updateSystemThreshold: (id: string, value: string) => post<SystemThreshold>(`${A}/system-thresholds/${id}`, { value }),
   getAdminOverview: () => get<AdminOverview>(`${A}/admin/overview`),
-  /** Readiness of the API's dependencies (database, Redis). 503 still carries the checks. */
-  getReadiness: async (): Promise<{ status: string; checks: Record<string, string> }> => {
-    const res = await fetch(`${API_BASE}/ready`, { signal: AbortSignal.timeout(5000) });
+  /** The backend exposes API liveness only. */
+  getReadiness: async (): Promise<{ status: string }> => {
+    const res = await fetch("/api/health", { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error("Health check failed");
     return res.json();
   },
   supportLookup: (q: string) => get<(UserRow & { permissions: string[]; mfaEnrolled: boolean })[]>(`${A}/support/users?q=${encodeURIComponent(q)}`),
