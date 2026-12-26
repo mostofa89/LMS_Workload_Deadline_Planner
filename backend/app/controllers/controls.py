@@ -109,6 +109,7 @@ MAX_HEATMAP_WEEKS = 16
 MAX_START_DISTANCE_DAYS = 5 * 366
 MAX_INTENSITY = 1.5  # where the heatmap's colour scale ends
 SAME_DAY_HOURS = 48  # deadlines further apart are never on the same local day
+HOURS_TOLERANCE = 1e-9  # hours are sums of fractions, so allow for rounding
 RECOVERY_CODE_COUNT = 10
 KEY_MAX_USES, KEY_MAX_DAYS, INVITE_MAX_DAYS = 500, 90, 30
 TOTP_STEP_SECONDS = 30
@@ -2240,6 +2241,17 @@ def _daily_load(
     return daily_load, tasks_by_day
 
 
+def _overloaded_students(
+    load: dict[tuple[uuid.UUID, date], float], limits: dict[uuid.UUID, float]
+) -> list[tuple[date, list[tuple[uuid.UUID, float, float]]]]:
+    """Each day (or Monday) with the students over their limit: their ID, hours and limit."""
+    over: dict[date, list[tuple[uuid.UUID, float, float]]] = defaultdict(list)
+    for (student_id, day), hours in load.items():
+        if hours > limits[student_id] + HOURS_TOLERANCE:
+            over[day].append((student_id, hours, limits[student_id]))
+    return sorted(over.items())
+
+
 OVERLOAD_DATE_FIELDS = {"daily_overload": "date", "weekly_overload": "week_start"}
 
 
@@ -2348,27 +2360,16 @@ def _deadline_analysis(
 
     daily_load, tasks_by_day = _daily_load(tasks, term, rules)
 
-    over_daily: dict[date, list[tuple[uuid.UUID, float, float]]] = defaultdict(list)
-    for (student_id, day), hours in daily_load.items():
-        prefs = prefs_by_student.get(student_id)
-        capacity, _ = rules.limits_for(prefs)
-        if hours > capacity + 1e-9:
-            over_daily[day].append((student_id, hours, capacity))
-    for day, students in sorted(over_daily.items()):
-        alerts.append(_overload_alert("daily_overload", day, students, tasks_by_day[day]))
-
     weekly: dict[tuple[uuid.UUID, date], float] = defaultdict(float)
     for (student_id, day), hours in daily_load.items():
         weekly[(student_id, _monday(day))] += hours
-    over_week: dict[date, list[tuple[uuid.UUID, float, float]]] = defaultdict(list)
-    for (student_id, monday), hours in weekly.items():
-        prefs = prefs_by_student.get(student_id)
-        _, capacity = rules.limits_for(prefs)
-        if hours > capacity + 1e-9:
-            over_week[monday].append((student_id, hours, capacity))
-    for monday, students in sorted(over_week.items()):
-        candidates = [t for i in range(7) for t in tasks_by_day.get(monday + timedelta(days=i), ())]
-        alerts.append(_overload_alert("weekly_overload", monday, students, candidates))
+    daily_limits = {student_id: rules.limits_for(prefs)[0] for student_id, prefs in prefs_by_student.items()}
+    weekly_limits = {student_id: rules.limits_for(prefs)[1] for student_id, prefs in prefs_by_student.items()}
+    for day, students in _overloaded_students(daily_load, daily_limits):
+        alerts.append(_overload_alert("daily_overload", day, students, tasks_by_day[day]))
+    for monday, students in _overloaded_students(weekly, weekly_limits):
+        week_tasks = [t for i in range(7) for t in tasks_by_day.get(monday + timedelta(days=i), ())]
+        alerts.append(_overload_alert("weekly_overload", monday, students, week_tasks))
 
     # Give clashes and overloaded tasks concrete lower-load dates within the configured window.
     affected_ids = {assessment_id for alert in alerts for assessment_id in alert.get("assessment_ids", [])}
