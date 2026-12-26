@@ -1,4 +1,5 @@
-"""F04 scoped grants. Never use the flattened capability union to authorize a section."""
+"""Who may do what, and where (feature 2): the finer permissions of each role, the signed-in caller with the scope of
+each of their roles, and the checks on sections. Never use `caps` or `holds` alone to authorize a section."""
 
 from __future__ import annotations
 
@@ -22,31 +23,65 @@ from app.models import (
 )
 from app.views.schemas import Principal as Identity
 
-ADMIN = {"course.read", "course.manage", "enrollment.manage", "term.manage", "term.archive", "submission.read"}
+STUDENT = {"self.read", "submission.create", "extension.request", "studyplan.manage", "timelog.manage",
+           "deadline_swap.request"}
+STAFF_READ = {"course.read", "assessment.read", "submission.read", "extension.read"}
+ADMIN = {
+    "audit.read", "audit.read_minimal", "config.manage", "role.manage", "user.manage", "mfa.reset",
+    "integration.manage", "course.read", "course.manage", "enrollment.manage", "term.archive", "term.manage",
+    "submission.read", "extension.read", "analytics.read", "risk.read", "report.export", "support.read",
+    "support.manage", "ml.read", "ml.manage", "announcement.manage", "discussion.moderate",
+}
+# The most a teaching assistant can do. Each grant can narrow it.
 TA_CAPS = {
-    "course.read",
-    "assessment.read",
-    "submission.read",
-    "extension.read",
-    "submission.grade",
-    "workload.read",
-    "discussion.moderate",
-    "assessment.create",
-    "assessment.update",
-    "analytics.read",
-    "board.manage",
-    "announcement.manage",
+    *STAFF_READ, "submission.grade", "workload.read", "discussion.moderate", "assessment.create", "assessment.update",
+    "analytics.read", "board.manage", "announcement.manage",
 }
 DEFAULTS = {
     "admin": ADMIN,
-    "superadmin": ADMIN,
-    "registrar": {"course.read", "term.manage", "term.archive", "exam.read"},
-    "department_head": {"assessment.read", "course.read"},
-    "coordinator": {"assessment.read", "course.read", "submission.read"},
-    "instructor": {"assessment.read", "assessment.update", "course.read", "submission.read", "enrollment.manage"},
+    "superadmin": ADMIN | {"admin.manage"},
+    "registrar": {"course.read", "term.manage", "term.archive", "exam.read", "exam.manage"},
+    "exam_controller": {"course.read", "exam.read"},
+    "department_head": {
+        "course.read", "assessment.read", "workload.read", "analytics.read", "report.export", "announcement.manage",
+    },
+    "coordinator": {
+        *STAFF_READ, "extension.coordinate", "extension.approve", "workload.read", "analytics.read", "risk.read",
+        "report.export", "deadline_swap.decide", "announcement.manage", "latepolicy.manage", "penalty.waive",
+    },
+    "instructor": {
+        *STAFF_READ, "assessment.create", "assessment.update", "assessment.publish", "submission.grade",
+        "penalty.waive", "extension.approve", "deadline_swap.decide", "workload.read", "analytics.read", "risk.read",
+        "report.export", "announcement.manage", "discussion.moderate", "board.manage", "enrollment.manage",
+    },
     "teaching_assistant": TA_CAPS,
-    "student": {"self.read", "studyplan.manage"},
-    "parent": {"guardian.read_linked"},
+    "advisor": {
+        "student.read_assigned", "risk.read", "intervention.manage", "extension.review", "timelog.read_assigned",
+        "report.export_student",
+    },
+    "support": {"support.read", "support.manage", "audit.read_minimal", "extension.review"},
+    "student": STUDENT,
+    "parent": {"guardian.read_linked", "report.export_student"},
+}
+# The finer permissions that belong to each of the 12 in `roles.CAPABILITY_CATALOG`: switching one of the 12 off, or
+# leaving it out of a grant, takes these away too.
+FINER = {
+    "workload.self": STUDENT - {"self.read"},
+    "courses.read": STAFF_READ | {"self.read", "workload.read", "analytics.read", "risk.read", "report.export",
+                                  "exam.read"},
+    "courses.write": {
+        "course.manage", "enrollment.manage", "term.manage", "term.archive", "assessment.create", "assessment.update",
+        "assessment.publish", "submission.grade", "penalty.waive", "latepolicy.manage", "extension.approve",
+        "extension.coordinate", "deadline_swap.decide", "announcement.manage", "discussion.moderate", "board.manage",
+        "exam.manage",
+    },
+    "advising.read": {"student.read_assigned", "timelog.read_assigned", "intervention.manage"},
+    "guardian.read": {"guardian.read_linked"},
+    "users.read": {"support.read"},
+    "users.write": {"user.manage"},
+    "auth.manage": {"mfa.reset"},
+    "roles.write": {"role.manage"},
+    "institution.manage": {"config.manage", "integration.manage", "ml.manage"},
 }
 
 
@@ -82,12 +117,39 @@ class Principal:
     def has_self(self, cap: str) -> bool:
         return any(g.scope_type == "self" and cap in g.caps for g in self.grants)
 
+    @property
+    def role_keys(self) -> set[str]:
+        return {g.role_key for g in self.grants}
+
+    @property
+    def caps(self) -> set[str]:
+        return {c for g in self.grants for c in g.caps}
+
+    def holds(self, cap: str) -> bool:
+        """In any scope. What the caller then sees or changes is limited to that scope."""
+        return any(cap in g.caps for g in self.grants)
+
+    def need(self, *caps: str) -> None:
+        if not any(self.holds(cap) for cap in caps):
+            raise PermissionDenied()
+
     def has(self, cap: str) -> bool:
+        """In the whole institution."""
         return self.institution_id in self.scopes(cap).get("institution", set())
 
     def require(self, cap: str) -> None:
         if not self.has(cap):
             raise PermissionDenied()
+
+
+def _with_overrides(caps: set[str], overrides: dict[str, bool]) -> set[str]:
+    """The administrator's changes to a role; the 12 main permissions first, so a finer one can still be changed."""
+    for key in sorted(overrides, key=lambda key: key not in FINER):
+        if overrides[key]:
+            caps = caps | {key}
+        else:
+            caps = caps - FINER.get(key, set()) - {key}
+    return caps
 
 
 def academic_principal(db: Session, identity: Identity) -> Principal:
@@ -111,15 +173,12 @@ def academic_principal(db: Session, identity: Identity) -> Principal:
                 continue
             scope_id = user.institution_id
         caps = {c.capability for c in role.capabilities} | DEFAULTS.get(role.key, set())
-        for key, allowed in overrides.get(role.key, {}).items():
-            if allowed:
-                caps.add(key)
-            else:
-                caps.discard(key)
+        caps = _with_overrides(caps, overrides.get(role.key, {}))
         if role.key == "teaching_assistant":
             caps &= TA_CAPS
         if assignment.granted_capabilities is not None:
-            caps.intersection_update(assignment.granted_capabilities)
+            granted = set(assignment.granted_capabilities)
+            caps &= granted.union(*(FINER.get(key, set()) for key in granted))
         grants.append(Grant(role.key, caps, scope, scope_id))
     return Principal(user, identity.ip, grants)
 
@@ -157,7 +216,9 @@ def can_on_section(p: Principal, cap: str, ctx: SectionCtx) -> bool:
 
 def require_section(db: Session, p: Principal, cap: str, section_id: uuid.UUID) -> SectionCtx:
     ctx = section_ctx(db, section_id)
-    if ctx.institution_id != p.institution_id or not can_on_section(p, cap, ctx):
+    if ctx.institution_id != p.institution_id:
+        raise NotFound()
+    if not can_on_section(p, cap, ctx):
         raise PermissionDenied()
     return ctx
 
