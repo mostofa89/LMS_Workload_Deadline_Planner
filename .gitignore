@@ -29,6 +29,7 @@ __pycache__/
 
 # Local dev seed script (prints registration keys)
 backend/scripts/seed_keys.py
+/docs
 
 *.env
 
