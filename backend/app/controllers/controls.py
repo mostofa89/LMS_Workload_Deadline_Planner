@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import secrets
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Any
@@ -2565,6 +2565,28 @@ def _upsert_assessments(
         )
 
 
+def _import_course(
+    db: Session, program: Program, term: Term, course_data: Any, users: dict[str, User]
+) -> dict[str, int]:
+    """Imports one course with its sections, enrollments and assessments. Returns how many of each."""
+    section_codes = [_academic_code(section.code) for section in course_data.sections]
+    if len(section_codes) != len(set(section_codes)):
+        raise ValidationFailed(f"Section codes in {course_data.code} must be unique.", code="DUPLICATE_SECTION")
+    course_code = _academic_code(course_data.code)
+    course = db.scalar(select(Course).where(Course.term_id == term.id, Course.code == course_code))
+    if course is None:
+        course = Course(institution_id=term.institution_id, term_id=term.id, program_id=program.id,
+                        code=course_code, title=course_data.title, color=course_data.color)
+        db.add(course)
+        db.flush()
+    else:
+        course.program_id, course.title, course.color = program.id, course_data.title, course_data.color
+    section_by_code, enrolled = _upsert_sections(db, course, course_data.sections, users)
+    _upsert_assessments(db, course, course_data.assessments, section_by_code)
+    return {"courses": 1, "sections": len(section_by_code), "enrollments": enrolled,
+            "assessments": len(course_data.assessments)}
+
+
 def import_workload(db: Session, actor: Any, batch: Any) -> dict:
     """Idempotently upsert one term/program snapshot supplied by a trusted LMS sync."""
     if (
@@ -2581,28 +2603,9 @@ def import_workload(db: Session, actor: Any, batch: Any) -> dict:
     program = _upsert_program(db, actor, batch)
     users = _students_by_email(db, actor, batch.courses)
 
-    course_count = section_count = enrollment_count = assessment_count = 0
+    counts = Counter(courses=0, sections=0, enrollments=0, assessments=0)
     for course_data in batch.courses:
-        section_codes = [_academic_code(section.code) for section in course_data.sections]
-        if len(section_codes) != len(set(section_codes)):
-            raise ValidationFailed(f"Section codes in {course_data.code} must be unique.", code="DUPLICATE_SECTION")
-        course_code = _academic_code(course_data.code)
-        course = db.scalar(select(Course).where(Course.term_id == term.id, Course.code == course_code))
-        if course is None:
-            course = Course(institution_id=actor.institution_id, term_id=term.id, program_id=program.id,
-                            code=course_code, title=course_data.title, color=course_data.color)
-            db.add(course)
-            db.flush()
-        else:
-            course.program_id, course.title, course.color = program.id, course_data.title, course_data.color
-        course_count += 1
-
-        section_by_code, enrolled = _upsert_sections(db, course, course_data.sections, users)
-        section_count += len(section_by_code)
-        enrollment_count += enrolled
-
-        _upsert_assessments(db, course, course_data.assessments, section_by_code)
-        assessment_count += len(course_data.assessments)
+        counts.update(_import_course(db, program, term, course_data, users))
 
     record(
         db,
@@ -2613,19 +2616,10 @@ def import_workload(db: Session, actor: Any, batch: Any) -> dict:
         target_type="term",
         target_id=term.id,
         summary=f"Imported workload records for {term.code}",
-        meta={"courses": course_count, "sections": section_count, "enrollments": enrollment_count,
-              "assessments": assessment_count},
+        meta=dict(counts),
     )
     db.flush()
-    deadline_checks = _deadline_analysis(db, actor.institution_id, term)
-    return {
-        "term_id": term.id,
-        "courses": course_count,
-        "sections": section_count,
-        "enrollments": enrollment_count,
-        "assessments": assessment_count,
-        "deadline_checks": deadline_checks,
-    }
+    return {"term_id": term.id, **counts, "deadline_checks": _deadline_analysis(db, actor.institution_id, term)}
 
 
 # FEATURE 19: GROUP PROJECT TASK BOARD
