@@ -123,8 +123,8 @@ def _signed_in(response: Response, pair: controls.TokenPair) -> schemas.TokenOut
 
 def _login_out(response: Response, out: controls.LoginOutcome) -> schemas.LoginOut:
     if out.tokens:
-        tok = _signed_in(response, out.tokens)
-        return schemas.LoginOut(status="authenticated", access_token=tok.access_token, expires_in=tok.expires_in)
+        token = _signed_in(response, out.tokens)
+        return schemas.LoginOut(status="authenticated", access_token=token.access_token, expires_in=token.expires_in)
     if out.signup_token:
         return schemas.LoginOut(status="signup_required", signup_token=out.signup_token, email=out.signup_email,
                                 full_name=out.signup_name)
@@ -197,8 +197,8 @@ def logout(request: Request, body: schemas.RefreshIn | None = None, db: Session 
 
 @identity_router.post("/logout-all", response_model=schemas.MessageOut)
 def logout_all(p: Principal = Depends(get_principal), db: Session = Depends(get_db)) -> schemas.MessageOut:
-    n = controls.logout_everywhere(db, _user(db, p), p.ip)
-    return schemas.MessageOut(message=f"Signed out of {n} sessions.")
+    count = controls.logout_everywhere(db, _user(db, p), p.ip)
+    return schemas.MessageOut(message=f"Signed out of {count} sessions.")
 
 
 @identity_router.get("/sessions", response_model=list[schemas.SessionOut])
@@ -268,8 +268,8 @@ def mfa_enrollment_start(body: schemas.MfaTokenIn, db: Session = Depends(get_db)
 @identity_router.post("/mfa/enrollment/confirm", response_model=schemas.EnrollConfirmOut)
 def mfa_enrollment_confirm(body: schemas.EnrollConfirmIn, request: Request, response: Response, db: Session = Depends(get_db)) -> schemas.EnrollConfirmOut:
     codes, pair = controls.complete_enrollment(db, body.mfa_token, body.code, _client(request))
-    tok = _signed_in(response, pair)
-    return schemas.EnrollConfirmOut(recovery_codes=codes, access_token=tok.access_token, expires_in=tok.expires_in)
+    token = _signed_in(response, pair)
+    return schemas.EnrollConfirmOut(recovery_codes=codes, access_token=token.access_token, expires_in=token.expires_in)
 
 
 # ---------------------------------------------------------------- managing two-step verification
@@ -467,8 +467,8 @@ def admin_reset_mfa(
 def admin_sign_out(
     user_id: uuid.UUID, body: schemas.ReasonIn, p: Principal = Depends(_admin), db: Session = Depends(get_db)
 ) -> schemas.MessageOut:
-    n = controls.admin_sign_out_user(db, p, user_id, body.reason)
-    return schemas.MessageOut(message=f"Signed the user out of {n} sessions.")
+    count = controls.admin_sign_out_user(db, p, user_id, body.reason)
+    return schemas.MessageOut(message=f"Signed the user out of {count} sessions.")
 
 
 @identity_router.post("/admin/accounts/{user_id}/unlock", response_model=schemas.MessageOut)
@@ -507,7 +507,7 @@ def issue_registration_key_view(
 ) -> schemas.RegistrationKeyIssuedOut:
     if p.institution_id is None:
         raise NotAuthenticated("An institution context is required.")
-    k, raw = controls.issue_registration_key(
+    key_row, raw = controls.issue_registration_key(
         db,
         institution_id=p.institution_id,
         role_key=body.role_key,
@@ -521,7 +521,7 @@ def issue_registration_key_view(
         actor=p,
     )
     db.commit()
-    return schemas.RegistrationKeyIssuedOut(**_key_fields(k), raw_key=raw)
+    return schemas.RegistrationKeyIssuedOut(**_key_fields(key_row), raw_key=raw)
 
 
 @identity_router.get("/registration-keys", response_model=list[schemas.RegistrationKeyOut])

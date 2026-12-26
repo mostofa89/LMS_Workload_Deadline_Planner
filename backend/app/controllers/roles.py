@@ -153,14 +153,14 @@ def user_capabilities(db: Session, user: User) -> set[str]:
         overrides = {row.role_key: dict(row.overrides or {}) for row in rows}
 
     caps: set[str] = set()
-    for ur in user.roles:
-        role_caps = {c.capability for c in ur.role.capabilities} | SYSTEM_ROLE_CAPABILITIES.get(ur.role.key, set())
-        if ur.granted_capabilities is not None:
-            role_caps &= set(ur.granted_capabilities)
-        ov = overrides.get(ur.role.key)
-        if ov:
-            role_caps |= {c for c, allowed in ov.items() if allowed}
-            role_caps -= {c for c, allowed in ov.items() if not allowed}
+    for grant in user.roles:
+        role_caps = {c.capability for c in grant.role.capabilities} | SYSTEM_ROLE_CAPABILITIES.get(grant.role.key, set())
+        if grant.granted_capabilities is not None:
+            role_caps &= set(grant.granted_capabilities)
+        override = overrides.get(grant.role.key)
+        if override:
+            role_caps |= {c for c, allowed in override.items() if allowed}
+            role_caps -= {c for c, allowed in override.items() if not allowed}
         caps |= role_caps
     return caps
 

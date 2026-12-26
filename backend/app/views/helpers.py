@@ -70,10 +70,10 @@ def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
 def require_capability(capability: str):  # noqa: ANN201 - FastAPI dependency factory
     """Dependency: the signed-in caller, who must hold `capability`."""
 
-    def dependency(p: Principal = Depends(get_principal)) -> Principal:
-        if capability not in p.capabilities:
+    def dependency(principal: Principal = Depends(get_principal)) -> Principal:
+        if capability not in principal.capabilities:
             raise PermissionDenied()
-        return p
+        return principal
 
     return dependency
 
@@ -89,34 +89,34 @@ AUTH_COOKIE_PATH = "/api/v1/auth"
 
 
 def set_session_cookies(resp: Response, pair: TokenPair) -> None:
-    s = get_settings()
-    max_age = s.refresh_token_days * 86400
+    settings = get_settings()
+    max_age = settings.refresh_token_days * 86400
     resp.set_cookie(
         REFRESH_COOKIE,
         pair.refresh_token,
         max_age=max_age,
         httponly=True,
-        secure=s.cookie_secure,
+        secure=settings.cookie_secure,
         samesite="strict",
         path=AUTH_COOKIE_PATH,
-        domain=s.cookie_domain,
+        domain=settings.cookie_domain,
     )
     resp.set_cookie(
         CSRF_COOKIE,
         secrets.token_urlsafe(24),
         max_age=max_age,
         httponly=False,
-        secure=s.cookie_secure,
+        secure=settings.cookie_secure,
         samesite="strict",
         path="/",
-        domain=s.cookie_domain,
+        domain=settings.cookie_domain,
     )
 
 
 def clear_session_cookies(resp: Response) -> None:
-    s = get_settings()
-    resp.delete_cookie(REFRESH_COOKIE, path=AUTH_COOKIE_PATH, domain=s.cookie_domain)
-    resp.delete_cookie(CSRF_COOKIE, path="/", domain=s.cookie_domain)
+    settings = get_settings()
+    resp.delete_cookie(REFRESH_COOKIE, path=AUTH_COOKIE_PATH, domain=settings.cookie_domain)
+    resp.delete_cookie(CSRF_COOKIE, path="/", domain=settings.cookie_domain)
 
 
 def refresh_token_from_request(request: Request, body: RefreshIn | None) -> tuple[str, bool]:
@@ -145,9 +145,9 @@ OAUTH_COOKIE = "lms_oauth"
 def set_oauth_cookie(resp: Response, binder: str) -> None:
     """Lax, not Strict: the browser must still send it on the request the callback page makes right
     after the provider redirects back."""
-    s = get_settings()
+    settings = get_settings()
     resp.set_cookie(OAUTH_COOKIE, binder, max_age=OAUTH_STATE_MINUTES * 60, httponly=True,
-                    secure=s.cookie_secure, samesite="lax", path=AUTH_COOKIE_PATH, domain=s.cookie_domain)
+                    secure=settings.cookie_secure, samesite="lax", path=AUTH_COOKIE_PATH, domain=settings.cookie_domain)
 
 
 def clear_oauth_cookie(resp: Response) -> None:

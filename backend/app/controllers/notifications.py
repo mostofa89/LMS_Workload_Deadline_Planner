@@ -103,17 +103,17 @@ def deliver_email(to: str, subject: str, body: str, html: str) -> bool:
     """Send one message. True when handed to an SMTP server (or queued in the dev outbox),
     False when delivery failed — the caller decides whether that matters."""
     settings = get_settings()
-    msg = EmailMessage()
-    msg["From"] = settings.email_from
-    msg["To"] = to
-    msg["Subject"] = subject
-    msg.set_content(body)
-    msg.add_alternative(html, subtype="html")
+    message = EmailMessage()
+    message["From"] = settings.email_from
+    message["To"] = to
+    message["Subject"] = subject
+    message.set_content(body)
+    message.add_alternative(html, subtype="html")
 
     if settings.smtp_host:
         try:
             with _smtp_connect(settings) as smtp:
-                smtp.send_message(msg)
+                smtp.send_message(message)
             log.info("email_sent to=%s subject=%s", to.rsplit("@", 1)[-1], subject)
             return True
         except Exception:
@@ -146,22 +146,22 @@ def send_app_email(
     institution_id=None,
 ) -> bool:
     """Render one of `TEMPLATES`, deliver it and leave an audit record (no secrets in meta)."""
-    tpl = TEMPLATES[template]
-    ctx = {"app": get_settings().app_name, **context}
-    subject = tpl["subject"].format(**ctx)
-    body = tpl["body"].format(**ctx)
-    ok = deliver_email(to, subject, body, html=_html_wrapper(subject, body))
+    texts = TEMPLATES[template]
+    values = {"app": get_settings().app_name, **context}
+    subject = texts["subject"].format(**values)
+    body = texts["body"].format(**values)
+    delivered = deliver_email(to, subject, body, html=_html_wrapper(subject, body))
     record(
         db,
-        "email.sent" if ok else "email.failed",
+        "email.sent" if delivered else "email.failed",
         category="notification",
         actor_id=actor_id,
         institution_id=institution_id,
         target_type="email",
         summary=f"{template} email to {to}",
-        meta={"template": template, "key": key, "delivered": ok},
+        meta={"template": template, "key": key, "delivered": delivered},
     )
-    return ok
+    return delivered
 
 
 def send_transactional_email(db: Session, user: User, template: str, context: dict[str, Any], key: str) -> None:

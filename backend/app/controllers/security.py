@@ -112,7 +112,7 @@ def constant_time_equals(a: str, b: str) -> bool:
 def create_jwt_token(
     subject: uuid.UUID | str, purpose: str, ttl: timedelta, extra: dict[str, Any] | None = None
 ) -> str:
-    s = get_settings()
+    settings = get_settings()
     now = utcnow()
     claims: dict[str, Any] = {
         "sub": str(subject),
@@ -120,24 +120,24 @@ def create_jwt_token(
         "iat": int(now.timestamp()),
         "exp": int((now + ttl).timestamp()),
         "jti": secrets.token_hex(16),
-        "iss": s.jwt_issuer,
-        "aud": s.jwt_audience,
+        "iss": settings.jwt_issuer,
+        "aud": settings.jwt_audience,
     }
     if extra:
         claims.update(extra)
-    return jwt.encode(claims, s.jwt_secret.get_secret_value(), algorithm="HS256")
+    return jwt.encode(claims, settings.jwt_secret.get_secret_value(), algorithm="HS256")
 
 
 def decode_jwt_token(token: str, purpose: str) -> dict[str, Any] | None:
     """Claims of a valid, unexpired token issued for `purpose`, else None."""
-    s = get_settings()
+    settings = get_settings()
     try:
         claims: dict[str, Any] = jwt.decode(
             token,
-            s.jwt_secret.get_secret_value(),
+            settings.jwt_secret.get_secret_value(),
             algorithms=["HS256"],
-            audience=s.jwt_audience,
-            issuer=s.jwt_issuer,
+            audience=settings.jwt_audience,
+            issuer=settings.jwt_issuer,
             options={"require": ["exp", "iat", "sub", "typ", "jti"]},
             leeway=5,
         )
@@ -154,12 +154,12 @@ def decode_jwt_token(token: str, purpose: str) -> dict[str, Any] | None:
 
 
 def _fernet() -> Fernet:
-    val = get_settings().encryption_key.get_secret_value()
+    secret = get_settings().encryption_key.get_secret_value()
     try:
-        return Fernet(val.encode())
+        return Fernet(secret.encode())
     except ValueError:
         # Not a Fernet key: derive one from the configured secret.
-        return Fernet(base64.urlsafe_b64encode(hashlib.sha256(val.encode()).digest()))
+        return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))
 
 
 def encrypt(plaintext: str) -> str:

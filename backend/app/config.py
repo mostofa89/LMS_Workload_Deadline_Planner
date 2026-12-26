@@ -97,15 +97,15 @@ class Settings(BaseSettings):
 
     @field_validator("DATABASE_URL", mode="after")
     @classmethod
-    def normalize_database_url(cls, v: str) -> str:
+    def normalize_database_url(cls, value: str) -> str:
         """Accept friendly spellings and make sure the right driver is used.
 
         - `file:/path/to.db` (or `file:///path`) -> a SQLite file database, e.g. the
           project's `db/custom.db`;
         - `postgresql://` / `postgres://` -> the psycopg3 driver.
         """
-        if v.startswith("file:"):
-            rest = v[len("file:"):]
+        if value.startswith("file:"):
+            rest = value[len("file:"):]
             slashes = len(rest) - len(rest.lstrip("/"))
             if slashes == 2 and rest.strip():
                 path = str(_REPO_ROOT / rest.lstrip("/"))      # file://rel/path -> repo root
@@ -114,11 +114,11 @@ class Settings(BaseSettings):
             else:
                 path = str(_REPO_ROOT / "db" / "custom.db")    # bare `file:` -> default
             return f"sqlite:///{path}"
-        if v.startswith("postgresql://"):
-            return v.replace("postgresql://", "postgresql+psycopg://", 1)
-        if v.startswith("postgres://"):
-            return v.replace("postgres://", "postgresql+psycopg://", 1)
-        return v
+        if value.startswith("postgresql://"):
+            return value.replace("postgresql://", "postgresql+psycopg://", 1)
+        if value.startswith("postgres://"):
+            return value.replace("postgres://", "postgresql+psycopg://", 1)
+        return value
 
 
 @lru_cache

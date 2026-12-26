@@ -68,8 +68,8 @@ def check(db: Session, keys: ThrottleKeys, now: datetime, advice: str = " and tr
 
 
 def register_failure(db: Session, keys: ThrottleKeys, now: datetime) -> None:
-    s = get_settings()
-    window = timedelta(minutes=s.login_lockout_minutes)
+    settings = get_settings()
+    window = timedelta(minutes=settings.login_lockout_minutes)
     for key, threshold in keys:
         row = db.get(LoginThrottle, key)
         if row is None:
@@ -80,9 +80,9 @@ def register_failure(db: Session, keys: ThrottleKeys, now: datetime) -> None:
             row.failures = 0
         row.failures = (row.failures or 0) + 1
         row.last_failure_at = now
-        over = row.failures - s.login_free_attempts
+        over = row.failures - settings.login_free_attempts
         if over > 0:
-            row.next_allowed_at = now + timedelta(seconds=min(2 ** (over - 1), s.login_max_delay_seconds))
+            row.next_allowed_at = now + timedelta(seconds=min(2 ** (over - 1), settings.login_max_delay_seconds))
         if row.failures >= threshold:
             row.locked_until = now + window
     db.flush()

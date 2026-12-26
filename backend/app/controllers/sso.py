@@ -171,14 +171,14 @@ class Apple:
 
     def _client_secret(self) -> str:
         """Apple's client secret is a short-lived JWT signed with the team's private key."""
-        s = get_settings()
+        settings = get_settings()
         now = int(time.time())
         return jwt.encode(
-            {"iss": s.apple_team_id, "iat": now, "exp": now + 300, "aud": "https://appleid.apple.com",
-             "sub": s.apple_client_id},
-            s.apple_private_key.get_secret_value(),
+            {"iss": settings.apple_team_id, "iat": now, "exp": now + 300, "aud": "https://appleid.apple.com",
+             "sub": settings.apple_client_id},
+            settings.apple_private_key.get_secret_value(),
             algorithm="ES256",
-            headers={"kid": s.apple_key_id},
+            headers={"kid": settings.apple_key_id},
         )
 
     def exchange(self, code: str, nonce: str) -> Identity:
