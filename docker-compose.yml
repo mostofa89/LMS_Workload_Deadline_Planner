@@ -40,6 +40,12 @@ services:
       - API_PUBLIC_URL=http://localhost:8080
       - RISK_MODEL_DIR=/risk-models
       - 'MFA_EXEMPT_ROLES=${MFA_EXEMPT_ROLES:-["admin"]}'  # [] asks administrators for a second factor
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_STARTTLS=${SMTP_STARTTLS:-true}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - EMAIL_FROM=${EMAIL_FROM:-noreply@example.com}
     volumes:
       - ./risk-models:/risk-models:ro
     depends_on:

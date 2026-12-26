@@ -69,6 +69,7 @@ Put these in `.env` at the repo root. The app doesn't start while a required sec
 | `ACCESS_TOKEN_MINUTES` | `15` |
 | `REFRESH_TOKEN_DAYS` | `7` |
 | `PUBLIC_APP_URL` | `http://localhost:3000` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | your mail server. While `SMTP_HOST` is empty, emails are only written to the log |
 | `COOKIE_SECURE` | `false` (local), `true` (production) |
 | `COOKIE_DOMAIN` | leave empty for localhost |
 
