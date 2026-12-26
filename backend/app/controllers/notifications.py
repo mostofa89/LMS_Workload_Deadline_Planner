@@ -140,11 +140,6 @@ def deliver_email(to: str, subject: str, body: str, html: str | None = None) -> 
     return True
 
 
-def _deliver(to: str, subject: str, body: str) -> None:
-    """Back-compat shim used by the auth flows."""
-    deliver_email(to, subject, body)
-
-
 #==============================================================================================
 # Rendered mail with audit trail                                                             ||
 #==============================================================================================
