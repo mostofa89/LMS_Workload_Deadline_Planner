@@ -20,22 +20,31 @@ FACULTY = ("student", "parent", "advisor", "instructor", "teaching_assistant", "
            "department_head", "exam_controller", "registrar", "support", "superadmin")
 
 
+class SetupError(ValueError):
+    """A setting is wrong. The message holds no private input, so the log may show it."""
+
+
 def bootstrap(db: Session, env: Mapping[str, str]) -> None:
     """Create accounts only in a new installation. Never update or promote a user."""
     if db.scalar(select(m.User.id).limit(1)) or db.scalar(select(m.Institution.id).limit(1)):
         return
+    if not env.get("BOOTSTRAP_ADMIN_EMAIL"):
+        print("The database is empty, so nobody can sign in or sign up. Set BOOTSTRAP_ADMIN_EMAIL and "
+              "BOOTSTRAP_ADMIN_PASSWORD, then deploy again.", flush=True)
+        return
     email = validate_email(env["BOOTSTRAP_ADMIN_EMAIL"], check_deliverability=False).normalized
     samples = json.loads(env.get("FACULTY_PASSWORDS") or "{}")
     if not isinstance(samples, dict) or (samples and set(samples) != set(FACULTY)):
-        raise ValueError("Invalid faculty role list")
-    passwords = {"admin": env["BOOTSTRAP_ADMIN_PASSWORD"], **samples}
+        raise SetupError("FACULTY_PASSWORDS must be {} or name each of the eleven roles once.")
+    passwords = {"admin": env.get("BOOTSTRAP_ADMIN_PASSWORD", ""), **samples}
     addresses = {"admin": security.normalize_email(email), **{r: f"{r}1@example.com" for r in samples}}
     if len(set(passwords.values())) != len(passwords) or len(set(addresses.values())) != len(addresses):
-        raise ValueError("Duplicate account details")
+        raise SetupError("Each first account needs its own email address and password.")
     for key, password in passwords.items():
         if (not isinstance(password, str) or len(password) < 20 or len(set(password)) < 10
                 or security.password_problems(password, addresses[key])):
-            raise ValueError("Invalid bootstrap password")
+            raise SetupError(("BOOTSTRAP_ADMIN_PASSWORD" if key == "admin" else "FACULTY_PASSWORDS")
+                             + ": use at least 20 characters, 10 of them different, without the email address.")
 
     def add(row):
         db.add(row)
@@ -100,6 +109,8 @@ def deploy() -> None:
 if __name__ == "__main__":
     try:
         deploy()
+    except SetupError as exc:
+        raise SystemExit(f"Startup failed. {exc}") from None
     except Exception as exc:
         # SQL errors and validation details can include private input.
         raise SystemExit(f"Startup failed ({type(exc).__name__}). Check migrations and bootstrap settings.") from None

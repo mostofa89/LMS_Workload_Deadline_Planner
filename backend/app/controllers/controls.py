@@ -1116,9 +1116,14 @@ def send_otp(db: Session, mfa_token: str, channel: str) -> None:
     db.add(challenge)
     db.flush()
     challenge.code_hash = _otp_digest(challenge.id, code)
-    send_transactional_email(db, user, "otp_email", {"code": code, "minutes": OtpChallenge.EXPIRY_MINUTES},
-                             key=f"otp:{challenge.id}")
+    sent = send_transactional_email(db, user, "otp_email", {"code": code, "minutes": OtpChallenge.EXPIRY_MINUTES},
+                                    key=f"otp:{challenge.id}")
+    if not sent:
+        db.delete(challenge)  # so the next try doesn't have to wait
     db.commit()
+    if not sent:
+        raise AppError("We couldn't email you a code. Try again later, or use an authenticator app.",
+                       code="EMAIL_NOT_SENT", status_code=503)
 
 
 def enrollment_user(db: Session, mfa_token: str) -> User:

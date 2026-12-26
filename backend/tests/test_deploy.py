@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app import models as m
 from app.config import settings
 from app.controllers import security
-from app.deploy import FACULTY, bootstrap
+from app.deploy import FACULTY, SetupError, bootstrap
 from tests.postgres import temporary_server
 
 
@@ -40,6 +40,35 @@ def test_reject_reused_password(db):
     with pytest.raises(ValueError):
         bootstrap(db, env)
     assert not db.scalar(select(m.User.id))
+
+
+def test_starts_without_first_run_settings(db, capsys):
+    bootstrap(db, {})  # the site stays up, and the log says what to do
+    assert not db.scalar(select(m.Institution.id))
+    assert "BOOTSTRAP_ADMIN_EMAIL" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("password", ["", "Short-Password-1", "a" * 30])
+def test_weak_first_password(db, password):
+    with pytest.raises(SetupError, match="BOOTSTRAP_ADMIN_PASSWORD: use at least 20 characters"):
+        bootstrap(db, credentials() | {"BOOTSTRAP_ADMIN_PASSWORD": password})
+    assert not db.scalar(select(m.User.id))
+
+
+def test_the_first_admin_makes_a_key_and_a_student_signs_up(db, client):
+    env = credentials()
+    bootstrap(db, env)
+    db.commit()
+    signed_in = client.post("/api/v1/auth/login", json={"email": env["BOOTSTRAP_ADMIN_EMAIL"],
+                                                        "password": env["BOOTSTRAP_ADMIN_PASSWORD"]}).json()
+    made = client.post("/api/v1/app/registration-keys", headers={"Authorization": f"Bearer {signed_in['access_token']}"},
+                       json={"role": "student", "note": ""})
+    assert made.is_success, made.text
+    student = {"full_name": "Amara Chen", "email": "amara@uni.edu", "password": "Correct-Horse-42",
+               "account_type": "student", "registration_key": made.json()["key"]}
+    assert client.post("/api/v1/auth/signup", json=student).status_code == 202
+    again = client.post("/api/v1/auth/signup", json=student | {"email": "second@uni.edu"})
+    assert "usage limit" in again.json()["error"]  # keys from the page work once
 
 
 def test_render_start_twice(tmp_path):

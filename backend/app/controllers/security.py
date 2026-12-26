@@ -1020,10 +1020,10 @@ def send_app_email(
     return delivered
 
 
-def send_transactional_email(db: Session, user: User, template: str, context: dict[str, Any], key: str) -> None:
+def send_transactional_email(db: Session, user: User, template: str, context: dict[str, Any], key: str) -> bool:
     """Security emails bypass notification preferences. `key` identifies the message for auditing."""
-    send_app_email(db, to=user.email, template=template, context=context, key=key,
-                   actor_id=user.id, institution_id=user.institution_id)
+    return send_app_email(db, to=user.email, template=template, context=context, key=key,
+                          actor_id=user.id, institution_id=user.institution_id)
 
 
 # ==================================================================================================

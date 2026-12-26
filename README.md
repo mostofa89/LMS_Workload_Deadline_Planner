@@ -134,7 +134,7 @@ Each run issues a new set of keys, and older keys stay valid. The script is in `
 
 ### Current local dev keys
 
-These work on the maintainer's local demo database, for Northfield University, until 2027-01-25 (50 uses each). **They won't work on any other database.** To get your own, sign in as an administrator and open Registration keys, or run the seed script.
+These work on the maintainer's local demo database, for Northfield University, until 2027-01-25 (50 uses each). **They won't work on any other database.** To get your own, sign in as an administrator and open Registration keys, or run the seed script. For a site on Render, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 On the sign-up form, the account type and role must match the key; otherwise it says "That signup key is for a different role".
 

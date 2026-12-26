@@ -57,7 +57,7 @@ if [ "${RENDER_SERVICE_TYPE:-}" = web ]; then
     api='uvicorn app.main:app --host 0.0.0.0 --port 8080'
     case "$*" in
         "$api"|"/bin/sh -c \"alembic upgrade head && exec $api\"")
-            alembic upgrade head
+            python -m app.deploy  # migrations, and the first administrator in an empty database
             exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8080}"
             ;;
     esac

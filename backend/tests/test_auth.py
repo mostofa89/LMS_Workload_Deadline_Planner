@@ -283,6 +283,16 @@ def test_an_emailed_code_instead_of_the_required_app(client, db, institution, mo
     assert (refused.status_code, refused.json()["code"]) == (400, "OTP_UNAVAILABLE")
 
 
+def test_a_sign_in_code_that_cannot_be_sent(client, db, institution, monkeypatch):
+    _signup(client, db, institution, email="ada@uni.edu", role="superadmin")
+    step = {"mfa_token": _login(client, email="ada@uni.edu").json()["mfa_token"]}
+    with monkeypatch.context() as broken:
+        broken.setattr(security, "deliver_email", lambda *a, **k: False)
+        failed = client.post(f"{API}/mfa/send-code", json=step)
+    assert (failed.status_code, failed.json()["code"]) == (503, "EMAIL_NOT_SENT")
+    assert client.post(f"{API}/mfa/send-code", json=step).status_code == 202  # no need to wait after a failure
+
+
 def test_the_design_of_an_email_with_a_code():
     html = security.html_wrapper("Confirm <b>", "Hi & welcome", code="123456", button="Confirm my email",
                                  link='https://x.example/verify-email#token=a"b', note="Works once.")
