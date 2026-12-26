@@ -3094,8 +3094,9 @@ _TEACHING_SCOPES = {
 }
 
 
-def _access_rule(db: Session, actor: Any, role: str, scope: str, scope_id: uuid.UUID | None, grant_id: uuid.UUID):
+def _access_rule(db: Session, actor: Any, grant: Any):
     """The SQL condition for the students this grant shows, or None if it shows nobody."""
+    role, scope = grant.key, grant.scope_type
     if role == "student":
         return User.id == actor.id
     if role == "parent":
@@ -3107,7 +3108,7 @@ def _access_rule(db: Session, actor: Any, role: str, scope: str, scope_id: uuid.
                             if "early_warning" in link.permitted_fields])
     if role in {"exam_controller", "support", "registrar", "admin", "superadmin"} and scope == "institution":
         return User.id.in_(select(WarningShare.student_id).where(
-            WarningShare.institution_id == actor.institution_id, WarningShare.grant_id == grant_id,
+            WarningShare.institution_id == actor.institution_id, WarningShare.grant_id == grant.id,
             WarningShare.expires_at > utcnow()))
     if role == "advisor" and scope == "institution":
         assigned = select(AdvisorAssignment.student_id).where(
@@ -3115,8 +3116,8 @@ def _access_rule(db: Session, actor: Any, role: str, scope: str, scope_id: uuid.
         hidden = select(UserPreferences.user_id).where(
             UserPreferences.advisor_visibility.not_in(("aggregate", "full")))
         return and_(User.id.in_(assigned), User.id.not_in(hidden))
-    if role in _TEACHING_SCOPES and scope_id and scope == _TEACHING_SCOPES[role][0]:
-        return _TEACHING_SCOPES[role][1] == scope_id
+    if role in _TEACHING_SCOPES and grant.scope_id and scope == _TEACHING_SCOPES[role][0]:
+        return _TEACHING_SCOPES[role][1] == grant.scope_id
     return None
 
 
@@ -3133,13 +3134,14 @@ def _authorized_roster(db: Session, actor: Any, term_id):
         .where(UserRole.user_id == actor.id, Role.is_system.is_(True), Role.institution_id.is_(None))
     )
     access = []
-    for role, scope, scope_id, granted, grant_id, overrides in grants:
-        required = _WARNING_CAPS.get(role, {"courses.read", "users.read"})
+    for grant in grants:
+        required = _WARNING_CAPS.get(grant.key, {"courses.read", "users.read"})
+        granted = grant.granted_capabilities
         if not required.issubset(actor.capabilities) or (granted is not None and not required.issubset(granted)):
             continue
-        if any((overrides or {}).get(cap) is False for cap in required):
+        if any((grant.overrides or {}).get(cap) is False for cap in required):
             continue
-        rule = _access_rule(db, actor, role, scope, scope_id, grant_id)
+        rule = _access_rule(db, actor, grant)
         if rule is not None:
             access.append(rule)
     if not access:
