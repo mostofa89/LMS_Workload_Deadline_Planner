@@ -33,20 +33,24 @@ def run_nightly_scans() -> int:
         db.close()
 
 
+def _scan_succeeded() -> bool:
+    """False if the database or the scan is temporarily unavailable; `main` then retries in an hour."""
+    try:
+        count = run_nightly_scans()
+    except Exception:
+        return False  # already logged
+    logger.info("Nightly deadline scan completed for %s institutions", count)
+    return True
+
+
 def main() -> None:
     """Check hourly and run once per UTC calendar day, including on first startup."""
     logging.basicConfig(level=logging.INFO)
     last_run: str | None = None
     while True:
         day = datetime.now(timezone.utc).date().isoformat()
-        if day != last_run:
-            try:
-                count = run_nightly_scans()
-                last_run = day
-                logger.info("Nightly deadline scan completed for %s institutions", count)
-            except Exception:
-                # Retry on the next hour if the database or scan is temporarily unavailable.
-                pass
+        if day != last_run and _scan_succeeded():
+            last_run = day
         time.sleep(CHECK_INTERVAL_SECONDS)
 
 
