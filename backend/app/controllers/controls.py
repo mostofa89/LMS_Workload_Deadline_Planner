@@ -446,11 +446,11 @@ def _grant_signup_role(db: Session, user: User, account_type: str, key_row: Regi
     db.flush()
 
 
-def _link_from_invite(db: Session, guardian: User, invite: GuardianInvite, now: datetime) -> GuardianLink:
+def _link_from_invite(db: Session, guardian: User, invite: GuardianInvite, now: datetime) -> None:
     """The student vouched by creating the code; the link becomes usable once the guardian confirms
     their email (until then they can't sign in anyway)."""
     invite.used_at, invite.used_by = now, guardian.id
-    link = GuardianLink(
+    db.add(GuardianLink(
         guardian_id=guardian.id,
         student_id=invite.student_id,
         status="active",
@@ -459,10 +459,8 @@ def _link_from_invite(db: Session, guardian: User, invite: GuardianInvite, now: 
         permitted_fields=list(invite.permitted_fields or []),
         notify=invite.notify,
         invite_id=invite.id,
-    )
-    db.add(link)
+    ))
     db.flush()
-    return link
 
 
 # ==================================================================================================
