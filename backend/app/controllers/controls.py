@@ -4041,8 +4041,7 @@ SAMPLE_DOMAIN = "campus1.example.com"  # the institution of the people that scri
 
 def demo_roles() -> list[str]:
     """The roles that can be tried out. Empty when demo mode is off."""
-    settings = get_settings()
-    return list(SYSTEM_ROLES) if settings.demo_mode and settings.env in ("development", "test") else []
+    return list(SYSTEM_ROLES) if get_settings().demo_allowed else []
 
 
 def demo_sign_in(db: Session, role: str, client: ClientInfo) -> TokenPair:

@@ -316,7 +316,7 @@ def test_a_provider_that_is_not_set_up(monkeypatch):
                 call()
 
 
-def test_the_development_provider_is_off_in_production(api, monkeypatch):
+def test_the_development_provider_is_off_in_production(api, demo_mode, monkeypatch):
     monkeypatch.setattr(get_settings(), "env", "production")
     assert [p["key"] for p in api(None, "GET", "/auth/sso/providers").json()] == ["google", "apple"]
     assert answer(api(None, "GET", "/auth/sso/simulated/start")) == (501, "SSO_NOT_CONFIGURED")
@@ -325,7 +325,7 @@ def test_the_development_provider_is_off_in_production(api, monkeypatch):
             call()
 
 
-def test_an_identity_without_a_confirmed_address(api, monkeypatch, person):
+def test_an_identity_without_a_confirmed_address(api, monkeypatch, person, demo_mode):
     """It cannot sign up, and it is not linked to the account that has the same address."""
     person("leo")
     state = parse_qs(urlparse(api(None, "GET", "/auth/sso/simulated/start").json()["url"]).query)["state"][0]
@@ -372,7 +372,7 @@ def test_a_guardian_invitation(api, person, db):
     api.check("gaps_guardian_invites")
 
 
-def test_sessions_after_a_sso_sign_in(api, person):
+def test_sessions_after_a_sso_sign_in(api, person, demo_mode):
     person("ann")
     state = parse_qs(urlparse(api(None, "GET", "/auth/sso/simulated/start").json()["url"]).query)["state"][0]
     ann = bearer(api(None, "POST", "/auth/sso/simulated/callback", params={"code": "ann@example.com|Ann|1", "state": state}))

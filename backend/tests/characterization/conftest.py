@@ -108,6 +108,12 @@ def repeatable(monkeypatch):
     monkeypatch.setattr(uuid, "os", SimpleNamespace(urandom=lambda size: (next(numbers) << 80).to_bytes(size, "big")))
 
 
+@pytest.fixture
+def demo_mode(repeatable, monkeypatch):
+    """The simulated sign-in provider works only in demo mode."""
+    monkeypatch.setattr(get_settings(), "demo_mode", True)
+
+
 # ---------------------------------------------------------------- people
 
 

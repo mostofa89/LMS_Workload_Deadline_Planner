@@ -77,7 +77,8 @@ class Settings(BaseSettings):
     # authenticator app. Superadmins are never exempt. Set to [] to ask administrators again.
     mfa_exempt_roles: list[str] = ["admin"]
 
-    # Sign in as a sample person of scripts/seed_demo.py without a password. Works only in development and test.
+    # Sign in without a password: as a sample person of scripts/seed_demo.py, or with the simulated Google / Apple
+    # provider. Works only in development and test (see `demo_allowed`).
     demo_mode: bool = False
 
     # ---- email verification and password reset
@@ -150,6 +151,11 @@ class Settings(BaseSettings):
         if value.startswith("postgres://"):
             return value.replace("postgres://", "postgresql+psycopg://", 1)
         return value
+
+    @property
+    def demo_allowed(self) -> bool:
+        """Whether people may sign in without a password. Never in production, or with an `ENV` that isn't known."""
+        return self.demo_mode and self.env in ("development", "test")
 
 
 @lru_cache

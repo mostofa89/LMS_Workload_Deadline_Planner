@@ -307,7 +307,7 @@ def sso_callback(api, name, provider="simulated", code=None):
     return api(None, "POST", f"/auth/sso/{provider}/callback", params={"code": code, "state": state})
 
 
-def test_sso(api, person):
+def test_sso(api, person, demo_mode):
     key = new_key(api, person("admin", "admin"))
     person("ann")
     api(None, "GET", "/auth/sso/providers")
@@ -330,7 +330,7 @@ def test_sso(api, person):
     api.check("auth_sso")
 
 
-def test_sso_email_taken_between_the_two_steps(api, person):
+def test_sso_email_taken_between_the_two_steps(api, person, demo_mode):
     key = new_key(api, person("admin", "admin"))
     token = sso_callback(api, "leo").json()["signup_token"]
     person("leo")
@@ -338,7 +338,7 @@ def test_sso_email_taken_between_the_two_steps(api, person):
     assert answer(api(None, "POST", "/auth/signup/sso", json=body)) == (409, "ACCOUNT_EXISTS")
 
 
-def test_sso_with_a_disabled_account(api, person):
+def test_sso_with_a_disabled_account(api, person, demo_mode):
     person("sam", status="disabled")
     assert answer(sso_callback(api, "sam")) == (403, "ACCOUNT_DISABLED")
 

@@ -48,7 +48,8 @@ def test_admin_signs_in_with_password_only(client, db, ada):
     assert status["exempt"] is True and status["required_for_role"] is False
 
 
-def test_admin_who_already_set_up_an_authenticator_is_not_asked_and_keeps_it(client, db, ada):
+def test_admin_who_already_set_up_an_authenticator_is_not_asked_and_keeps_it(client, db, ada, monkeypatch):
+    monkeypatch.setattr(get_settings(), "demo_mode", True)  # for the simulated provider
     sign_in = ada("admin")
     _enroll_totp(client, sign_in()["access_token"])
 

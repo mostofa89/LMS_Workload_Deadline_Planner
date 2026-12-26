@@ -570,7 +570,7 @@ def clear_throttle(db: Session, keys: ThrottleKeys) -> None:
 # adapter builds the provider's consent URL and turns the authorization code it sends back into a
 # verified identity: the ID token's signature is checked against the provider's published keys, and
 # its audience, issuer, expiry and nonce are checked too. Decisions (link, sign in, sign up) live in
-# controls.py. The `simulated` provider stands in for a real one in development and tests (never in
+# controls.py. The `simulated` provider stands in for a real one in demo mode (never in
 # production): its "code" is `email|full name|subject`.
 # ==================================================================================================
 
@@ -771,7 +771,7 @@ class Simulated:
     key, label = "simulated", "Simulated (development)"
 
     def configured(self) -> bool:
-        return get_settings().env != "production"
+        return get_settings().demo_allowed  # it accepts any email address without a check
 
     def authorization_url(self, state: str, nonce: str) -> str:
         if not self.configured():
@@ -795,7 +795,7 @@ def get_sso_provider(key: str) -> Any | None:
 
 
 def available_sso_providers() -> list[dict[str, Any]]:
-    """Providers the web app may show. The simulated one is listed only outside production."""
+    """Providers the web app may show. The simulated one is listed only in demo mode."""
     providers = []
     for provider in SSO_PROVIDERS.values():
         if provider.key == "simulated" and not provider.configured():

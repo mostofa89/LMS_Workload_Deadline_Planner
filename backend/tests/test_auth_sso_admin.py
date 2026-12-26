@@ -18,6 +18,12 @@ from app.models import SsoIdentity, User
 from tests.test_auth import API, _bearer, _key, _login, _signup
 
 
+@pytest.fixture(autouse=True)
+def demo_mode(monkeypatch):
+    """The simulated provider works only in demo mode."""
+    monkeypatch.setattr(get_settings(), "demo_mode", True)
+
+
 def _sso_start(client, provider="simulated") -> str:
     r = client.get(f"{API}/sso/{provider}/start")
     assert r.status_code == 200, r.text
@@ -41,6 +47,29 @@ def test_providers_list_offers_unconfigured_real_providers_honestly(client):
     providers = {p["key"]: p["status"] for p in client.get(f"{API}/sso/providers").json()}
     assert providers == {"google": "not_configured", "apple": "not_configured", "simulated": "configured"}
     assert client.get(f"{API}/sso/google/start").json()["code"] == "SSO_NOT_CONFIGURED"
+
+
+@pytest.mark.parametrize(("demo", "env", "allowed"), [
+    (True, "development", True), (True, "test", True),
+    (False, "development", False), (False, "test", False), (True, "production", False), (True, "staging", False),
+])
+def test_simulated_sign_in_needs_demo_mode_and_a_development_or_test_env(
+    client, db, institution, monkeypatch, demo, env, allowed
+):
+    _signup(client, db, institution)  # amara@uni.edu: only her address is needed to sign in as her
+    state = _state(_sso_start(client))
+    monkeypatch.setattr(get_settings(), "demo_mode", demo)
+    monkeypatch.setattr(get_settings(), "env", env)
+
+    assert ("simulated" in {p["key"] for p in client.get(f"{API}/sso/providers").json()}) is allowed
+    # The callback first, with a state that is still valid: a new start would replace the cookie it belongs to.
+    r = client.post(f"{API}/sso/simulated/callback", params={"code": "amara@uni.edu|Amara|1", "state": state})
+    start = client.get(f"{API}/sso/simulated/start")
+    if allowed:
+        assert r.json()["status"] == "authenticated" and start.status_code == 200
+    else:
+        assert (r.status_code, r.json()["code"]) == (start.status_code, start.json()["code"]) == (501, "SSO_NOT_CONFIGURED")
+        assert "access_token" not in r.json() and db.scalar(select(SsoIdentity)) is None
 
 
 def test_new_identity_signs_up_with_a_registration_key(client, db, institution):

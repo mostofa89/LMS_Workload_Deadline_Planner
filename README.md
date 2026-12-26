@@ -253,7 +253,7 @@ Signing out, revoking a session, disabling an account and changing or resetting 
 2. The provider sends the user back to the web app's `/sso/callback/{provider}` page with `code` and `state`. Apple posts to the API first (`/sso/apple/return`), which redirects to that page.
 3. The page calls `POST /sso/{provider}/callback`. The answer has the same `status` values as `/login`, plus `signup_required`. A Google or Apple account the app hasn't seen before is linked to an existing account with the same confirmed email. If there is none, the page shows the signup form and sends it to `POST /signup/sso` with the `signup_token`. A registration key or guardian code is still required. Two-step verification applies as it does for passwords.
 
-A provider is offered only once its credentials are set (see the settings below). Register these redirect URIs with the provider: Google `{PUBLIC_APP_URL}/sso/callback/google`, Apple `{API_PUBLIC_URL}/api/v1/auth/sso/apple/return`. In development a `simulated` provider is available instead. Its `code` is `email|full name|subject`.
+A provider is offered only once its credentials are set (see the settings below). Register these redirect URIs with the provider: Google `{PUBLIC_APP_URL}/sso/callback/google`, Apple `{API_PUBLIC_URL}/api/v1/auth/sso/apple/return`. In demo mode (`DEMO_MODE=true`, only with `ENV` `development` or `test`) a `simulated` provider is available instead. It signs in any email address without a check. Its `code` is `email|full name|subject`.
 
 ### Account recovery by administrators
 
@@ -272,7 +272,8 @@ While `SMTP_HOST` is empty, emails (confirmation codes, sign-in codes, reset lin
 | `MFA_EMAIL_OTP_ENABLED` | `true` | Offer emailed codes as a backup second factor |
 | `LOGIN_FREE_ATTEMPTS`, `LOGIN_LOCKOUT_THRESHOLD`, `LOGIN_LOCKOUT_MINUTES`, `LOGIN_MAX_DELAY_SECONDS` | `3`, `10`, `15`, `30` | Throttling |
 | `EMAIL_VERIFICATION_HOURS`, `PASSWORD_RESET_MINUTES`, `MFA_TOKEN_MINUTES` | `48`, `30`, `5` | Link and code lifetimes |
-| `ENV` | `development` | Set to `production` in production (stops printing emails, hides the simulated provider) |
+| `ENV` | `development` | Set to `production` in production (stops printing emails, turns demo mode off) |
+| `DEMO_MODE` | `false` | Sign in without a password, with the role buttons or the simulated provider. Only with `ENV` `development` or `test` |
 | `API_PUBLIC_URL` | `http://localhost:8080` | This API's address as browsers reach it (for Apple's return URL) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | empty | Google sign-in credentials |
 | `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | empty | Apple sign-in: Services ID, team, key id, and the `.p8` key's contents |
