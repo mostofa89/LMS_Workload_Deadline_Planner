@@ -28,8 +28,8 @@ from app.views.discussions_schemas import (
 )
 from app.views.schemas import Principal
 
-ANNOUNCER_ROLES = {"instructor", "coordinator", "admin", "super_admin", "department_head"}
-MODERATOR_ROLES = {"instructor", "ta", "teaching_assistant", "coordinator", "admin", "super_admin"}
+ANNOUNCER_ROLES = {"instructor", "coordinator", "admin", "superadmin", "department_head"}
+MODERATOR_ROLES = {"instructor", "ta", "teaching_assistant", "coordinator", "admin", "superadmin"}
 ANNOUNCEMENT_SCOPES = {"course": Course, "section": Section, "program": Program}
 
 

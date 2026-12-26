@@ -27,7 +27,7 @@ from app.views.dashboard_schemas import (
 )
 from app.views.schemas import Principal
 
-STAFF_ROLES = {"instructor", "coordinator", "admin", "super_admin", "department_head"}
+STAFF_ROLES = {"instructor", "coordinator", "admin", "superadmin", "department_head"}
 
 
 def _now() -> datetime:

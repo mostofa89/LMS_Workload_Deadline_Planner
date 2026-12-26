@@ -29,7 +29,7 @@ from app.views.extension_schemas import (
 )
 from app.views.schemas import Principal
 
-STAFF_ROLES = {"coordinator", "admin", "super_admin", "advisor"}  # besides the teachers of the section
+STAFF_ROLES = {"coordinator", "admin", "superadmin", "advisor"}  # besides the teachers of the section
 
 
 def _now() -> datetime:

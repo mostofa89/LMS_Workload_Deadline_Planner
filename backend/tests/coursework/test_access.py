@@ -61,7 +61,7 @@ def test_announcements_of_another_institution(campus, call, account, other_insti
     db.add(program)
     db.commit()
     places = {"course": campus.course["id"], "section": campus.section["id"], "program": str(program.id)}
-    for role in ("instructor", "coordinator", "department_head", "admin"):
+    for role in ("instructor", "coordinator", "department_head", "admin", "superadmin"):
         outsider = account(f"other-{role}", role, tenant=other_institution)
         assert call(outsider, "GET", f"{COMMUNITY}/announcements?include_scheduled=true", 200) == []
         refused(call, outsider, ("PATCH", f"{COMMUNITY}/announcements/{news['id']}", {"title": "Changed"}),
@@ -131,3 +131,15 @@ def test_a_teacher_by_role(campus, call, db):
     call(campus.omar, "GET", f"{REPORTS}/sections/{section['id']}/submissions.xlsx", 200)
     call(campus.ines, "DELETE", f"{COURSES}/assessments/{quiz['id']}", 403)
     call(campus.omar, "DELETE", f"{COURSES}/assessments/{quiz['id']}", 200)
+
+
+# ---------------------------------------------------------------- roles, consent and drafts
+
+
+def test_a_super_administrator_works_like_an_administrator(campus, call, account):
+    boss, essay = account("root", "superadmin"), campus.assessment()
+    call(boss, "GET", f"{WORK}/assessments/{essay['id']}/extensions", 200)
+    call(boss, "GET", f"{COMMUNITY}/assessments/{essay['id']}/threads", 200)
+    call(boss, "POST", f"{COMMUNITY}/announcements", 201, json={"title": "Hello", "body": "Hi"})
+    call(boss, "GET", f"{DASHBOARD}?student_id={campus.sam.id}", 200)
+    call(boss, "GET", f"{REPORTS}/sections/{campus.section['id']}/submissions.xlsx", 200)

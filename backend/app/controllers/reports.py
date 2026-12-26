@@ -17,7 +17,7 @@ from app.controllers.exceptions import NotFound, PermissionDenied
 from app.models import Assessment, Enrollment, Section, Submission, User
 from app.views.schemas import Principal
 
-STAFF_ROLES = {"coordinator", "admin", "super_admin", "department_head"}  # besides the teachers of the section
+STAFF_ROLES = {"coordinator", "admin", "superadmin", "department_head"}  # besides the teachers of the section
 
 
 def _role_keys(p: Principal) -> set[str]:

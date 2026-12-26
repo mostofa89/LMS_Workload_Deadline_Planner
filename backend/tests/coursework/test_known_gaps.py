@@ -7,15 +7,6 @@ from app.models import GuardianLink
 from tests.coursework.conftest import COMMUNITY, COURSES, DASHBOARD, REPORTS, WORK, ahead
 
 
-def test_a_super_administrator_is_refused(campus, call, account):
-    """The code looks for `super_admin`; the role's key is `superadmin`."""
-    boss = account("root", "superadmin")
-    call(boss, "GET", f"{WORK}/assessments/{campus.assessment()['id']}/extensions", 403)
-    call(boss, "POST", f"{COMMUNITY}/announcements", 403, json={"title": "Hello", "body": "Hi"})
-    call(boss, "GET", f"{DASHBOARD}?student_id={campus.sam.id}", 403)
-    call(boss, "GET", f"{REPORTS}/sections/{campus.section['id']}/submissions.xlsx", 403)
-
-
 def test_a_guardian_sees_the_dashboard_before_the_student_agrees(campus, call, account, db):
     parent = account("pat", "parent")
     db.add(GuardianLink(guardian_id=parent.id, student_id=campus.sam.id, status="pending"))
