@@ -326,6 +326,20 @@ def _check_key_role(profile: SignupProfile, key_role: str) -> None:
         raise ValidationFailed("That signup key is for a different role.", code="ROLE_KEY_MISMATCH")
 
 
+def _check_student_signup(db: Session, inst_id: uuid.UUID, email: str) -> None:
+    """Student sign-up must be open, and the email in one of the institution's domains if it lists any."""
+    if not institution_setting(db, inst_id, "signup.student_open"):
+        raise PermissionDenied("Student sign-up is closed for this institution.",
+                               code="STUDENT_SIGNUP_CLOSED")
+    domains = [d.lower().strip().lstrip("@")
+               for d in institution_setting(db, inst_id, "signup.student_email_domains") or []]
+    if domains and email.rsplit("@", 1)[-1] not in domains:
+        raise ValidationFailed(
+            "Use your institution email address (" + ", ".join("@" + d for d in domains) + ").",
+            code="EMAIL_DOMAIN_NOT_ALLOWED",
+        )
+
+
 def _redeem_registration_key(
     db: Session, profile: SignupProfile, email: str, guess_keys: throttle.ThrottleKeys, now: datetime
 ) -> RegistrationKey:
@@ -353,16 +367,7 @@ def _redeem_registration_key(
     if profile.institution_id is not None and profile.institution_id != inst_id:
         raise PermissionDenied("This key isn't valid for the selected institution.", code="INSTITUTION_MISMATCH")
     if profile.account_type == "student":
-        if not institution_setting(db, inst_id, "signup.student_open"):
-            raise PermissionDenied("Student sign-up is closed for this institution.",
-                                   code="STUDENT_SIGNUP_CLOSED")
-        domains = [d.lower().strip().lstrip("@")
-                   for d in institution_setting(db, inst_id, "signup.student_email_domains") or []]
-        if domains and email.rsplit("@", 1)[-1] not in domains:
-            raise ValidationFailed(
-                "Use your institution email address (" + ", ".join("@" + d for d in domains) + ").",
-                code="EMAIL_DOMAIN_NOT_ALLOWED",
-            )
+        _check_student_signup(db, inst_id, email)
     return key_row
 
 
