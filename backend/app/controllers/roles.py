@@ -195,6 +195,13 @@ def ensure_no_escalation(actor: Any, capabilities: set[str]) -> None:
         raise PermissionDenied("You can't grant capabilities you don't hold.", code="PRIVILEGE_ESCALATION")
 
 
+def ensure_roles_stay_manageable(role_key: str, overrides: dict[str, bool]) -> None:
+    """Without these permissions nobody could undo the change."""
+    if role_key in ("admin", "superadmin") and not all(overrides.get(c, True) for c in ("roles.read", "roles.write")):
+        raise PermissionDenied("Administrators always keep the permissions to view and manage roles.",
+                               code="CORE_PERMISSION")
+
+
 def ensure_may_assign(actor: Any, role_key: str) -> None:
     """Administrators hold the same capabilities as super administrators, so the check above can't stop them."""
     if role_key == "superadmin" and actor is not None and "superadmin" not in actor.roles:

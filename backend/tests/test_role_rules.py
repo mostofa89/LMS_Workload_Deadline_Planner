@@ -53,3 +53,23 @@ def test_only_administrators_can_act_on_an_administrator(call, account, helper, 
         assert call(actor, "POST", path.format(sam.id), json=body).status_code == 200
         assert call(admin, "GET", "/me").status_code == 200  # still active and signed in
         assert call(admin, "POST", path.format(other.id), json=body).status_code == 200
+
+
+@pytest.mark.parametrize("role", ["admin", "superadmin"])
+@pytest.mark.parametrize("capability", ["roles.read", "roles.write"])
+def test_administrators_cannot_lose_the_permissions_to_manage_roles(call, account, role, capability):
+    admin, path = account("admin", "admin"), f"/admin/permissions/{role}"
+
+    refused = call(admin, "PUT", path, json={"overrides": {capability: False, "advising.read": False}})
+
+    assert refusal(refused) == (403, "CORE_PERMISSION")
+    assert call(admin, "GET", "/admin/permissions").json() == {}  # nothing was saved
+
+
+def test_other_permissions_can_still_be_changed(call, account):
+    admin = account("admin", "admin")
+
+    for role, overrides in [("admin", {"advising.read": False, "roles.write": True}),
+                            ("department_head", {"roles.read": False})]:
+        assert call(admin, "PUT", f"/admin/permissions/{role}", json={"overrides": overrides}).status_code == 200
+        assert call(admin, "GET", "/admin/permissions").json()[role] == overrides

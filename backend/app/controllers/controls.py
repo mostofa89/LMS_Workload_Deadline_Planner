@@ -50,6 +50,7 @@ from app.controllers.roles import (
     check_caps_known,
     ensure_may_assign,
     ensure_no_escalation,
+    ensure_roles_stay_manageable,
     get_role,
     grant_role,
     institution_setting,
@@ -1578,6 +1579,7 @@ def update_permission_override(db: Session, actor: Any, role_key: str, overrides
     row = _override_row(db, actor, role_key)
     check_caps_known(set(overrides))
     ensure_no_escalation(actor, {cap for cap, allowed in overrides.items() if allowed})
+    ensure_roles_stay_manageable(role_key, overrides)
     if row is None:
         row = PermissionOverride(institution_id=actor.institution_id, role_key=role_key)
         db.add(row)
