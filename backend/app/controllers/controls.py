@@ -3456,7 +3456,34 @@ def save_personal_warning(db, actor, role_key, body):
     return _personal_result(role_key, _save_snapshot(db, actor, roles[0], body, now), now)
 
 
-def _grant_share(db, actor, body, now):
+def _require_share_owner(actor):
+    """Only the student can grant, inspect or withdraw their optional staff shares."""
+    if not actor.institution_id or "student" not in actor.roles or "workload.self" not in actor.capabilities:
+        raise PermissionDenied()
+
+
+def _own_shares(actor):
+    return select(WarningShare).where(WarningShare.student_id == actor.id,
+                                      WarningShare.institution_id == actor.institution_id)
+
+
+def _active_shares(db, actor, now):
+    rows = db.execute(_own_shares(actor).join(UserRole, UserRole.id == WarningShare.grant_id)
+                      .join(Role, Role.id == UserRole.role_id).join(User, User.id == UserRole.user_id)
+                      .where(WarningShare.expires_at > now, User.institution_id == actor.institution_id)
+                      .add_columns(User.email, Role.key))
+    return [{"grant_id": share.grant_id, "viewer_email": email, "role": role,
+             "expires_at": as_utc(share.expires_at)} for share, email, role in rows]
+
+
+def list_warning_shares(db, actor):
+    _require_share_owner(actor)
+    return _active_shares(db, actor, utcnow())
+
+
+def share_warning(db, actor, body):
+    _require_share_owner(actor)
+    now = utcnow()
     grant = db.scalar(select(UserRole).join(Role, Role.id == UserRole.role_id)
                       .join(User, User.id == UserRole.user_id).where(
                           User.email == normalize_email(str(body.viewer_email)),
@@ -3473,32 +3500,18 @@ def _grant_share(db, actor, body, now):
     row.expires_at = now + timedelta(days=body.days)
     record(db, "advising.share_granted", category="access", actor_id=actor.id,
            institution_id=actor.institution_id, target_type="user_role", target_id=grant.id)
+    db.flush()
+    return _active_shares(db, actor, now)
 
 
-def _revoke_share(db, actor, owned, grant_id):
-    row = db.scalar(owned.where(WarningShare.grant_id == grant_id))
+def revoke_warning_share(db, actor, grant_id):
+    _require_share_owner(actor)
+    now = utcnow()
+    row = db.scalar(_own_shares(actor).where(WarningShare.grant_id == grant_id))
     if row is None:
         raise NotFound("Share not found.")
     db.delete(row)
     record(db, "advising.share_revoked", category="access", actor_id=actor.id,
            institution_id=actor.institution_id, target_type="user_role", target_id=grant_id)
-
-
-def warning_shares(db, actor, *, body=None, revoke=None):
-    """Only the student can grant, inspect or withdraw their optional staff shares."""
-    if not actor.institution_id or "student" not in actor.roles or "workload.self" not in actor.capabilities:
-        raise PermissionDenied()
-    now = utcnow()
-    owned = select(WarningShare).where(WarningShare.student_id == actor.id,
-                                       WarningShare.institution_id == actor.institution_id)
-    if body:
-        _grant_share(db, actor, body, now)
-    elif revoke:
-        _revoke_share(db, actor, owned, revoke)
     db.flush()
-    rows = db.execute(owned.join(UserRole, UserRole.id == WarningShare.grant_id)
-                      .join(Role, Role.id == UserRole.role_id).join(User, User.id == UserRole.user_id)
-                      .where(WarningShare.expires_at > now, User.institution_id == actor.institution_id)
-                      .add_columns(User.email, Role.key))
-    return [{"grant_id": share.grant_id, "viewer_email": email, "role": role,
-             "expires_at": as_utc(share.expires_at)} for share, email, role in rows]
+    return _active_shares(db, actor, now)

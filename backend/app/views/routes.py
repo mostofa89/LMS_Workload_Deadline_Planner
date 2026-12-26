@@ -918,7 +918,7 @@ def update_personal_workload(role_key: str, body: schemas.WeeklyWorkload, respon
 @warnings_router.get("/shares")
 def list_warning_shares(response: Response, p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
-    return controls.warning_shares(db, p)
+    return controls.list_warning_shares(db, p)
 
 
 @warnings_router.put("/shares")
@@ -926,7 +926,7 @@ def share_warning(body: schemas.ShareWarning, response: Response,
                   p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     """Give a named staff member temporary access to your academic warning summary."""
     response.headers["Cache-Control"] = "private, no-store"
-    result = controls.warning_shares(db, p, body=body)
+    result = controls.share_warning(db, p, body)
     db.commit()
     return result
 
@@ -935,7 +935,7 @@ def share_warning(body: schemas.ShareWarning, response: Response,
 def revoke_warning_share(grant_id: uuid.UUID, response: Response,
                          p: Principal = Depends(get_principal), db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "private, no-store"
-    result = controls.warning_shares(db, p, revoke=grant_id)
+    result = controls.revoke_warning_share(db, p, grant_id)
     db.commit()
     return result
 
