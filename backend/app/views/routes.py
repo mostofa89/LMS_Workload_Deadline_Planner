@@ -351,7 +351,7 @@ def reset_confirm(body: schemas.ResetConfirmIn, request: Request, db: Session = 
 def change_password(
     body: schemas.ChangePasswordIn, p: Principal = Depends(get_principal), db: Session = Depends(get_db)
 ) -> schemas.MessageOut:
-    controls.change_password(db, _user(db, p), body.current_password, body.new_password, p.session_id, p.ip)
+    controls.change_password(db, _user(db, p), body, p)
     return schemas.MessageOut(message="Password changed. Your other devices were signed out.")
 
 

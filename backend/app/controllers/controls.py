@@ -1152,15 +1152,13 @@ def confirm_password_reset(db: Session, raw: str, new_password: str, ip: str | N
     db.commit()
 
 
-def change_password(
-    db: Session, user: User, current: str, new: str, session_id: uuid.UUID | None, ip: str | None
-) -> None:
-    if not verify_password(current, user.password_hash):
+def change_password(db: Session, user: User, body: Any, caller: Any) -> None:
+    if not verify_password(body.current_password, user.password_hash):
         raise AppError("Your current password is incorrect.", code="INVALID_CREDENTIALS", status_code=400)
-    _require_strong_password(new, user.email)
-    _set_password(user, new, utcnow())
-    revoke_all_sessions(db, user.id, "password_changed", except_id=session_id)
-    _record_security(db, user, ip, "auth.password_changed", "Password changed; other sessions signed out")
+    _require_strong_password(body.new_password, user.email)
+    _set_password(user, body.new_password, utcnow())
+    revoke_all_sessions(db, user.id, "password_changed", except_id=caller.session_id)
+    _record_security(db, user, caller.ip, "auth.password_changed", "Password changed; other sessions signed out")
     db.commit()
 
 
