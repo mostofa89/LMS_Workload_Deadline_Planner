@@ -18,8 +18,9 @@ import { AdviseExtensionDialog } from "@/components/features/extensions/advise-d
 // ============================================================
 
 export function ExtensionDisputes() {
-  const { can } = useCapabilities();
-  const enabled = can("extensions.advise");
+  const { can, role } = useCapabilities();
+  // Advisors may review extensions too, but the list of disputes is for the help desk.
+  const enabled = can("extensions.advise") && role !== "advisor";
   const q = useQuery({ queryKey: ["support-disputes"], queryFn: () => api.getSupportDisputes(), enabled });
   if (!enabled) return null;
   const rows = q.data ?? [];

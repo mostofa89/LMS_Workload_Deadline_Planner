@@ -12,6 +12,7 @@ os.environ["SMTP_HOST"] = ""
 os.environ["JWT_SECRET"] = "for-tests-only-" + "j" * 32
 os.environ["ENCRYPTION_KEY"] = "for-tests-only-" + "e" * 32
 os.environ["RISK_MODEL_DIR"] = ""
+os.environ["API_REQUESTS_PER_MINUTE"] = "0"  # the tests send more than a person would
 
 import pytest
 from fastapi.testclient import TestClient

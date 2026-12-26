@@ -1787,7 +1787,10 @@ prediction_router.add_api_route(
 
 
 def register_routes(
-    app: FastAPI, root: Callable[[], dict[str, str]], health: Callable[[], dict[str, str]]
+    app: FastAPI,
+    root: Callable[[], dict[str, str]],
+    health: Callable[[], dict[str, str]],
+    ready: Callable[[], Response],
 ) -> None:
     app.include_router(identity_router, prefix="/api/v1")
     app.include_router(workload_router, prefix="/api/v1")
@@ -1830,3 +1833,4 @@ def register_routes(
     app.include_router(prediction_router, prefix="/api/v1")
     app.add_api_route("/", root, methods=["GET"])
     app.add_api_route("/api/health", health, methods=["GET"])
+    app.add_api_route("/api/ready", ready, methods=["GET"])

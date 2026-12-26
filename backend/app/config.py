@@ -101,6 +101,11 @@ class Settings(BaseSettings):
     upload_dir: str = str(_REPO_ROOT / ".uploads")
     max_upload_mb: int = 10
 
+    # Bigger requests are refused before they are read. Leaves room for a file of `max_upload_mb` and its form.
+    max_request_mb: int = 12
+    # Requests a minute for each signed-in session, or for each address when signed out. 0 turns the limit off.
+    api_requests_per_minute: int = 600
+
     # Trained prediction models (feature 32). Each file is checked against its SHA-256 before it is loaded.
     model_dir: str = str(_REPO_ROOT / ".models")
     # Questions about a prediction: a model on this computer ("ollama serve"), or "none" for the built-in answers.

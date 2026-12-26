@@ -138,14 +138,18 @@ export function RolePredictions({ role }: { role?: Role }) {
   const { user } = useAuth();
   const activeRole = (user?.role ?? role ?? "student") as Role;
 
+  const hasModel = activeRole !== "exam_controller"; // the one role without a prediction card
+
   const q = useQuery({
     queryKey: ["ml-predictions", activeRole],
     queryFn: () => api.getRolePredictions(activeRole),
+    enabled: hasModel,
     staleTime: 60_000,
     retry: 1,
     refetchInterval: 120_000,
   });
 
+  if (!hasModel) return null;
   if (q.isLoading) {
     return (
       <Card className="shadow-card">
