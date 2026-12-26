@@ -20,26 +20,32 @@ type Method = "totp" | "email" | "recovery_code";
 export default function TwoFactorPage() {
   const router = useRouter();
   const { pendingMfa, verify2FA, completeEnrollment } = useAuth();
+  // without an app, the code is emailed straight away
   const [method, setMethod] = useState<Method>(() =>
-    pendingMfa && !pendingMfa.enrollment && !pendingMfa.methods.includes("totp") && pendingMfa.methods.includes("email") ? "email" : "totp");
+    pendingMfa && !pendingMfa.methods.includes("totp") && pendingMfa.methods.includes("email") ? "email" : "totp");
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [enroll, setEnroll] = useState<{ secret: string; uri: string } | null>(null);
   const [recovery, setRecovery] = useState<string[] | null>(null);
   const enrolling = useRef(false); // signing in ends `pendingMfa`, but the recovery codes must still be shown
+  const emailed = useRef(false);
+  const settingUpApp = !!pendingMfa?.enrollment && method !== "email";
 
   useEffect(() => {
     if (!pendingMfa) {
       if (!enrolling.current) router.replace("/login");
       return;
     }
-    if (pendingMfa.enrollment) {
+    if (settingUpApp) {
       authApi.enrollStart(pendingMfa.token)
         .then((r) => setEnroll({ secret: r.secret, uri: r.otpauth_uri }))
         .catch((e) => setError(errorMessage(e)));
+    } else if (method === "email" && !emailed.current) {
+      emailed.current = true;
+      authApi.sendCode(pendingMfa.token).catch((e) => setError(errorMessage(e, "Couldn't send a code.")));
     }
-  }, [pendingMfa, router]);
+  }, [pendingMfa, router, settingUpApp, method]);
 
   const back = { onClick: () => router.push("/login"), label: "Back to sign in" };
 
@@ -56,14 +62,13 @@ export default function TwoFactorPage() {
 
   if (!pendingMfa) return null;
 
-  const settingUpApp = pendingMfa.enrollment && method !== "email";
-
   const sendEmail = async () => {
     setError(null);
+    emailed.current = true;
+    setMethod("email");
+    setCode("");
     try {
       await authApi.sendCode(pendingMfa.token);
-      setMethod("email");
-      setCode("");
       toast.success("Code sent", { description: "Check your email. The code expires in 10 minutes." });
     } catch (e) {
       setError(errorMessage(e, "Couldn't send a code."));
@@ -92,7 +97,7 @@ export default function TwoFactorPage() {
 
   const otp = method !== "recovery_code";
   const subtitle = settingUpApp
-    ? "Your role requires an authenticator app. Add this key to the app, then enter the 6-digit code it shows."
+    ? "Add this key to your authenticator app, then enter the 6-digit code it shows."
     : method === "totp"
       ? "Enter the 6-digit code from your authenticator app."
       : method === "email"
@@ -120,13 +125,13 @@ export default function TwoFactorPage() {
       {(!pendingMfa.enrollment || pendingMfa.methods.length > 0) && (
         <div className="flex flex-wrap items-center justify-center gap-4">
           {(pendingMfa.enrollment || pendingMfa.methods.includes("totp")) && method !== "totp" && (
-            <button type="button" className={a.linkStrong} onClick={() => { setMethod("totp"); setCode(""); }}>
-              <Smartphone className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" /> Use authenticator
+            <button type="button" className={a.linkStrong} onClick={() => { setMethod("totp"); setCode(""); setError(null); }}>
+              <Smartphone className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" /> {pendingMfa.enrollment ? "Set up an authenticator app instead" : "Use authenticator"}
             </button>
           )}
           {pendingMfa.methods.includes("email") && (
             <button type="button" className={a.linkStrong} onClick={() => void sendEmail()}>
-              <Mail className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" /> {method === "email" ? "Send a new code" : settingUpApp ? "No app? Email me a code instead" : "Email me a code"}
+              <Mail className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" /> {method === "email" ? "Send a new code" : settingUpApp ? "Email me a code instead" : "Email me a code"}
             </button>
           )}
           {pendingMfa.methods.includes("recovery_code") && method !== "recovery_code" && (

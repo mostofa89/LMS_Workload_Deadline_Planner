@@ -69,6 +69,7 @@ async function confirmWithApp(page: Page, who: string) {
     return;
   }
 
+  await page.getByRole("button", { name: "Set up an authenticator app instead" }).click();
   const text = await page.getByText(/[A-Z2-7]{32}/).first().innerText();
   const key = text.match(/[A-Z2-7]{32}/)![0];
   const step = currentStep();

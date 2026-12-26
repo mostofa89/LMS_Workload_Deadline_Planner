@@ -79,13 +79,17 @@ test("after signing out, the Back button doesn't show the account", async ({ pag
   await expect(page.locator("aside nav a")).toHaveCount(0);
 });
 
-test("someone without an authenticator app signs in with an emailed code", async ({ page }) => {
+test("someone without an authenticator app gets a code by email on signing in", async ({ page }) => {
   await typeLogin(page, "instructor7");
-  await expect(page.getByRole("heading", { name: "Set up two-step verification" })).toBeVisible();
-  await page.getByRole("button", { name: /Email me a code instead/ }).click();
-  await expect(page.getByRole("heading", { name: "Two-step verification", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Two-step verification", exact: true })).toBeVisible(); // nothing to click: the code is on its way
   await expect(page.getByLabel("Authenticator key")).toHaveCount(0);
-  await page.getByLabel("Verification code").fill(await email("instructor7@example.com", /sign-in code is (\d{6})/));
+  const code = await email("instructor7@example.com", /sign-in code is (\d{6})/);
+
+  await page.getByRole("button", { name: "Set up an authenticator app instead" }).click();
+  await expect(page.getByLabel("Authenticator key")).toBeVisible();
+  await page.getByRole("button", { name: "Email me a code instead" }).click(); // too soon for another one: the first still works
+  await expect(page.getByRole("alert").filter({ hasText: "A code was just sent" })).toBeVisible();
+  await page.getByLabel("Verification code").fill(code);
   await page.getByRole("button", { name: "Confirm and continue" }).click();
   await page.waitForURL("**/instructor");
 });

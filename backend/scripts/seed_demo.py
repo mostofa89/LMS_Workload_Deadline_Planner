@@ -185,8 +185,8 @@ def seed(db, password: str) -> None:
     # Not confirmed, so nobody is asked for a code at sign-in.
     add([m.MfaFactor(user_id=user.id, kind="totp", secret_encrypted=encrypt(pyotp.random_base32())) for user in users])
     add([m.RecoveryCode(user_id=user.id, code_hash=token_digest(new_token()), used_at=past) for user in users])
-    add([m.OtpChallenge(user_id=user.id, channel="email", code_hash=token_digest(new_token()), expires_at=past,
-                        consumed_at=past) for user in users])
+    add([m.OtpChallenge(user_id=user.id, channel="email", code_hash=token_digest(new_token()), created_at=past,
+                        expires_at=past, consumed_at=past) for user in users])
     add([m.PasswordResetToken(user_id=user.id, token_hash=token_digest(new_token()), expires_at=past, used_at=past)
          for user in users])
     add([m.EmailVerificationToken(user_id=user.id, email=user.email, token_hash=token_digest(new_token()),
