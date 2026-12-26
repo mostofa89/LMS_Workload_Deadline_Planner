@@ -108,6 +108,7 @@ LOAD_LEVELS = ("light", "moderate", "heavy", "overloaded")
 MAX_HEATMAP_WEEKS = 16
 MAX_START_DISTANCE_DAYS = 5 * 366
 MAX_INTENSITY = 1.5  # where the heatmap's colour scale ends
+SAME_DAY_HOURS = 48  # deadlines further apart are never on the same local day
 RECOVERY_CODE_COUNT = 10
 KEY_MAX_USES, KEY_MAX_DAYS, INVITE_MAX_DAYS = 500, 90, 30
 TOTP_STEP_SECONDS = 30
@@ -2199,22 +2200,26 @@ def _described_tasks(items: list[dict]) -> list[dict]:
             for t in sorted({t["id"]: t for t in items}.values(), key=lambda t: (t["due_at"], t["title"]))]
 
 
+def _clash_alert(left: dict, right: dict, delta_hours: float) -> dict:
+    return {
+        "type": "deadline_clash", "severity": "high", "assessment_ids": [left["id"], right["id"]],
+        "titles": [left["title"], right["title"]], "course_codes": [left["course_code"], right["course_code"]],
+        "due_at": [left["due_at"].isoformat(), right["due_at"].isoformat()],
+        "affected_students": len(left["members"] & right["members"]), "within_hours": round(delta_hours, 2),
+        "assessments": _described_tasks([left, right]),
+    }
+
+
 def _find_clashes(major: list[dict], rules: ClashRules) -> list[dict]:
+    """`major` is in order of deadline, so the search for a task ends at the first one too far away."""
     alerts: list[dict] = []
     for index, left in enumerate(major):
         for right in major[index + 1:]:
-            shared = left["members"] & right["members"]
             delta_hours = abs((right["due_at"] - left["due_at"]).total_seconds()) / 3600
-            if delta_hours > max(rules.window_hours, 48):
+            if delta_hours > max(rules.window_hours, SAME_DAY_HOURS):
                 break
-            if shared and rules.clash(left["due_at"], right["due_at"]):
-                alerts.append({
-                    "type": "deadline_clash", "severity": "high", "assessment_ids": [left["id"], right["id"]],
-                    "titles": [left["title"], right["title"]], "course_codes": [left["course_code"], right["course_code"]],
-                    "due_at": [left["due_at"].isoformat(), right["due_at"].isoformat()],
-                    "affected_students": len(shared), "within_hours": round(delta_hours, 2),
-                    "assessments": _described_tasks([left, right]),
-                })
+            if left["members"] & right["members"] and rules.clash(left["due_at"], right["due_at"]):
+                alerts.append(_clash_alert(left, right, delta_hours))
     return alerts
 
 
