@@ -1340,11 +1340,16 @@ def unlink_identity(db: Session, user: User, identity_id: uuid.UUID, ip: str | N
 #=============================================================================================
 
 
+def _institution_row(db: Session, actor: Any, model: Any, row_id: uuid.UUID, missing: NotFound) -> Any:
+    """The row, if it belongs to the actor's institution. Otherwise raises `missing`."""
+    row = db.get(model, row_id)
+    if row is None or row.institution_id != actor.institution_id:
+        raise missing
+    return row
+
+
 def user_in_institution(db: Session, actor: Any, user_id: uuid.UUID) -> User:
-    target = db.get(User, user_id)
-    if target is None or target.institution_id != actor.institution_id:
-        raise user_not_found()
-    return target
+    return _institution_row(db, actor, User, user_id, user_not_found())
 
 
 def _recovery_target(db: Session, actor: Any, user_id: uuid.UUID) -> User:
@@ -1499,9 +1504,7 @@ def create_custom_role(db: Session, actor: Any, body: Any) -> Role:
 
 
 def update_role_capabilities(db: Session, actor: Any, role_id: uuid.UUID, caps: list[str]) -> Role:
-    role = db.get(Role, role_id)
-    if role is None or role.institution_id != actor.institution_id:
-        raise NotFound("We couldn't find that custom role.")
+    role = _institution_row(db, actor, Role, role_id, NotFound("We couldn't find that custom role."))
     if role.is_system:
         raise PermissionDenied("System role capabilities cannot be modified directly.", code="SYSTEM_ROLE_READONLY")
     check_caps_known(caps)
@@ -1650,9 +1653,8 @@ def list_registration_keys(db: Session, institution_id: uuid.UUID | None) -> lis
 
 
 def revoke_registration_key(db: Session, actor: Any, key_id: uuid.UUID, reason: str) -> None:
-    key_row = db.get(RegistrationKey, key_id)
-    if key_row is None or key_row.institution_id != actor.institution_id:
-        raise NotFound("We couldn't find that registration key.")
+    key_row = _institution_row(db, actor, RegistrationKey, key_id,
+                               NotFound("We couldn't find that registration key."))
     if key_row.revoked_at is not None:
         return
     reason = _require_reason(reason)
