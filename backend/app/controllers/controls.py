@@ -1813,19 +1813,18 @@ def _institution_sections(institution_id: uuid.UUID):
     )
 
 
+def _enrolled_sections(actor: Any):
+    return select(Enrollment.section_id).where(
+        Enrollment.student_id == actor.id, Enrollment.status == "active"
+    )
+
+
 def _visible_sections(db: Session, actor: Any) -> tuple[set[uuid.UUID], bool]:
     """Return readable section IDs and whether the caller is a student looking at self."""
     if actor.institution_id is None:
         raise PermissionDenied()
     if "student" in actor.roles:
-        ids = set(
-            db.scalars(
-                select(Enrollment.section_id).where(
-                    Enrollment.student_id == actor.id, Enrollment.status == "active"
-                )
-            )
-        )
-        return ids, True
+        return set(db.scalars(_enrolled_sections(actor))), True
     if "courses.read" not in actor.capabilities:
         raise PermissionDenied()
 
@@ -2618,12 +2617,6 @@ def import_workload(db: Session, actor: Any, batch: Any) -> dict:
 MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
 
 
-def _team_sections(actor: Any):
-    return select(Enrollment.section_id).where(
-        Enrollment.student_id == actor.id, Enrollment.status == "active"
-    )
-
-
 def _monitor_sections(db: Session, actor: Any) -> set[uuid.UUID]:
     """Only teaching grants can authorize monitoring, even for users with other roles."""
     staff = {"instructor", "teaching_assistant"} & set(actor.roles)
@@ -2659,7 +2652,7 @@ def _boards(db: Session, actor: Any, edit: bool = False):
     scope = ProjectBoard.section_id.in_(_monitor_sections(db, actor) if not edit else set())
     if "student" in actor.roles:
         membership = select(BoardMember.board_id).where(BoardMember.user_id == actor.id)
-        scope = scope | (ProjectBoard.id.in_(membership) & ProjectBoard.section_id.in_(_team_sections(actor)))
+        scope = scope | (ProjectBoard.id.in_(membership) & ProjectBoard.section_id.in_(_enrolled_sections(actor)))
     return stmt.where(scope)
 
 
@@ -2701,7 +2694,7 @@ def board_sections(db, actor):
     rows = db.execute(
         select(Section.id, Section.code, Course.code, Term.code).select_from(Section)
         .join(Course, Course.id == Section.course_id).join(Term, Term.id == Course.term_id)
-        .where(Section.id.in_(_team_sections(actor)), Course.institution_id == actor.institution_id)
+        .where(Section.id.in_(_enrolled_sections(actor)), Course.institution_id == actor.institution_id)
     )
     return [{"id": sid, "section": section, "course": course, "term": term}
             for sid, section, course, term in rows]
