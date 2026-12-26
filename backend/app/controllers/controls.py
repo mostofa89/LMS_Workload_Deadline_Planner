@@ -3064,6 +3064,16 @@ def _match_observations(db: Session, p: Any, term_id: uuid.UUID, incoming: dict)
     return matches
 
 
+def _store_observation(row: AssessmentProgress, item: Any) -> None:
+    for name in ("observed_at", "submitted_at", "extended_due_at"):
+        value = getattr(item, name)
+        setattr(row, name, value.astimezone(timezone.utc) if value else None)
+    row.submission_status = item.submission_status
+    row.grade_percent = item.grade_percent
+    row.tracked_hours = item.tracked_hours
+    row.extension_requests = item.extension_requests
+
+
 def import_progress(db: Session, p: Any, body: Any) -> dict:
     """Replace complete observations atomically. Older snapshots cannot roll back corrections."""
     _warning_admin(p, "courses.write")
@@ -3085,13 +3095,7 @@ def import_progress(db: Session, p: Any, body: Any) -> dict:
             db.add(row)
         elif as_utc(row.observed_at) > item.observed_at:
             raise Conflict("A newer observation already exists.", code="STALE_PROGRESS")
-        for field in ("observed_at", "submitted_at", "extended_due_at"):
-            value = getattr(item, field)
-            setattr(row, field, value.astimezone(timezone.utc) if value else None)
-        row.submission_status = item.submission_status
-        row.grade_percent = item.grade_percent
-        row.tracked_hours = item.tracked_hours
-        row.extension_requests = item.extension_requests
+        _store_observation(row, item)
     record(db, "advising.progress_imported", category="academic", actor_id=p.id,
            institution_id=p.institution_id, target_type="term", target_id=body.term_id,
            meta={"count": len(incoming)})
