@@ -76,7 +76,7 @@ def _exam_clashes(rows: list[dict[str, Any]], tz_name: str) -> list[dict[str, An
 
 def exams(db: Session, p: Principal) -> list[dict[str, Any]]:
     """The current term's exam timetable, with clashes marked."""
-    p.need("exam.read")
+    p.require("exam.read")
     term = _current_term_or_404(db, p)
     tz_name = institution_timezone(db, p.institution_id)
     tz = zone(tz_name)
@@ -127,7 +127,7 @@ def exams(db: Session, p: Principal) -> list[dict[str, Any]]:
 
 def schedule_exam(db: Session, p: Principal, fields: dict[str, Any]) -> dict[str, Any]:
     """Schedule (or move) an exam sitting inside the term; invigilators are given by name."""
-    p.need("exam.manage")
+    p.require("exam.manage")
     term = _current_term_or_404(db, p)
     if term.status == "archived":
         raise Conflict("This term is archived and read-only.", code="TERM_ARCHIVED")
@@ -189,7 +189,7 @@ def schedule_exam(db: Session, p: Principal, fields: dict[str, Any]) -> dict[str
 def publish_exam_timetable(db: Session, p: Principal, confirm: bool) -> dict[str, Any]:
     """Publish the term's timetable and notify every student with a scheduled exam. Overlapping clashes must be
     acknowledged (`confirm`)."""
-    p.need("exam.manage")
+    p.require("exam.manage")
     term = db.scalar(select(Term).where(Term.id == _current_term_or_404(db, p).id).with_for_update())
     assert term is not None
     rows = _exam_rows(db, term)

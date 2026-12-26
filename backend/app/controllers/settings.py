@@ -250,7 +250,7 @@ def _audit_change(db: Session, p: Principal, action: str, key: str, summary: str
 
 
 def settings_rows(db: Session, p: Principal) -> list[dict[str, Any]]:
-    p.need("config.manage")
+    p.require("config.manage")
     stored = institution_settings(db, p.institution_id)
     return [
         {
@@ -265,14 +265,14 @@ def settings_rows(db: Session, p: Principal) -> list[dict[str, Any]]:
 
 
 def update_setting(db: Session, p: Principal, key: str, value: Any) -> dict[str, Any]:
-    p.need("config.manage")
+    p.require("config.manage")
     new = set_setting(db, p, key, value)
     d = SETTINGS_REGISTRY[key]
     return {"key": key, "value": new, "default": d.default, "description": d.description, "overridden": True}
 
 
 def system_thresholds(db: Session, p: Principal) -> list[dict[str, Any]]:
-    p.need("config.manage")
+    p.require("config.manage")
     out = []
     for tid, key, sub, name, unit, category in UI_THRESHOLDS:
         value = get_setting(db, p.institution_id, key)
@@ -292,7 +292,7 @@ def system_thresholds(db: Session, p: Principal) -> list[dict[str, Any]]:
 
 
 def update_threshold(db: Session, p: Principal, threshold_id: str, raw: str) -> dict[str, Any]:
-    p.need("config.manage")
+    p.require("config.manage")
     spec = next((t for t in UI_THRESHOLDS if t[0] == threshold_id), None)
     if spec is None:
         raise NotFound()
@@ -309,7 +309,7 @@ def update_threshold(db: Session, p: Principal, threshold_id: str, raw: str) -> 
 
 
 def reset_setting(db: Session, p: Principal, key: str) -> dict[str, Any]:
-    p.need("config.manage")
+    p.require("config.manage")
     clear_setting(db, p, key)
     d = SETTINGS_REGISTRY[key]
     return {"key": key, "value": d.default, "default": d.default, "description": d.description, "overridden": False}

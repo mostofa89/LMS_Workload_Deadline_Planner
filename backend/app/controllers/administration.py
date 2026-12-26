@@ -37,8 +37,8 @@ from app.models import (
 
 def audit_logs(db: Session, p: Principal, limit: int = 300) -> list[dict[str, Any]]:
     """Full detail for `audit.read`; `audit.read_minimal` sees security and access events without IPs."""
-    full = p.holds("audit.read")
-    if not full and not p.holds("audit.read_minimal"):
+    full = p.has("audit.read")
+    if not full and not p.has("audit.read_minimal"):
         raise PermissionDenied()
     stmt = select(Record).where(Record.institution_id == p.institution_id)
     if not full:
@@ -72,7 +72,7 @@ def audit_logs(db: Session, p: Principal, limit: int = 300) -> list[dict[str, An
 
 
 def admin_overview(db: Session, p: Principal) -> dict[str, Any]:
-    p.need("user.manage")
+    p.require("user.manage")
     tz = zone(p.user.timezone)
     today = utcnow().astimezone(tz).date()
     created = list(db.scalars(select(User.created_at).where(User.institution_id == p.institution_id)))

@@ -50,7 +50,7 @@ UI_TICKET_STATUS_IN = {"open": "open", "pending": "in_progress", "resolved": "re
 
 
 def _ticket_cards(db: Session, p: Principal, tickets: list[SupportTicket]) -> list[dict[str, Any]]:
-    agent = p.holds("support.read")
+    agent = p.has("support.read")
     people = (
         {t.requester_id for t in tickets}
         | {t.assignee_id for t in tickets if t.assignee_id}
@@ -108,7 +108,7 @@ def tickets(db: Session, p: Principal) -> list[dict[str, Any]]:
         .where(SupportTicket.institution_id == p.institution_id)
         .options(selectinload(SupportTicket.events))
     )
-    if not p.holds("support.read"):
+    if not p.has("support.read"):
         stmt = stmt.where(SupportTicket.requester_id == p.id)
     return _ticket_cards(db, p, list(db.scalars(stmt.order_by(SupportTicket.updated_at.desc()).limit(500))))
 
@@ -118,7 +118,7 @@ def _ticket(db: Session, p: Principal, ticket_id: uuid.UUID) -> SupportTicket:
     if (
         ticket is None
         or ticket.institution_id != p.institution_id
-        or not (ticket.requester_id == p.id or p.holds("support.read"))
+        or not (ticket.requester_id == p.id or p.has("support.read"))
     ):
         raise NotFound()
     return ticket
@@ -152,7 +152,7 @@ def create_ticket(
 def reply_ticket(db: Session, p: Principal, ticket_id: uuid.UUID, text: str, internal: bool) -> dict[str, Any]:
     """A comment. Internal notes are for agents only; an agent's public reply notifies the requester."""
     ticket = _ticket(db, p, ticket_id)
-    agent = p.holds("support.manage")
+    agent = p.has("support.manage")
     if internal and not agent:
         raise PermissionDenied("Only support staff can add internal notes.")
     if ticket.status == "closed" and not agent:
@@ -184,7 +184,7 @@ def _notify_requester(db: Session, ticket: SupportTicket) -> None:
 def set_ticket_status(db: Session, p: Principal, ticket_id: uuid.UUID, status: str) -> dict[str, Any]:
     """Agents change any status (escalated = urgent priority); requesters may only reopen or resolve their own."""
     ticket = _ticket(db, p, ticket_id)
-    agent, own = p.holds("support.manage"), ticket.requester_id == p.id
+    agent, own = p.has("support.manage"), ticket.requester_id == p.id
     if not agent and not (own and status in ("open", "resolved")):
         raise PermissionDenied()
     if status == "escalated" and ticket.priority != "urgent":
@@ -215,7 +215,8 @@ def set_ticket_status(db: Session, p: Principal, ticket_id: uuid.UUID, status: s
 
 def support_user_lookup(db: Session, p: Principal, q: str) -> list[dict[str, Any]]:
     """Agents find an account by name or email: identity and access only, no academic data. Audited."""
-    p.need("support.read", "user.manage")
+    if not p.has("user.manage"):
+        p.require("support.read")
     term = q.strip().lower()
     if len(term) < 2:
         return []
