@@ -40,6 +40,7 @@ from app.controllers.roles import (
     get_role,
     grant_role,
     institution_setting,
+    institution_settings,
     role_prefix,
     user_role_keys,
 )
@@ -1972,8 +1973,7 @@ def _cells(db: Session, actor: Any, days: list[date], sections: set[uuid.UUID], 
         raise PermissionDenied()
     tz = _zone(user)
     first, last = days[0], days[-1]
-    institution = db.get(Institution, actor.institution_id) if actor.institution_id else None
-    settings = institution.settings if institution and institution.settings else {}
+    settings = institution_settings(db, actor.institution_id)
     spread = _spread_days(settings)
 
     students, section_students = _active_students(db, actor, user, sections, self_only)
@@ -2322,10 +2322,7 @@ def _deadline_analysis(
     self_id: uuid.UUID | None = None,
 ) -> list[dict]:
     """Rule-based clash and overload analysis for one term and its enrolled students."""
-    institution = db.get(Institution, institution_id)
-    settings = institution.settings if institution and institution.settings else {}
-    rules = ClashRules.from_settings(settings)
-
+    rules = ClashRules.from_settings(institution_settings(db, institution_id))
     tasks, prefs_by_student = _load_tasks(db, institution_id, term, section_scope, self_id)
 
     major = [task for task in tasks if task["type"].casefold() in rules.major_types]

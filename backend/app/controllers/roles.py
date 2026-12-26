@@ -116,11 +116,19 @@ def role_prefix(role_key: str) -> str:
     return ROLE_KEY_PREFIX.get(role_key, "KEY")
 
 
+def institution_settings(db: Session, institution_id: uuid.UUID | None) -> dict[str, Any]:
+    """The settings the institution has stored; empty if it has none."""
+    institution = db.get(Institution, institution_id) if institution_id else None
+    return institution.settings if institution is not None and institution.settings else {}
+
+
+def setting_value(settings: dict[str, Any], key: str) -> Any:
+    """The stored value for `key`, falling back to the documented default."""
+    return settings.get(key, INSTITUTION_SETTING_DEFAULTS.get(key))
+
+
 def institution_setting(db: Session, institution_id: uuid.UUID | None, key: str) -> Any:
-    """The institution's value for `key`, falling back to the documented default."""
-    inst = db.get(Institution, institution_id) if institution_id else None
-    stored = (inst.settings or {}) if inst is not None else {}
-    return stored.get(key, INSTITUTION_SETTING_DEFAULTS.get(key))
+    return setting_value(institution_settings(db, institution_id), key)
 
 
 def get_role(db: Session, institution_id: uuid.UUID | None, role_key: str) -> Role:
