@@ -22,7 +22,8 @@ from app.models.calendar import (
     StudyBlock,
 )
 from app.models.course_results import Assessment, AttendanceRecord, Grade, Submission
-from app.models.effort import EffortLog, StudentEstimate, TimeEntry
+from app.models.effort import EffortLog, StudentEstimate, TimeEntry, WorkloadEstimate
+from app.models.files import StoredFile
 from app.models.model import (
     AdvisorAssignment,
     Announcement,
@@ -35,6 +36,7 @@ from app.models.model import (
     DiscussionReply,
     DiscussionThread,
     EmailVerificationToken,
+    ExtensionEvent,
     ExtensionRequest,
     GuardianInvite,
     GuardianLink,
@@ -113,6 +115,7 @@ __all__ = [
     "Announcement",
     "DiscussionReply",
     "DiscussionThread",
+    "ExtensionEvent",
     "ExtensionRequest",
     "LatePolicy",
     "AssessmentProgress",
@@ -126,4 +129,6 @@ __all__ = [
     "DeadlineScan",
     "Notification",
     "NotificationDelivery",
+    "StoredFile",
+    "WorkloadEstimate",
 ]

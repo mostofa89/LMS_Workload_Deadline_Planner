@@ -93,6 +93,10 @@ class Settings(BaseSettings):
     apple_private_key: SecretStr = SecretStr("")  # contents of the .p8 key file
     sso_signup_minutes: int = 20
 
+    # Files that people upload; served only through the API, never directly.
+    upload_dir: str = str(_REPO_ROOT / ".uploads")
+    max_upload_mb: int = 10
+
     @field_validator("jwt_secret", "encryption_key")
     @classmethod
     def require_own_secret(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:

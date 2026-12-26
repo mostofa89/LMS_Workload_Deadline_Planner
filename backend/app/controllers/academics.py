@@ -27,6 +27,10 @@ def _assessment_values(data: AssessmentCreate | AssessmentUpdate, **options: boo
     return {ASSESSMENT_COLUMNS.get(name, name): value for name, value in data.model_dump(**options).items()}
 
 
+# Students don't see these. An archived assessment stays visible.
+HIDDEN_STATES = ("draft", "scheduled", "canceled")
+
+
 def _staff(principal: Principal) -> bool:
     return bool(set(principal.roles) & {"instructor", "teaching_assistant", "coordinator", "department_head", "registrar", "admin", "superadmin"})
 
@@ -201,6 +205,7 @@ def update_assessment(db: Session, assessment_id: uuid.UUID, data: AssessmentUpd
         raise ValidationFailed("Availability end must be after availability start.")
     if assessment.available_until and assessment.due_at < assessment.available_until:
         raise ValidationFailed("Due date must be on or after availability end.")
+    assessment.version += 1
     audit_record(db, "assessment.updated", category="academic", actor_id=principal.id, institution_id=principal.institution_id, target_type="assessment", target_id=assessment.id, summary=f"Updated assessment {assessment.title}")
     db.commit(); db.refresh(assessment)
     return assessment

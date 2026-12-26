@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-import math
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
-from app.controllers.academics import get_assessment, section_teachers
+from app.controllers.academics import HIDDEN_STATES, get_assessment, section_teachers
+from app.controllers.course_access import academic_principal
 from app.controllers.exceptions import Conflict, NotFound, PermissionDenied, ValidationFailed
+from app.controllers.extension_requests import OPEN_EXTENSION_STATES, decide, open_request
+from app.controllers.late_policy import PolicyValues, evaluate_late, policy_for
 from app.models import (
     Assessment,
     DueDateOverride,
@@ -29,6 +31,7 @@ from app.views.extension_schemas import (
 )
 from app.views.schemas import Principal
 
+NO_PENALTY = PolicyValues("per_day", 0, 0, 0, None)
 STAFF_ROLES = {"coordinator", "admin", "superadmin", "advisor"}  # besides the teachers of the section
 
 
@@ -60,7 +63,7 @@ def _get_own_assessment(db: Session, assessment_id: uuid.UUID, p: Principal) -> 
     assessment = get_assessment(db, assessment_id, p)
     if not _is_enrolled(db, assessment.section_id, p.id):
         raise PermissionDenied("You are not enrolled in this assessment's section.")
-    if assessment.state == "draft":
+    if assessment.state in HIDDEN_STATES:
         raise NotFound("Assessment not found.")
     return assessment
 
@@ -87,23 +90,6 @@ def effective_due_at(db: Session, assessment: Assessment, student_id: uuid.UUID)
     return _ensure_tz(ov.due_at if ov else assessment.due_at)
 
 
-def compute_penalty_percent(
-    due_at: datetime, submitted_at: datetime, policy: LatePolicy | None
-) -> float:
-    due = _ensure_tz(due_at)
-    sub = _ensure_tz(submitted_at)
-    if sub <= due:
-        return 0.0
-    grace = timedelta(minutes=policy.grace_minutes if policy else 0)
-    if sub <= due + grace:
-        return 0.0
-    if not policy or policy.penalty_percent_per_day <= 0:
-        return 0.0
-    late_seconds = (sub - (due + grace)).total_seconds()
-    late_days = math.ceil(late_seconds / 86400.0)
-    return float(min(late_days * policy.penalty_percent_per_day, policy.max_penalty_percent))
-
-
 # ---- F7: Extensions ----
 
 def create_extension_request(
@@ -121,21 +107,14 @@ def create_extension_request(
         .filter(
             ExtensionRequest.assessment_id == assessment_id,
             ExtensionRequest.student_id == p.id,
-            ExtensionRequest.status == "pending",
+            ExtensionRequest.status.in_(OPEN_EXTENSION_STATES),
         )
         .first()
     )
     if existing:
         raise Conflict("You already have a pending extension request for this assessment.")
 
-    req = ExtensionRequest(
-        assessment_id=assessment_id,
-        student_id=p.id,
-        requested_due_at=req_due,
-        reason=data.reason.strip(),
-        status="pending",
-    )
-    db.add(req)
+    req = open_request(db, academic_principal(db, p), assessment, current_due, req_due, data.reason, [])
     db.commit()
     db.refresh(req)
     return req
@@ -171,38 +150,11 @@ def review_extension_request(
         raise NotFound("Extension request not found.")
     assessment = get_assessment(db, req.assessment_id, p, "Extension request not found.")
     _require_staff_for_assessment(db, assessment, p)
-    if req.status != "pending":
+    if req.status not in ("pending", "pending_coordinator"):
         raise Conflict(f"Extension request is already {req.status}.")
 
-    req.status = data.decision
-    req.reviewed_by = p.id
-    req.reviewed_at = _now()
-    req.review_note = data.review_note.strip()
-
-    if data.decision == "approved":
-        ov = (
-            db.query(DueDateOverride)
-            .filter(
-                DueDateOverride.assessment_id == req.assessment_id,
-                DueDateOverride.student_id == req.student_id,
-            )
-            .first()
-        )
-        if ov:
-            ov.due_at = _ensure_tz(req.requested_due_at)
-            ov.approved_by = p.id
-            ov.extension_request_id = req.id
-        else:
-            db.add(
-                DueDateOverride(
-                    assessment_id=req.assessment_id,
-                    student_id=req.student_id,
-                    due_at=_ensure_tz(req.requested_due_at),
-                    approved_by=p.id,
-                    extension_request_id=req.id,
-                )
-            )
-
+    # Here one decision is final, also for a long request.
+    decide(db, academic_principal(db, p), req, assessment, "coordinator", data.decision, data.review_note)
     db.commit()
     db.refresh(req)
     return req
@@ -218,6 +170,7 @@ def upsert_late_policy(
 
     policy = db.query(LatePolicy).filter(LatePolicy.assessment_id == assessment_id).first()
     if policy:
+        policy.mode = "per_day"
         policy.grace_minutes = data.grace_minutes
         policy.penalty_percent_per_day = data.penalty_percent_per_day
         policy.max_penalty_percent = data.max_penalty_percent
@@ -245,14 +198,11 @@ def submit_work(
 
     now = _now()
     due = effective_due_at(db, assessment, p.id)
-    policy = db.query(LatePolicy).filter(LatePolicy.assessment_id == assessment_id).first()
-
-    if policy and policy.hard_cutoff_hours is not None:
-        cutoff = due + timedelta(hours=policy.hard_cutoff_hours)
-        if now > cutoff:
-            raise ValidationFailed("Hard cutoff has passed; submissions are closed.")
-
-    penalty = compute_penalty_percent(due, now, policy)
+    # Without a policy of its own, late work is accepted here without a penalty.
+    late = evaluate_late(policy_for(db, assessment) if assessment.late_policy else NO_PENALTY, due, now)
+    if not late.accepted:
+        raise ValidationFailed(f"{late.reason} Submissions are closed.")
+    penalty = late.penalty_percent
     sub = (
         db.query(Submission)
         .filter(Submission.assessment_id == assessment_id, Submission.student_id == p.id)
@@ -260,7 +210,8 @@ def submit_work(
     )
     if sub:
         sub.body = data.submission_text
-        sub.submitted_at = now
+        sub.submitted_at, sub.effective_due_at = now, due
+        sub.is_late, sub.late_days = late.is_late, late.late_days
         if not sub.waived:
             sub.penalty_percent = penalty
             if sub.grade:
@@ -271,6 +222,9 @@ def submit_work(
             student_id=p.id,
             body=data.submission_text,
             submitted_at=now,
+            effective_due_at=due,
+            is_late=late.is_late,
+            late_days=late.late_days,
             penalty_percent=penalty,
         )
         db.add(sub)
@@ -309,7 +263,7 @@ def waive_submission_penalty(
     assessment = get_assessment(db, sub.assessment_id, p, "Submission not found.")
     _require_staff_for_assessment(db, assessment, p)
 
-    sub.waived = True
+    sub.waived, sub.waived_by = True, p.id
     sub.penalty_percent = 0.0
     sub.waiver_reason = data.reason.strip()
     if sub.grade:

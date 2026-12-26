@@ -16,10 +16,13 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
 )
+from sqlalchemy.ext.associationproxy import AssociationProxy, association_proxy
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, Timestamps, UUIDPk
@@ -28,7 +31,7 @@ if TYPE_CHECKING:
     from app.models.calendar import Milestone
 
 from app.models.academic import Enrollment, Section
-from app.models.model import User
+from app.models.model import LatePolicy, User
 
 
 class Assessment(UUIDPk, Timestamps, Base):
@@ -41,6 +44,9 @@ class Assessment(UUIDPk, Timestamps, Base):
         Index("ix_assessments_section_due", "section_id", "due_at"),
         CheckConstraint("estimated_effort_hours >= 0", name="assessment_effort_nonnegative"),
         CheckConstraint("max_marks >= 0", name="assessment_nonnegative_marks"),
+        CheckConstraint("weight >= 0 AND weight <= 100", name="assessment_weight"),
+        CheckConstraint("difficulty IS NULL OR (difficulty BETWEEN 1 AND 5)", name="assessment_difficulty"),
+        Index("ix_assessments_state_due", "state", "due_at"),
     )
     section_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sections.id", ondelete="CASCADE"), index=True)
     external_id: Mapped[str | None] = mapped_column(String(100))
@@ -53,10 +59,21 @@ class Assessment(UUIDPk, Timestamps, Base):
     submission_instructions: Mapped[str] = mapped_column(Text, default="", server_default="")
     estimated_effort_hours: Mapped[float] = mapped_column(Float, default=0, server_default="0")
     max_marks: Mapped[float] = mapped_column(Float, default=100, server_default="100")
+    weight: Mapped[float] = mapped_column(Numeric(5, 2), default=0, server_default="0")  # percent of the course
+    difficulty: Mapped[int | None] = mapped_column(Integer)  # 1 to 5
+    submission_type: Mapped[str] = mapped_column(String(20), default="file", server_default="file")  # file | text |
+    # in_person | none
     state: Mapped[str] = mapped_column(String(20), default="draft", server_default="draft")
+    publish_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")  # stops one edit overwriting another
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     section: Mapped[Section] = relationship()
+    institution_id: AssociationProxy[uuid.UUID] = association_proxy("section", "institution_id")
+    late_policy: Mapped[LatePolicy | None] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", passive_deletes=True
+    )
     milestones: Mapped[list[Milestone]] = relationship(
         back_populates="assessment",
         order_by="Milestone.position",
@@ -65,8 +82,13 @@ class Assessment(UUIDPk, Timestamps, Base):
     )
 
 
+def _submitted_at(context) -> datetime:
+    """When nobody gave the due date that counted, the work counts as on time."""
+    return context.get_current_parameters()["submitted_at"]
+
+
 class Submission(UUIDPk, Timestamps, Base):
-    """A student's text submission and its late penalty. The mark is in `grades`."""
+    """A student's submission (text, a file or both) and its late penalty. The mark is in `grades`."""
 
     __tablename__ = "submissions"
     __table_args__ = (
@@ -82,12 +104,17 @@ class Submission(UUIDPk, Timestamps, Base):
     )
     body: Mapped[str] = mapped_column(Text, default="", server_default="")
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    file_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("stored_files.id", ondelete="SET NULL"), index=True)
+    effective_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_submitted_at)
+    is_late: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    late_days: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     penalty_percent: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
     waived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     waiver_reason: Mapped[str] = mapped_column(String(1000), default="", server_default="")
+    waived_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     assessment: Mapped[Assessment] = relationship()
-    student: Mapped[User] = relationship()
+    student: Mapped[User] = relationship(foreign_keys=[student_id])
     grade: Mapped[Grade | None] = relationship(
         back_populates="submission", uselist=False, lazy="joined", cascade="all, delete-orphan"
     )
@@ -125,6 +152,7 @@ class Grade(UUIDPk, Timestamps, Base):
     feedback: Mapped[str] = mapped_column(Text, default="", server_default="")
     graded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     graded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
     submission: Mapped[Submission] = relationship(back_populates="grade")
 

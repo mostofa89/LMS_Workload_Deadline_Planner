@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
+from app.controllers.academics import HIDDEN_STATES
 from app.controllers.exceptions import NotFound, PermissionDenied
 from app.models import (
     AdvisorAssignment,
@@ -135,7 +136,7 @@ def get_personal_dashboard(
 
     assessments = (
         db.query(Assessment)
-        .filter(Assessment.section_id.in_(section_ids), Assessment.state != "draft")
+        .filter(Assessment.section_id.in_(section_ids), Assessment.state.not_in(HIDDEN_STATES))
         .all()
     )
     assessment_ids = [a.id for a in assessments]

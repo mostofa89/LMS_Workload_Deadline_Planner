@@ -14,12 +14,12 @@ import hmac
 import secrets
 import uuid
 
-from fastapi import Depends, Request, Response
+from fastapi import Depends, Request, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.controllers.controls import OAUTH_STATE_MINUTES, TokenPair, session_is_active
-from app.controllers.exceptions import AppError, NotAuthenticated, PermissionDenied, session_ended
+from app.controllers.exceptions import AppError, NotAuthenticated, PermissionDenied, ValidationFailed, session_ended
 from app.controllers.roles import user_capabilities, user_role_keys
 from app.controllers.security import decode_jwt_token
 from app.database import get_db, utcnow
@@ -151,3 +151,22 @@ def set_oauth_cookie(resp: Response, binder: str) -> None:
 
 def clear_oauth_cookie(resp: Response) -> None:
     resp.delete_cookie(OAUTH_COOKIE, path=AUTH_COOKIE_PATH, domain=get_settings().cookie_domain)
+
+
+#=============================================================================================
+# Files                                                                                     ||
+#=============================================================================================
+
+
+def attachment(content: bytes, filename: str, media_type: str) -> Response:
+    """A download served as an attachment (never rendered inline)."""
+    safe = "".join(ch for ch in filename if ch.isalnum() or ch in "._- ")[:150] or "download"
+    return Response(content, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+
+
+async def read_upload_limited(file: UploadFile, limit: int, message: str) -> bytes:
+    """Read at most `limit` bytes of an upload; larger files are refused without reading the rest."""
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise ValidationFailed(message, code="FILE_TOO_LARGE")
+    return data

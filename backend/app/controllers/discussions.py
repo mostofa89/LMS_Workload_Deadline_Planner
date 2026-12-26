@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
-from app.controllers.academics import get_assessment
+from app.controllers.academics import HIDDEN_STATES, get_assessment
 from app.controllers.exceptions import Conflict, NotFound, PermissionDenied
 from app.models import (
     Announcement,
@@ -77,7 +77,7 @@ def _can_access_assessment(db: Session, assessment: Assessment, p: Principal) ->
     )
     if not enrolled:
         raise PermissionDenied("You do not have access to this assessment's discussions.")
-    if assessment.state == "draft":  # still hidden from students
+    if assessment.state in HIDDEN_STATES:  # still hidden from students
         raise NotFound("Assessment not found.")
 
 

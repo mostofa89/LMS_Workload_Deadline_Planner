@@ -300,3 +300,26 @@ def assessment_or_404(db: Session, p: Principal, assessment_id: uuid.UUID) -> As
     ):
         return assessment
     raise NotFound()
+
+
+from sqlalchemy.orm import Session
+
+from app.models import Assessment
+
+
+def can_view_assessment(db: Session, p: Principal, a: Assessment) -> bool:
+    """Staff with `assessment.read` in scope, or an enrolled student once it is published."""
+    ctx = section_ctx(db, a.section_id)
+    if ctx.institution_id != p.institution_id:
+        return False
+    if can_on_section(p, "assessment.read", ctx):
+        return True
+    published = a.state == "published" and a.canceled_at is None
+    return p.has_self("self.read") and published and is_enrolled(db, p.id, a.section_id)
+
+
+def can_manage_late_policy(db: Session, p: Principal, a: Assessment) -> bool:
+    ctx = section_ctx(db, a.section_id)
+    if ctx.institution_id != p.institution_id:
+        return False
+    return can_on_section(p, "latepolicy.manage", ctx) or can_on_section(p, "assessment.update", ctx)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import secrets
 import string
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # No 0/O, 1/I/L: easy to read aloud and type.
@@ -76,3 +76,41 @@ def parse_hhmm(value: str | None) -> time | None:
         return None
     hours, minutes = value.split(":")
     return time(int(hours), int(minutes))
+
+
+def priority_of(weight: float, due: datetime, done: bool, now: datetime) -> str:
+    hours = (due - now).total_seconds() / 3600
+    if not done and 0 <= hours <= 48:
+        return "critical"
+    if weight >= 20 or (not done and 0 <= hours <= 120):
+        return "high"
+    return "medium" if weight >= 10 else "low"
+
+
+def difficulty_of(level: int | None, effort: float) -> str:
+    if level is None:
+        level = 1 if effort < 3 else 3 if effort < 8 else 4 if effort < 14 else 5
+    return "easy" if level <= 2 else "moderate" if level == 3 else "hard" if level == 4 else "expert"
+
+
+def late_policy_text(
+    mode: str | None, grace: int = 0, per_day: float = 0, maximum: float = 0, cutoff: int | None = None
+) -> str:
+    if mode is None:
+        return "Institution default late policy"
+    if mode == "no_late":
+        return "Late submissions are not accepted"
+    if mode == "grace_only":
+        return f"{grace}-minute grace period, then closed"
+    closes = f", closes {cutoff} h after the deadline" if cutoff else ""
+    return f"−{per_day:g}% per day late (max −{maximum:g}%){closes}"
+
+
+def is_major(kind: str, weight: float, min_weight: float, major_kinds: list[str]) -> bool:
+    return float(weight) >= min_weight or kind in major_kinds
+
+
+def deadlines_clash(a_due: datetime, b_due: datetime, window_hours: int, tz_name: str) -> bool:
+    tz = zone(tz_name)
+    same_day = a_due.astimezone(tz).date() == b_due.astimezone(tz).date()
+    return same_day or abs(a_due - b_due) <= timedelta(hours=window_hours)

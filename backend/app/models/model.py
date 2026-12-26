@@ -17,9 +17,10 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
 
 from app.database import Base, Timestamps, UUIDPk, utcnow
 
@@ -466,7 +467,7 @@ class ExtensionRequest(UUIDPk, Timestamps, Base):
     __tablename__ = "extension_requests"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('pending', 'approved', 'rejected', 'withdrawn')",
+            "status IN ('pending', 'pending_coordinator', 'countered', 'approved', 'rejected', 'withdrawn')",
             name="ck_extension_request_status",
         ),
         Index("ix_extension_requests_assessment_status", "assessment_id", "status"),
@@ -479,9 +480,15 @@ class ExtensionRequest(UUIDPk, Timestamps, Base):
     student_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
+    original_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     requested_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    reason: Mapped[str] = mapped_column(String(2000))
-    status: Mapped[str] = mapped_column(String(20), default="pending")
+    counter_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(24), default="pending")
+    requires_coordinator: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    file_ids: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    disputed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
     reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -491,9 +498,29 @@ class ExtensionRequest(UUIDPk, Timestamps, Base):
     )
     review_note: Mapped[str] = mapped_column(String(2000), default="")
 
+    events: Mapped[list[ExtensionEvent]] = relationship(
+        cascade="all, delete-orphan", order_by="ExtensionEvent.at", lazy="selectin"
+    )
+
+
+class ExtensionEvent(UUIDPk, Base):
+    """One step of a request: who did what, and when."""
+
+    __tablename__ = "extension_events"
+    request_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("extension_requests.id", ondelete="CASCADE"), index=True)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    actor_role: Mapped[str] = mapped_column(String(30))
+    action: Mapped[str] = mapped_column(String(30))
+    comment: Mapped[str] = mapped_column(Text, default="")
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
 
 class LatePolicy(UUIDPk, Timestamps, Base):
-    """Late-submission rules configured for an assessment."""
+    """Late-submission rules configured for an assessment.
+
+    `no_late` refuses late work, `grace_only` accepts it within the grace period, and `per_day` takes a percentage off
+    for each day that has started, up to a maximum."""
 
     __tablename__ = "late_policies"
     __table_args__ = (
@@ -516,6 +543,7 @@ class LatePolicy(UUIDPk, Timestamps, Base):
     assessment_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("assessments.id", ondelete="CASCADE"), index=True
     )
+    mode: Mapped[str] = mapped_column(String(20), default="per_day", server_default="per_day")
     grace_minutes: Mapped[int] = mapped_column(Integer, default=0)
     penalty_percent_per_day: Mapped[float] = mapped_column(Float, default=0.0)
     max_penalty_percent: Mapped[float] = mapped_column(Float, default=100.0)
@@ -523,6 +551,9 @@ class LatePolicy(UUIDPk, Timestamps, Base):
     updated_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT")
     )
+    # The names the API and the institution's default policy use.
+    percent_per_day = synonym("penalty_percent_per_day")
+    max_deduction_percent = synonym("max_penalty_percent")
 
 
 # ==============================================================================================

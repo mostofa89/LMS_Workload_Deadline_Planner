@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -21,13 +22,16 @@ from app.views import (
     reports_router,
     workload_router,
 )
+from app.views.assignment_routes import router as assignment_router
 from app.views.calendar_routes import router as calendar_router
 from app.views.course_routes import router as course_router
 from app.views.estimate_routes import router as estimate_router
+from app.views.extension_request_routes import router as extension_request_router
 from app.views.milestone_routes import router as milestone_router
 from app.views.profile_routes import router as profile_router
 from app.views.reminder_routes import router as reminder_router
 from app.views.settings_routes import router as settings_router
+from app.views.submission_routes import router as submission_router
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s [%(name)s] %(message)s")
 log = logging.getLogger("app.startup")
@@ -81,11 +85,14 @@ app.include_router(estimate_router, prefix="/api/v1")
 app.include_router(milestone_router, prefix="/api/v1")
 app.include_router(reminder_router, prefix="/api/v1")
 app.include_router(settings_router, prefix="/api/v1")
+app.include_router(assignment_router, prefix="/api/v1")
+app.include_router(extension_request_router, prefix="/api/v1")
+app.include_router(submission_router, prefix="/api/v1")
 
 
 @app.exception_handler(AppError)
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
-    return JSONResponse(status_code=exc.status_code, content=exc.to_dict(), headers=exc.headers)
+    return JSONResponse(status_code=exc.status_code, content=jsonable_encoder(exc.to_dict()), headers=exc.headers)
 
 
 @app.get("/")

@@ -38,6 +38,21 @@ class StudentEstimate(UUIDPk, Timestamps, Base):
     note: Mapped[str] = mapped_column(String(300), default="", server_default="")
 
 
+class WorkloadEstimate(UUIDPk, Timestamps, Base):
+    """Each effort estimate an instructor has set for an assessment, and the model's or rule's prediction shown beside
+    it. `assessments.estimated_effort_hours` holds the current one; a prediction is never applied by itself."""
+
+    __tablename__ = "workload_estimates"
+    __table_args__ = (
+        CheckConstraint("hours >= 0", name="workload_estimate_nonnegative"),
+        Index("ix_workload_estimates_assessment", "assessment_id", "created_at"),
+    )
+    assessment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("assessments.id", ondelete="CASCADE"))
+    source: Mapped[str] = mapped_column(String(12))  # instructor | ml | rule
+    hours: Mapped[float] = mapped_column(Float)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
 class EffortLog(UUIDPk, Timestamps, Base):
     """A student's reported actual effort for one assessment (one row per
     student and assessment; re-reporting updates it). Timer/manual time
