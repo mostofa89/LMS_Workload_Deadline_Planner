@@ -1,7 +1,7 @@
 # User manual
 
 The LMS Workload & Deadline Planner turns deadlines into hours, shows when those hours pile up, and gives each
-role the view it needs. Screenshots of every role's home page are in `evidence/screenshots/`.
+role the view it needs. Screenshots of every role's home page are in the [DeadlineX gallery](../../screenshots/README.md).
 
 ## Getting started
 
@@ -9,7 +9,7 @@ role the view it needs. Screenshots of every role's home page are in `evidence/s
 
 On the sign-in page choose **Create an account**, then pick the account type:
 
-![Sign-up](evidence/screenshots/signup.png)
+![Sign-up](../../screenshots/public/signup-1440.webp)
 
 | Type | What you need | What you get |
 |---|---|---|
@@ -50,7 +50,7 @@ detail or a summary.
 
 ## Student
 
-![Student dashboard](evidence/screenshots/student1_.png)
+![Student dashboard](../../screenshots/student/dashboard-1440.webp)
 
 - **Dashboard**: due in 7 days, overdue, hours this week vs your available hours (with a level: Light,
   Moderate, Heavy, Overloaded), completion, average grade, study time, upcoming deadlines, course progress and
@@ -86,7 +86,7 @@ couldn't fit before its deadline is listed.
 
 ## Instructor
 
-![Instructor dashboard](evidence/screenshots/instructor1_.png)
+![Instructor dashboard](../../screenshots/instructor/instructor-1440.webp)
 
 - **Dashboard**: your sections, items to grade, pending extension requests, upcoming deadlines, and the load
   your students carry in the weeks you might schedule into.
@@ -110,19 +110,19 @@ preview first) and add teaching assistants with exactly the permissions you choo
 
 ## Teaching assistant
 
-![TA dashboard](evidence/screenshots/ta_.png)
+![TA dashboard](../../screenshots/teaching_assistant/teaching-assistant-1440.webp)
 Grading queue and section activity for the sections you're assigned to, limited to the rights your instructor
 granted (for example grading but not publishing).
 
 ## Course coordinator
 
-![Coordinator dashboard](evidence/screenshots/coordinator_.png)
+![Coordinator dashboard](../../screenshots/coordinator/coordinator-1440.webp)
 Program-wide load by week and course, clashes, and the **deadline-swap** and long-extension decisions routed to
 you. Use cohort heatmaps to spot weeks where several courses pile up.
 
 ## Department head
 
-![Department head dashboard](evidence/screenshots/head_.png)
+![Department head dashboard](../../screenshots/department_head/department-head-1440.webp)
 Department aggregates only: load concentration, on-time and completion rates (with numerator, denominator and
 cohort), estimate accuracy, trends, and how many students are at each early-warning level (no names; hidden when
 the group is smaller than the minimum size). Small groups are hidden for privacy. **Analytics** offers PDF and Excel
@@ -130,7 +130,7 @@ exports that match the screen (exports are audited).
 
 ## Academic advisor
 
-![Advisor dashboard](evidence/screenshots/advisor_.png)
+![Advisor dashboard](../../screenshots/advisor/advisor-1440.webp)
 Your advisees with risk level and the reasons behind it (missed or late work, grade trend, overload). Open a
 student to see detail if they allow it (otherwise a summary), and record **interventions** (meeting, email, call,
 referral, study plan) and their outcome. Risk is a prompt for a conversation, never a decision; the source (model or rules) is shown.
@@ -142,13 +142,15 @@ whether a score came from the **Model** or the **Rules**.
 
 ## Parent / guardian
 
-![Guardian dashboard](evidence/screenshots/guardian_.png)
+![Guardian dashboard](../../screenshots/parent/parent-1440.webp)
 A read-only view of what the student consented to share (for example upcoming deadlines and progress). Links
 must be verified and consented, and the student can end them. Risk scores are never shown.
 
 ## Registrar / exam controller
 
-![Registrar dashboard](evidence/screenshots/registrar_.png)
+![Registrar dashboard](../../screenshots/registrar/registrar-1440.webp)
+
+![Exam controller dashboard](../../screenshots/exam_controller/examinations-1440.webp)
 **Terms & holidays**: **New term** (code, name, start and end dates), the pencil to edit a term's name or dates,
 the archive button to make a term and its courses read-only (asks first; can't be undone from the web UI), and
 **Add holiday** / the bin icon to record or remove closures. The study planner and alternative-date suggestions
@@ -158,7 +160,7 @@ timetable; publishing is blocked while overlaps remain unless you confirm, and s
 
 ## System administrator
 
-![Admin dashboard](evidence/screenshots/admin_.png)
+![Admin dashboard](../../screenshots/admin/admin-1440.webp)
 **Users** (invite, which sends a confirmation link; disable; reset 2FA with a reason), **Registration keys**
 (issue a key for a student or staff role and scope, single or limited use, valid 1–90 days; the key is shown once; revoke
 any time; you can't issue keys for administrator access you don't hold yourself), **Roles & permissions**
@@ -172,9 +174,9 @@ buffer, sign-up switches and email domains, guardian field ceiling and risk rule
 review metrics, confusion matrix and feature importance, activate with the synthetic-data acknowledgement,
 retire, watch drift), **Audit log**.
 
-![ML models](evidence/screenshots/admin_admin_ml.png)
+![ML models](../../screenshots/admin/ml-models-1440.webp)
 
-![Registration keys](evidence/screenshots/admin_admin_keys.png)
+![Registration keys](../../screenshots/admin/registration-keys-1440.webp)
 
 
 *Course management* creates courses (department, term, code, title, credits) and sections (with an optional
@@ -182,6 +184,8 @@ cohort), assigns instructors and TAs by email, and manages rosters. The sign-in 
 providers with their real status; none is configured in this deployment.
 
 ## Super administrator
+
+![Super administrator dashboard](../../screenshots/superadmin/super-admin-1440.webp)
 
 Everything a system administrator can do (the **Admin console** is one click away), plus the **Super admin**
 page, which is the super administrator's home: how many super and system administrators there are, which
@@ -191,7 +195,7 @@ nobody can change their own access, and the last super administrator can't be re
 
 ## Support / helpdesk
 
-![Support dashboard](evidence/screenshots/helpdesk_.png)
+![Support dashboard](../../screenshots/support/support-1440.webp)
 The ticket queue with priorities and status; reply to the requester or add **internal notes** they can't see;
 status changes notify the requester. You can look up users (audited) but can't change academic records.
 

@@ -2,6 +2,26 @@
 
 An academic workload and deadline planner: a FastAPI + PostgreSQL API in `backend/` and a Next.js website in `frontend/`.
 
+## Screenshots
+
+### Student dashboard
+
+![DeadlineX student dashboard showing upcoming deadlines, risk estimates and weekly workload](screenshots/student/dashboard-1440.webp)
+
+| Study planner | Workload |
+| --- | --- |
+| [![Study planner](screenshots/student/planner-1440.webp)](screenshots/student/planner-1440.webp) | [![Student workload](screenshots/student/workload-1440.webp)](screenshots/student/workload-1440.webp) |
+| **Instructor dashboard** | **Administrator dashboard** |
+| [![Instructor dashboard](screenshots/instructor/instructor-1440.webp)](screenshots/instructor/instructor-1440.webp) | [![Administrator dashboard](screenshots/admin/admin-1440.webp)](screenshots/admin/admin-1440.webp) |
+
+### Mobile views
+
+| Dashboard | Calendar | Study planner |
+| --- | --- | --- |
+| ![Mobile dashboard](screenshots/student/dashboard-360.webp) | ![Mobile calendar](screenshots/student/calendar-360.webp) | ![Mobile study planner](screenshots/student/planner-360.webp) |
+
+[Browse all 320 screenshots across 12 roles and public pages](screenshots/README.md). All screenshots use demo data.
+
 ## Layout
 
 | Path in `backend/` | What it holds |
