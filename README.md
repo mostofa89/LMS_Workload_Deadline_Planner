@@ -2,7 +2,15 @@
 
 An academic workload and deadline planner: a FastAPI + PostgreSQL API in `backend/` and a Next.js website in `frontend/`.
 
+[Watch the 20-second DeadlineX tour](media/deadlinex-tour.mp4) · [Download MP4](https://raw.githubusercontent.com/mostofa89/LMS_Workload_Deadline_Planner/main/media/deadlinex-tour.mp4)
+
 ## Screenshots
+
+### Login portal and registration
+
+| Login portal | Register an account |
+| --- | --- |
+| [![DeadlineX login portal with passkey and email sign-in](screenshots/public/login-1440.webp)](screenshots/public/login-1440.webp) | [![DeadlineX registration form for students, parents or guardians, and staff](screenshots/public/signup-1440.webp)](screenshots/public/signup-1440.webp) |
 
 ### Student dashboard
 
