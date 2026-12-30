@@ -11,7 +11,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/contexts/auth-context";
 import { ROLES, roleDefinition, roleLabel } from "@/lib/constants";
 import { safeNextPath } from "@/lib/access";
-import { authApi, errorMessage } from "@/lib/api";
+import { ApiError, authApi, errorMessage } from "@/lib/api";
 import type { Role } from "@/types";
 import { SsoOptions } from "@/components/features/auth/sso-options";
 import { AuthCta, AuthDivider, AuthField, AuthShell, FingerprintIcon, authStyles as a } from "@/components/features/auth/auth-shell";
@@ -43,7 +43,7 @@ function LoginInner() {
 
   const validate = (): boolean => {
     const next: typeof errors = {};
-    if (!isEmail(email)) next.email = "Enter a valid email address.";
+    if (!isEmail(email.trim())) next.email = "Enter a valid email address.";
     if (!password) next.password = "Enter your password.";
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -59,6 +59,11 @@ function LoginInner() {
         router.push("/two-factor");
       }
     } catch (err) {
+      if (err instanceof ApiError && err.code === "EMAIL_NOT_VERIFIED") {
+        toast.info("Confirm your email to finish signing in.");
+        router.push("/verify-email?email=" + encodeURIComponent(email.trim().toLowerCase()));
+        return;
+      }
       const message = errorMessage(err, "Sign-in failed");
       toast.error("Sign-in failed", { description: message });
       setErrors({ password: message });
@@ -132,7 +137,7 @@ function LoginInner() {
 
       {demo.data?.enabled && (
         <div className={a.demo}>
-          <p className={a.demoTitle}>Development demo: sign in as a seeded persona</p>
+          <p className={a.demoTitle}>Demo login · Choose a sample role</p>
           <div className={a.chips}>
             {ROLES.filter((r) => demo.data?.roles.includes(r.role)).map((r) => (
               <button key={r.role} type="button" className={a.chip} onClick={() => quickRole(r.role)}>{r.label}</button>

@@ -73,6 +73,7 @@ export default function SignupPage() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!options.data || options.isError) return setError("Registration options unavailable. Please retry.");
     if (form.name.trim().length < 2) return setError("Enter your full name.");
     if (!sso && form.password.length < 12) return setError("Use at least 12 characters for your password.");
     if (!sso && form.password !== form.confirm) return setError("The passwords don't match.");
@@ -85,7 +86,7 @@ export default function SignupPage() {
       full_name: form.name.trim(),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
       ...(type === "student" ? { institution_id: institution } : {}),
-      ...(needsCode && type !== "parent" ? { registration_key: form.code.trim() } : {}),
+      ...(form.code.trim() && type !== "parent" ? { registration_key: form.code.trim() } : {}),
       ...(type === "staff" ? { role_key: form.role } : {}),
       ...(type === "student" ? { role_key: "student" } : {}),
       ...(type === "parent" ? { guardian_code: form.code.trim() } : {}),
@@ -131,7 +132,12 @@ export default function SignupPage() {
             </p>
           </div>
         )}
-        <RadioGroup value={type} onValueChange={(v) => { setType(v as AccountType); setError(null); }} className="grid gap-2" aria-label="Account type">
+        {options.isError && (
+          <p role="alert" className={a.notice}>Could not load registration options.{" "}
+            <button type="button" className={a.linkStrong} onClick={() => void options.refetch()}>Retry</button>
+          </p>
+        )}
+        <RadioGroup value={type} onValueChange={(v) => { setType(v as AccountType); setForm((f) => ({ ...f, code: "", role: "", institution: "" })); setError(null); }} className="grid gap-2" aria-label="Account type">
           {TYPES.map((t) => (
             <Label key={t.value} htmlFor={`t-${t.value}`} className={cn("flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors", type === t.value ? "border-foreground bg-foreground/5" : "border-border")}>
               <RadioGroupItem id={`t-${t.value}`} value={t.value} className="mt-0.5" />
@@ -156,7 +162,7 @@ export default function SignupPage() {
                 </select>
               </div>
             </div>
-            {needsCode && <AuthField id="r-code" label="Student signup key" value={form.code} onChange={set("code")} autoComplete="off" className="font-mono" />}
+            <AuthField id="r-code" type="password" label={needsCode ? "Student signup key" : "Student signup key (optional)"} value={form.code} onChange={set("code")} autoComplete="off" className="font-mono" />
           </>
         ) : (
           <>
@@ -172,7 +178,7 @@ export default function SignupPage() {
               </div>
             )}
             <AuthField
-              id="r-code" label={type === "staff" ? "Role-based registration key" : "Invite code from the student"}
+              id="r-code" type="password" label={type === "staff" ? "Role-based registration key" : "Invite code from the student"}
               value={form.code} onChange={set("code")} autoComplete="off" className="font-mono"
             />
           </>

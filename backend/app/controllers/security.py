@@ -937,6 +937,24 @@ def _send_by_smtp(settings: Any, message: EmailMessage, domain: str) -> bool:
 def deliver_email(to: str, subject: str, body: str, html: str) -> bool:
     """Return whether the provider accepted the message, without retrying via SMTP."""
     settings = get_settings()
+    brevo = getattr(settings, "brevo_api_key", None)
+    if brevo and brevo.get_secret_value():
+        if to.lower().endswith("@example.com"):
+            return False
+        try:
+            response = httpx.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={"api-key": brevo.get_secret_value()},
+                json={"sender": {"name": "DeadlineX", "email": settings.email_from},
+                      "to": [{"email": to}], "subject": subject, "textContent": body, "htmlContent": html},
+                timeout=5.0,
+            )
+        except (httpx.HTTPError, ValueError):
+            email_log.warning("brevo_delivery_failed")
+            return False
+        if not response.is_success:
+            email_log.warning("brevo_delivery_failed status=%d", response.status_code)
+        return response.is_success
     key = settings.resend_api_key.get_secret_value()
     if key:
         if to.lower().endswith("@example.com"):

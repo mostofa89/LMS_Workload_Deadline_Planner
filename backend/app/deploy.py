@@ -24,8 +24,8 @@ class SetupError(ValueError):
     """A setting is wrong. The message holds no private input, so the log may show it."""
 
 
-def _initial_invitations(db: Session, institution_id: uuid.UUID, raw_json: str) -> None:
-    """Provision one-use invitations only as part of the first installation.
+def _initial_invitations(db: Session, institution_id: uuid.UUID, raw_json: str, *, initial: bool = True) -> None:
+    """Provision one-use invitations during bootstrap or an explicit operator import.
 
     This has no public endpoint. It is called under the same lock and transaction
     as bootstrap. A restart must never reissue, replace or extend invitations.
@@ -48,7 +48,7 @@ def _initial_invitations(db: Session, institution_id: uuid.UUID, raw_json: str) 
         days = 2 if role in ("admin", "superadmin") else 14
         row = m.RegistrationKey(
             institution_id=institution_id, role_key=role, scope_type="institution",
-            label="Initial private invitation", key_hash=controls.registration_key_digest(raw),
+            label="Initial private invitation" if initial else "Private registration invitation", key_hash=controls.registration_key_digest(raw),
             key_hint=raw[-4:], max_uses=1, expires_at=now + timedelta(days=days),
         )
         db.add(row)
@@ -56,9 +56,32 @@ def _initial_invitations(db: Session, institution_id: uuid.UUID, raw_json: str) 
         security.record_audit(
             db, "access.registration_key_issued", category="access", institution_id=institution_id,
             target_type="registration_key", target_id=row.id,
-            summary=f"First installation issued a one-use {role} invitation",
+            summary=f"Issued a one-use {role} invitation",
             meta={"role": role, "scope_type": "institution", "max_uses": 1, "days": days},
         )
+
+
+def import_signup_batch(db: Session, raw: str) -> None:
+    """Operator-only one-shot import under the deployment lock. Never refresh existing keys."""
+    if not raw:
+        return
+    batch = json.loads(raw)
+    org = uuid.UUID(batch["institution_id"])
+    if db.scalar(select(m.Institution.id).where(m.Institution.id == org, m.Institution.status == "active")) is None:
+        raise SetupError("Invitation institution missing or inactive.")
+    keys = batch["keys"]
+    if not isinstance(keys, dict) or set(keys) != set(security.SIGNUP_KEY_ROLES):
+        raise SetupError("Expected one invitation for every signup role.")
+    pending = {}
+    for role, value in keys.items():
+        digest = controls.registration_key_digest(value)
+        existing = db.scalar(select(m.RegistrationKey).where(m.RegistrationKey.key_hash == digest))
+        if existing is None:
+            pending[role] = value
+        elif existing.role_key != role or existing.institution_id != org:
+            raise SetupError("An invitation belongs to another role or institution.")
+    if pending:
+        _initial_invitations(db, org, json.dumps(pending), initial=False)
 
 
 def bootstrap(db: Session, env: Mapping[str, str]) -> None:
@@ -144,6 +167,7 @@ def deploy() -> None:
         command.upgrade(config, "head")
         with Session(bind=connection) as db, db.begin():
             bootstrap(db, os.environ)
+            import_signup_batch(db, os.environ.get("PRIVATE_SIGNUP_BATCH", ""))
 
 
 if __name__ == "__main__":

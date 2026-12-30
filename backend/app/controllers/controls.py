@@ -502,6 +502,17 @@ def issue_registration_key(
     return key_row, raw
 
 
+def _require_signup_delivery(db: Session, accepted: bool) -> None:
+    settings = get_settings()
+    if settings.env == "production" and settings.require_email_verification and not accepted:
+        # Preserve the invitation and remove the pending account on delivery failure.
+        db.rollback()
+        raise security.AppError(
+            "We couldn't send the confirmation email. Registration was cancelled. Try again later.",
+            code="VERIFICATION_UNAVAILABLE", status_code=503,
+        )
+
+
 def signup(
     db: Session,
     profile: SignupProfile,
@@ -527,7 +538,7 @@ def signup(
         # The provider proved this person owns the address, so saying so reveals nothing.
         raise Conflict("An account with this email already exists. Sign in instead.", code="ACCOUNT_EXISTS")
     if existing is not None:
-        _email_existing_account(db, existing, now)
+        _require_signup_delivery(db, _email_existing_account(db, existing, now))
         db.commit()
         return None
 
@@ -545,7 +556,8 @@ def signup(
            target_id=user.id, ip=ip, summary=f"Self sign-up ({profile.account_type})",
            meta=_signup_details(profile.account_type, key_row, invite, identity))
     if identity is None:
-        issue_email_verification(db, user)
+        accepted = issue_email_verification(db, user)
+        _require_signup_delivery(db, accepted)
     db.commit()
     return user
 
@@ -681,8 +693,8 @@ def _redeem_guardian_invite(
     return invite, inst_id
 
 
-def _email_existing_account(db: Session, user: User, now: datetime) -> None:
-    send_transactional_email(
+def _email_existing_account(db: Session, user: User, now: datetime) -> bool:
+    return send_transactional_email(
         db,
         user,
         "signup_existing_account",
@@ -1284,7 +1296,7 @@ def _open_link(db: Session, model: Any, digest: str, now: datetime) -> tuple[Any
     return token, user
 
 
-def issue_email_verification(db: Session, user: User) -> None:
+def issue_email_verification(db: Session, user: User) -> bool:
     """Sends a single-use link and a 6-digit code (both hashed at rest, expiring). Earlier unused ones
     stop working. The caller commits."""
     settings = get_settings()
@@ -1303,7 +1315,7 @@ def issue_email_verification(db: Session, user: User) -> None:
     code = new_numeric_code()
     token.code_hash = _verify_code_digest(token.id, code)
     link = f"{settings.public_app_url}/verify-email#token={raw}"  # fragment: never sent to servers or logs
-    send_transactional_email(db, user, "email_verification",
+    return send_transactional_email(db, user, "email_verification",
                              {"link": link, "code": code, "hours": settings.email_verification_hours},
                              key=f"verify:{token.id}")
 

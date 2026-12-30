@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     api_public_url: str = "http://localhost:8080"  # this API, as the browser reaches it (Apple posts back here)
 
     #---email settings
+    brevo_api_key: SecretStr = SecretStr("")
     resend_api_key: SecretStr = SecretStr("")
     smtp_host: str = ""
     smtp_port: int = 587
