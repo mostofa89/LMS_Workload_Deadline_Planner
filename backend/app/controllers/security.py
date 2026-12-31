@@ -937,6 +937,13 @@ def _send_by_smtp(settings: Any, message: EmailMessage, domain: str) -> bool:
 def deliver_email(to: str, subject: str, body: str, html: str) -> bool:
     """Return whether the provider accepted the message, without retrying via SMTP."""
     settings = get_settings()
+    if getattr(settings, "apps_script_url", "") and settings.env == "production":
+        from app.script_mail import send
+        accepted = send(settings.apps_script_url.strip(), settings.apps_script_secret.get_secret_value().strip(),
+                        to, subject, body, html)
+        if not accepted:
+            email_log.warning("apps_script_delivery_failed")
+        return accepted
     brevo = getattr(settings, "brevo_api_key", None)
     if brevo and brevo.get_secret_value():
         if to.lower().endswith("@example.com"):
